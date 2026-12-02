@@ -35,6 +35,11 @@ android {
     }
 
     buildTypes {
+        debug {
+            // A debug build installs next to the released app instead of replacing it (and is named apart).
+            applicationIdSuffix = ".debug"
+            versionNameSuffix = "-debug"
+        }
         release {
             signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
             isMinifyEnabled = false
