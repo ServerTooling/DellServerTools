@@ -1,0 +1,162 @@
+"""Self-update: release selection, hash checks, safe unpacking, switching and rollback (no network)."""
+import hashlib
+import io
+import json
+import os
+import subprocess
+import tarfile
+import tempfile
+import unittest
+from pathlib import Path
+
+from helpers import AGENT
+import agent_update as au
+
+
+def release(tag, draft=False, prerelease=False, assets=("tar", "sums")):
+    v = tag.removeprefix("linux-agent-v")
+    names = {"tar": au.tarball_name(v), "sums": "SHA256SUMS"}
+    return {"tag_name": tag, "draft": draft, "prerelease": prerelease,
+            "assets": [{"name": names[a], "browser_download_url": f"https://dl.example/{tag}/{names[a]}"} for a in assets]}
+
+
+def build_tarball(version, extra=None, version_file=None):
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:gz") as tf:
+        def add(name, data, kind=tarfile.REGTYPE, link=""):
+            info = tarfile.TarInfo(name)
+            info.type, info.linkname, info.size, info.mode = kind, link, len(data), 0o644
+            tf.addfile(info, io.BytesIO(data))
+        top = f"claude-control-{version}"
+        add(f"{top}/VERSION", (version_file or version).encode() + b"\n")
+        add(f"{top}/claude-rc.sh", b"#!/bin/bash\n")
+        add(f"{top}/install.sh", b"#!/bin/bash\n")
+        add(f"{top}/rc-web/server.py", b"# server\n")
+        for args in extra or []:
+            add(*args)
+    return buf.getvalue()
+
+
+class Fetch:
+    """Serves a releases listing and assets from memory, like api.github.com and its downloads."""
+
+    def __init__(self, releases, files):
+        self.releases, self.files, self.urls = releases, files, []
+
+    def __call__(self, url, limit=0):
+        self.urls.append(url)
+        if url == au.RELEASES_URL:
+            return json.dumps(self.releases).encode()
+        if url in self.files:
+            return self.files[url]
+        raise au.UpdateError("404")
+
+
+class NewestReleaseTest(unittest.TestCase):
+    def test_picks_the_highest_linux_agent_tag_and_skips_everything_else(self):
+        rels = [release("build-150"), release("v1.2.0"), release("pve-runners-v9.0.0"),
+                release("linux-agent-v1.10.0"), release("linux-agent-v1.9.9"),
+                release("linux-agent-v2.0.0", draft=True), release("linux-agent-v3.0.0", prerelease=True),
+                release("linux-agent-v1.10.0-rc1")]
+        rel = au.newest_release(rels)
+        self.assertEqual("1.10.0", rel["version"])
+        self.assertEqual("linux-agent-v1.10.0", rel["tag"])
+        self.assertIsNone(au.newest_release([release("build-150")]))
+        self.assertIsNone(au.newest_release({"message": "rate limited"}))
+
+    def test_never_asks_for_releases_latest(self):
+        self.assertNotIn("/latest", au.RELEASES_URL)
+        self.assertIn("ServerTooling/DellServerTools/releases", au.RELEASES_URL)
+
+    def test_expected_hash(self):
+        h = "a" * 64
+        self.assertEqual(h, au.expected_hash(f"{h}  claude-control-1.0.0.tar.gz\n", "claude-control-1.0.0.tar.gz"))
+        self.assertEqual(h, au.expected_hash(f"{h} *claude-control-1.0.0.tar.gz", "claude-control-1.0.0.tar.gz"))
+        self.assertIsNone(au.expected_hash(f"{h}  other.tar.gz", "claude-control-1.0.0.tar.gz"))
+        self.assertIsNone(au.expected_hash("nothex  claude-control-1.0.0.tar.gz", "claude-control-1.0.0.tar.gz"))
+
+
+class InstallTest(unittest.TestCase):
+    def setUp(self):
+        self.base = Path(tempfile.mkdtemp()) / "claude-control"
+        self.base.mkdir()
+        (self.base / "1.0.0").mkdir()
+        (self.base / "1.0.0" / "VERSION").write_text("1.0.0\n")
+        (self.base / "current").symlink_to("1.0.0")
+
+    def serve(self, version, data, sums=None):
+        rel = release(f"linux-agent-v{version}")
+        tar_url, sums_url = (a["browser_download_url"] for a in rel["assets"])
+        sums = sums if sums is not None else f"{hashlib.sha256(data).hexdigest()}  {au.tarball_name(version)}\n"
+        return au.newest_release([rel]), Fetch([rel], {tar_url: data, sums_url: sums.encode()})
+
+    def test_verified_release_is_unpacked_switched_and_previous_kept(self):
+        rel, fetch = self.serve("1.1.0", build_tarball("1.1.0"))
+        self.assertEqual("1.1.0", au.install(rel, self.base, fetch))
+        self.assertEqual("1.1.0", os.readlink(self.base / "current"))
+        self.assertEqual("1.0.0", os.readlink(self.base / "previous"))
+        self.assertTrue(os.access(self.base / "1.1.0" / "claude-rc.sh", os.X_OK))
+        self.assertTrue((self.base / "1.0.0").is_dir())
+
+        # A third version prunes the oldest; rollback goes back one.
+        rel, fetch = self.serve("1.2.0", build_tarball("1.2.0"))
+        au.install(rel, self.base, fetch)
+        self.assertFalse((self.base / "1.0.0").exists())
+        self.assertEqual("1.1.0", au.rollback(self.base))
+        self.assertEqual("1.1.0", os.readlink(self.base / "current"))
+        self.assertEqual("1.2.0", os.readlink(self.base / "previous"))
+
+    def assertRefused(self, rel, fetch):
+        with self.assertRaises(au.UpdateError):
+            au.install(rel, self.base, fetch)
+        self.assertEqual("1.0.0", os.readlink(self.base / "current"))
+        self.assertFalse((self.base / "previous").exists())
+
+    def test_hash_mismatch_is_refused(self):
+        rel, fetch = self.serve("1.1.0", build_tarball("1.1.0"), sums=f"{'0' * 64}  claude-control-1.1.0.tar.gz\n")
+        self.assertRefused(rel, fetch)
+        self.assertFalse((self.base / "1.1.0").exists())
+
+    def test_missing_sums_line_or_asset_is_refused(self):
+        rel, fetch = self.serve("1.1.0", build_tarball("1.1.0"), sums="")
+        self.assertRefused(rel, fetch)
+        bare = au.newest_release([release("linux-agent-v1.1.0", assets=("tar",))])
+        self.assertRefused(bare, Fetch([], {}))
+
+    def test_unsafe_tarball_entries_are_refused(self):
+        top = "claude-control-1.1.0"
+        for extra in ([("../evil", b"x")], [(f"{top}/../../evil", b"x")], [("/etc/evil", b"x")],
+                      [(f"{top}/link", b"", tarfile.SYMTYPE, "/etc/passwd")], [("other-top/x", b"x")]):
+            rel, fetch = self.serve("1.1.0", build_tarball("1.1.0", extra=extra))
+            self.assertRefused(rel, fetch)
+
+    def test_version_file_must_match_the_tag(self):
+        rel, fetch = self.serve("1.1.0", build_tarball("1.1.0", version_file="9.9.9"))
+        self.assertRefused(rel, fetch)
+
+    def test_rollback_without_previous_is_refused(self):
+        with self.assertRaises(au.UpdateError):
+            au.rollback(self.base)
+
+
+class BuildReleaseTest(unittest.TestCase):
+    def test_build_release_output_installs_through_the_updater(self):
+        out = Path(tempfile.mkdtemp())
+        subprocess.run(["bash", str(AGENT / "build-release.sh"), str(out)], check=True, capture_output=True)
+        version = (AGENT / "VERSION").read_text().strip()
+        data = (out / au.tarball_name(version)).read_bytes()
+        sums = (out / "SHA256SUMS").read_text()
+        self.assertEqual(hashlib.sha256(data).hexdigest(), au.expected_hash(sums, au.tarball_name(version)))
+        with tarfile.open(fileobj=io.BytesIO(data)) as tf:
+            names = tf.getnames()
+        self.assertFalse(any("tests" in n or "__pycache__" in n for n in names), names)
+        base = Path(tempfile.mkdtemp())
+        rel = release(f"linux-agent-v{version}")
+        fetch = Fetch([rel], {rel["assets"][0]["browser_download_url"]: data,
+                              rel["assets"][1]["browser_download_url"]: sums.encode()})
+        au.install(au.newest_release([rel]), base, fetch)
+        self.assertTrue((base / "current" / "rc-web" / "server.py").is_file())
+
+
+if __name__ == "__main__":
+    unittest.main()

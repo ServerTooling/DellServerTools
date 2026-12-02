@@ -1,0 +1,476 @@
+#!/usr/bin/env python3
+"""claude-rc agent: the JSON API the DellServerTools app uses to run claude-rc (Claude Code
+Remote Control) for the folders in ~/repos. The contract is ../API.md.
+
+Security model (all of these, in this order)
+  * Listens on 127.0.0.1 only. It's reached through `tailscale serve`, which
+    proxies tailnet requests to it and adds the caller's Tailscale identity.
+  * Only requests whose Tailscale-User-Login matches this machine's Tailscale
+    owner are allowed (anyone else on the tailnet, or anything without that
+    header, gets 403).
+  * /api/v1 requests must be signed by a paired device (devices.py): HMAC-SHA256 with the
+    secret the app handed over when it paired with a one-time `claude-rc pair` code.
+  * POSTs need a custom header (X-Requested-With: claude-rc-web).
+  * Actions only take a folder name from the list (no paths, no commands), a key from a
+    short allowlist, or a validated GitHub owner/repo. Permission modes are never offered.
+
+Env (optional):
+  RC_WEB_PORT=8787            port on 127.0.0.1
+  RC_WEB_ROOTS=~/repos        colon-separated folders whose subfolders are listed
+  RC_WEB_ALLOW=login@x,...    allowed Tailscale logins (default: this machine's owner)
+"""
+import json
+import os
+import re
+import socket
+import subprocess
+import sys
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import agent_update  # noqa: E402  (next to this file; -I keeps the script dir off sys.path)
+import devices  # noqa: E402
+
+API_VERSION = 1
+CLAUDE_RC = Path(os.environ.get("CLAUDE_RC_SCRIPT") or (HERE.parent / "claude-rc.sh")).resolve()
+PORT = int(os.environ.get("RC_WEB_PORT", "8787"))
+ROOTS = [Path(os.path.expanduser(r)).resolve()
+         for r in os.environ.get("RC_WEB_ROOTS", "~/repos").split(":") if r]
+STATE_DIR = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "claude-rc"
+ENV = {**os.environ, "PATH": f"{Path.home()}/.local/bin:/usr/local/bin:/usr/bin:/bin",
+       "TERM": "xterm-256color", "LANG": os.environ.get("LANG", "C.UTF-8")}
+for k in list(ENV):  # don't leak a parent Claude session's settings into child sessions
+    if k.startswith(("CLAUDE", "ANTHROPIC")) and k != "CLAUDE_BIN":
+        ENV.pop(k)
+
+KEYS = {"y": "y\r", "n": "n\r", "enter": "\r", "1": "1\r", "2": "2\r"}
+ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
+LINK = re.compile(r"https://claude\.ai/code[^\s\"'<>]*")
+HEALTH = {0: "ok", 2: "waiting", 3: "down"}
+
+
+def tailnet_owner():
+    try:
+        d = json.loads(subprocess.run(["tailscale", "status", "--json"], capture_output=True,
+                                      text=True, timeout=10).stdout)
+        return d["User"][str(d["Self"]["UserID"])]["LoginName"]
+    except Exception:
+        return None
+
+
+def allowed_logins():
+    allowed = {a.strip().lower() for a in os.environ.get("RC_WEB_ALLOW", "").split(",") if a.strip()}
+    if not allowed:
+        owner = tailnet_owner()
+        if not owner:
+            sys.exit("claude-rc agent: can't read this machine's Tailscale owner; set RC_WEB_ALLOW.")
+        allowed = {owner.lower()}
+    return allowed
+
+
+def folders():
+    out = {}
+    for root in ROOTS:
+        if root.is_dir():
+            for p in sorted(root.iterdir()):
+                if p.is_dir() and not p.name.startswith("."):
+                    out[p.name] = p
+    return out
+
+
+def rc(*args, timeout=90):
+    r = subprocess.run([str(CLAUDE_RC), *args], capture_output=True, text=True,
+                       timeout=timeout, env=ENV)
+    return r.returncode, ANSI.sub("", r.stdout + r.stderr).strip()
+
+
+def session_name(path):
+    return "claude-rc-" + re.sub(r"[^A-Za-z0-9._\n-]", "_", path.name)
+
+
+def screen_text(path):
+    """What's on the session's screen right now ('' if not running)."""
+    name = session_name(path)
+    snap = STATE_DIR / f"{name}.web-screen"
+    snap.unlink(missing_ok=True)
+    r = subprocess.run(["screen", "-S", name, "-X", "hardcopy", str(snap)],
+                       capture_output=True, env=ENV)
+    if r.returncode != 0:
+        return ""
+    for _ in range(10):
+        if snap.exists() and snap.stat().st_size:
+            break
+        subprocess.run(["sleep", "0.1"])
+    try:
+        return snap.read_text(errors="replace").rstrip()
+    except OSError:
+        return ""
+
+
+AUTOSTART_FILE = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "claude-rc" / "autostart"
+
+
+def autostart_on(path):
+    try:
+        return str(Path(path).resolve()) in AUTOSTART_FILE.read_text().split("\n")
+    except OSError:
+        return False
+
+
+SCREEN_COLS = 80  # GNU screen's default width; a line this long continues on the next one
+
+
+def unwrap(text):
+    """Undo screen's hard wrapping: join a line to the next only when it filled the full width.
+    (Joining every line glued the following text, e.g. "Or ask Claude…", onto wrapped links.)"""
+    out, cur = [], ""
+    for line in text.split("\n"):
+        cur += line
+        if len(line) < SCREEN_COLS:
+            out.append(cur)
+            cur = ""
+    if cur:
+        out.append(cur)
+    return "\n".join(out)
+
+
+def status(name, path):
+    code, _ = rc("check", str(path), timeout=30)
+    health = HEALTH.get(code, "down")
+    short = str(path).replace(str(Path.home()), "~", 1)
+    detail = {"ok": f"Connected · {short}",
+              "waiting": f"Waiting for an answer · {short}"}.get(health, f"Not running · {short}")
+    screen = screen_text(path) if health != "down" else ""
+    links = LINK.findall(unwrap(screen))
+    return {"name": name, "path": str(path), "health": health, "detail": detail,
+            "autostart": autostart_on(path),
+            "link": links[-1] if links else None, "screen": screen[-1500:]}
+
+
+def claude_defaults():
+    """Model and effort new Claude sessions get from ~/.claude/settings.json."""
+    try:
+        d = json.loads((Path.home() / ".claude" / "settings.json").read_text())
+    except (OSError, ValueError):
+        d = {}
+    return {"model": d.get("model") or "Claude's default", "effort": d.get("effortLevel") or "default"}
+
+
+PAGE = (HERE / "index.html").read_text()
+
+
+def agent_info(user=None):
+    return {"agentVersion": agent_update.installed_version(), "apiVersion": API_VERSION,
+            "hostname": socket.gethostname(), "defaults": claude_defaults(), "user": user}
+
+
+def list_folders():
+    fs = folders()
+    with ThreadPoolExecutor(max_workers=8) as ex:
+        return list(ex.map(lambda kv: status(*kv), fs.items()))
+
+
+def run_action(req):
+    """POST action: start | stop | restart | autostart | log | key, on a listed folder."""
+    fs = folders()
+    name, action = req.get("folder"), req.get("action")
+    if not isinstance(name, str) or name not in fs:
+        return 400, {"error": "unknown folder", "code": "unknown_folder"}
+    path = fs[name]
+    if action == "start":
+        code, out = rc("start", str(path))
+    elif action == "stop":
+        code, out = rc("stop", str(path))
+    elif action == "restart":
+        rc("stop", str(path))
+        code, out = rc("start", str(path))
+    elif action == "autostart":
+        on = req.get("on")
+        if not isinstance(on, bool):
+            return 400, {"error": "on must be true or false", "code": "bad_request"}
+        code, out = rc("autostart", "on" if on else "off", str(path), timeout=15)
+    elif action == "log":
+        code, out = rc("log", str(path))
+    elif action == "key":
+        key = KEYS.get(req.get("key")) if isinstance(req.get("key"), str) else None
+        if not key:
+            return 400, {"error": "key not allowed", "code": "key_not_allowed"}
+        r = subprocess.run(["screen", "-S", session_name(path), "-X", "stuff", key],
+                           capture_output=True, text=True, env=ENV)
+        code, out = r.returncode, (r.stdout + r.stderr).strip() or f"sent {req.get('key')}"
+    else:
+        return 400, {"error": "unknown action", "code": "unknown_action"}
+    return 200, {"code": code, "output": out, "status": status(name, path)}
+
+
+def create_folder(req):
+    """Clone a GitHub repo, or make a new empty git folder, under the first root."""
+    root = ROOTS[0]
+    kind = req.get("kind")
+    if kind == "clone":
+        parsed = parse_github(req.get("repo"))
+        if not parsed:
+            return 400, {"error": "Use owner/repo, https://github.com/owner/repo or git@github.com:owner/repo",
+                         "code": "bad_repo"}
+        owner, repo = parsed
+        name, url = repo, f"git@github.com:{owner}/{repo}.git"
+    elif kind == "new":
+        name = req.get("name").strip() if isinstance(req.get("name"), str) else ""
+        if not FOLDER_RE.fullmatch(name) or name in (".", ".."):
+            return 400, {"error": "Folder names: letters, numbers, - _ . (max 100), not starting with . or -",
+                         "code": "bad_name"}
+    else:
+        return 400, {"error": "unknown kind", "code": "bad_request"}
+
+    root.mkdir(parents=True, exist_ok=True)
+    path = root / name
+    if path.exists():
+        return 409, {"error": f"{path.name} already exists in {root}", "code": "exists"}
+
+    if kind == "clone":
+        r = subprocess.run(["git", "clone", "--quiet", "--", url, str(path)],
+                           capture_output=True, text=True, timeout=600, env=GIT_ENV)
+    else:
+        path.mkdir()
+        r = subprocess.run(["git", "init", "--quiet", "-b", "main", str(path)],
+                           capture_output=True, text=True, timeout=60, env=GIT_ENV)
+    out = (r.stdout + r.stderr).strip()
+    if r.returncode != 0:
+        if kind == "new" and path.exists() and not any(p for p in path.iterdir() if p.name != ".git"):
+            subprocess.run(["rm", "-rf", "--", str(path)])
+        return 400, {"error": out or "failed", "code": "failed"}
+    msg = f"Cloned {url} into {path}" if kind == "clone" else f"Created {path} (git init, branch main)"
+    return 200, {"output": msg, "status": status(name, path)}
+
+
+UPDATE_LOCK = threading.Lock()
+
+
+def check_update():
+    try:
+        return 200, agent_update.check()
+    except agent_update.UpdateError as e:
+        return 502, {"error": str(e), "code": "update_failed"}
+
+
+def run_update():
+    if not UPDATE_LOCK.acquire(blocking=False):
+        return 409, {"error": "an update is already running", "code": "busy"}
+    try:
+        r = agent_update.update(detached=True)
+    except agent_update.UpdateError as e:
+        return 502, {"error": str(e), "code": "update_failed"}
+    finally:
+        UPDATE_LOCK.release()
+    msg = (f"Updated {r['from']} -> {r['to']}; the agent restarts in a few seconds." if r["updated"]
+           else f"{r['from']} is the newest version.")
+    return 200, {**r, "output": msg, "restarting": r["updated"]}
+
+
+class PairLimiter:
+    """At most `limit` pairing attempts a minute, whatever the code says."""
+
+    def __init__(self, limit=5, window=60, clock=time.time):
+        self.limit, self.window, self.clock = limit, window, clock
+        self.hits = []
+        self.lock = threading.Lock()
+
+    def allow(self):
+        with self.lock:
+            now = self.clock()
+            self.hits = [t for t in self.hits if now - t < self.window]
+            if len(self.hits) >= self.limit:
+                return False
+            self.hits.append(now)
+            return True
+
+
+MAX_BODY = 4096
+
+
+class Agent(ThreadingHTTPServer):
+    daemon_threads = True
+
+    def __init__(self, addr, allowed, store=None, codes=None):
+        super().__init__(addr, Handler)
+        self.allowed = {a.lower() for a in allowed}
+        self.store = store or devices.DeviceStore()
+        self.codes = codes or devices.PairingCodes()
+        self.verifier = devices.Verifier(self.store)
+        self.pair_limiter = PairLimiter()
+
+
+class Handler(BaseHTTPRequestHandler):
+    server_version = "claude-rc-agent"
+
+    def log_message(self, fmt, *args):
+        # The request line and the caller's login only: never headers (signatures) or bodies (secrets).
+        sys.stderr.write("%s %s\n" % (self.headers.get("Tailscale-User-Login", "-"), fmt % args))
+
+    def _authorized(self):
+        if self.client_address[0] not in ("127.0.0.1", "::1"):
+            return False
+        return (self.headers.get("Tailscale-User-Login") or "").lower() in self.server.allowed
+
+    def _send(self, code, body, ctype="application/json"):
+        data = body if isinstance(body, bytes) else body.encode()
+        self.send_response(code)
+        self.send_header("Content-Type", ctype + "; charset=utf-8")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("Content-Security-Policy",
+                         "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def _json(self, code, obj):
+        self._send(code, json.dumps(obj))
+
+    def _body(self):
+        """The raw body, or None when it's too big to be one of ours."""
+        try:
+            n = int(self.headers.get("Content-Length") or "0")
+        except ValueError:
+            return None
+        if n < 0 or n > MAX_BODY:
+            return None
+        return self.rfile.read(n) if n else b""
+
+    @staticmethod
+    def _parse(body):
+        try:
+            req = json.loads(body or b"{}")
+        except ValueError:
+            return None
+        return req if isinstance(req, dict) else None
+
+    def _signed(self, method, body):
+        """The paired device's name, or None after answering 401/429."""
+        try:
+            return self.server.verifier.verify(method, self.path, self.headers, body)
+        except devices.AuthError as e:
+            self._json(e.status, {"error": str(e), "code": e.code})
+            return None
+
+    def do_GET(self):
+        if not self._authorized():
+            if self.path.startswith("/api/v1/"):
+                return self._json(403, {"error": "forbidden", "code": "forbidden"})
+            return self._send(403, "Forbidden: open this through Tailscale, signed in as the machine's owner.\n", "text/plain")
+        if self.path.startswith("/api/v1/"):
+            if self._signed("GET", b"") is None:
+                return
+            user = self.headers.get("Tailscale-User-Name")
+            if self.path == "/api/v1/info":
+                return self._json(200, agent_info(user))
+            if self.path == "/api/v1/folders":
+                return self._json(200, {"folders": list_folders(), "user": user, "defaults": claude_defaults()})
+            if self.path == "/api/v1/update":
+                return self._json(*check_update())
+            return self._json(404, {"error": "not found", "code": "not_found"})
+        # Unsigned browser page (transition only; see API.md).
+        if self.path in ("/", "/index.html"):
+            return self._send(200, PAGE, "text/html")
+        if self.path == "/api/folders":
+            return self._json(200, {"folders": list_folders(), "user": self.headers.get("Tailscale-User-Name"),
+                                    "defaults": claude_defaults()})
+        self._send(404, "Not found\n", "text/plain")
+
+    def do_POST(self):
+        if not self._authorized():
+            return self._json(403, {"error": "forbidden", "code": "forbidden"})
+        if self.headers.get("X-Requested-With") != "claude-rc-web":
+            return self._json(400, {"error": "missing header", "code": "missing_header"})
+        body = self._body()
+        if body is None:
+            return self._json(413, {"error": "request too large", "code": "too_large"})
+        if self.path == "/api/v1/pair":
+            return self._pair(body)
+        if self.path.startswith("/api/v1/"):
+            if self._signed("POST", body) is None:
+                return
+            req = self._parse(body)
+            if req is None:
+                return self._json(400, {"error": "bad request", "code": "bad_request"})
+            if self.path == "/api/v1/action":
+                return self._json(*run_action(req))
+            if self.path == "/api/v1/create":
+                return self._json(*create_folder(req))
+            if self.path == "/api/v1/update":
+                return self._json(*run_update())
+            return self._json(404, {"error": "not found", "code": "not_found"})
+        # Unsigned browser page (transition only).
+        if self.path not in ("/api/action", "/api/create"):
+            return self._json(404, {"error": "not found"})
+        req = self._parse(body)
+        if req is None:
+            return self._json(400, {"error": "bad request"})
+        return self._json(*(create_folder(req) if self.path == "/api/create" else run_action(req)))
+
+    def _pair(self, body):
+        if not self.server.pair_limiter.allow():
+            return self._json(429, {"error": "too many pairing attempts; wait a minute", "code": "rate_limited"})
+        req = self._parse(body)
+        if req is None:
+            return self._json(400, {"error": "bad request", "code": "bad_request"})
+        name, secret_hex, code = req.get("deviceName"), req.get("secret"), req.get("code")
+        if not devices.valid_name(name):
+            return self._json(400, {"error": "deviceName: letters, numbers, space . _ - (max 64)", "code": "bad_name"})
+        if not devices.valid_secret(secret_hex):
+            return self._json(400, {"error": "secret must be 64 lowercase hex characters", "code": "bad_secret"})
+        if not self.server.codes.redeem(code):
+            return self._json(403, {"error": "Wrong or expired code. Run `claude-rc pair` on the PC for a new one.",
+                                    "code": "bad_code"})
+        self.server.store.add(name, secret_hex)
+        return self._json(200, {"device": name, **agent_info(self.headers.get("Tailscale-User-Name"))})
+
+
+FOLDER_RE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9._-]{0,99}")
+GH_OWNER = r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})"
+GH_REPO = r"[A-Za-z0-9._-]{1,100}"
+GH_PATTERNS = [
+    re.compile(rf"({GH_OWNER})/({GH_REPO})"),
+    re.compile(rf"https://github\.com/({GH_OWNER})/({GH_REPO})/?"),
+    re.compile(rf"git@github\.com:({GH_OWNER})/({GH_REPO})"),
+]
+# Non-interactive git over SSH: never prompt (no terminal behind this page).
+GIT_ENV = {**ENV, "GIT_TERMINAL_PROMPT": "0",
+           "GIT_SSH_COMMAND": "ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new"}
+
+
+def parse_github(text):
+    """'owner/repo' | https://github.com/owner/repo[.git] | git@github.com:owner/repo[.git]
+    -> (owner, repo) or None."""
+    if not isinstance(text, str):
+        return None
+    text = text.strip()
+    for pat in GH_PATTERNS:
+        m = pat.fullmatch(text)
+        if m:
+            owner, repo = m.group(1), m.group(2)
+            if repo.endswith(".git"):
+                repo = repo[:-4]
+            if repo in ("", ".", "..") or repo.startswith("."):
+                return None
+            return owner, repo
+    return None
+
+
+def main():
+    allowed = allowed_logins()
+    srv = Agent(("127.0.0.1", PORT), allowed)
+    print(f"claude-rc agent {agent_update.installed_version()} on http://127.0.0.1:{PORT} for "
+          f"{', '.join(sorted(allowed))}; folders under {', '.join(map(str, ROOTS))}", flush=True)
+    srv.serve_forever()
+
+
+if __name__ == "__main__":
+    main()

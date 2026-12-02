@@ -1,0 +1,39 @@
+# CLAUDE.md — linux-agent
+
+The claude-rc agent: keeps `claude remote-control` running per folder in `~/repos` on a Linux PC, and
+serves the JSON API (`API.md`) the DellServerTools app uses to manage it. Bash + Python standard library
+only; no pip packages, no new dependencies. Unrelated to the Gradle build.
+
+## Layout
+
+- `claude-rc.sh` — the CLI (`start|check|stop|attach|log|status|mode|autostart|boot|version|update|rollback|pair|devices`).
+  Sessions run in GNU screen inside their own `systemd-run --user --scope`, so they survive the agent restarting.
+- `rc-web/server.py` — HTTP API on 127.0.0.1 (`tailscale serve` shares it). `rc-web/devices.py` — pairing codes,
+  paired devices, HMAC request signatures. `rc-web/agent_update.py` — self-update/rollback.
+- `install.sh` — installs into `~/.local/share/claude-control/<version>/` + `current` symlink, writes the user units;
+  `--activate` is what an update runs. `build-release.sh OUTDIR` — the release tarball + `SHA256SUMS`.
+- `VERSION` — the agent version; a release tag `linux-agent-v<VERSION>` must match it.
+
+## Commands
+
+```bash
+python3 -m unittest discover -s tests -t tests     # all tests (CI runs this)
+bash -n claude-rc.sh install.sh build-release.sh
+./build-release.sh /tmp/out                        # what the release workflow publishes
+```
+
+## Rules
+
+- Security model, all of it, always: listen on 127.0.0.1 only; Tailscale owner check (`Tailscale-User-Login`) in
+  front of everything; `/api/v1` signed by a paired device (except `/pair`); POSTs need
+  `X-Requested-With: claude-rc-web`; actions take only a listed folder name, an allowlisted key/action, or a validated
+  GitHub `owner/repo`. Never pass paths or commands from a request to a shell. Never offer `bypassPermissions`
+  (or any permission mode/model/effort) through the API: the Claude app sets those per session.
+- Never log or print secrets, signatures or pairing codes (except `claude-rc pair` printing its code).
+- `API.md` is the contract with the app (`android/.../core/claude/`). Change both sides and their tests together;
+  bump `API_VERSION` only for breaking changes.
+- Updates read the releases *list* and pick the newest `linux-agent-v*` tag; never `releases/latest` (that is the
+  Android app's). Refuse anything that doesn't verify against `SHA256SUMS`.
+- Every behavioural change needs a test in `tests/` (stdlib `unittest`, no network: fakes only).
+- Never commit real hostnames, tailnet names, logins or paths: use `mypc`, `~/repos/myproject`, `owner@example.com`.
+- Release: bump `VERSION`, merge, then push tag `linux-agent-v<VERSION>` (`.github/workflows/linux-agent-release.yml`).

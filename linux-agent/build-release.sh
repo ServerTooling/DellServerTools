@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+# Build the release assets: claude-control-<version>.tar.gz and SHA256SUMS, in OUTDIR.
+# Used by .github/workflows/linux-agent-release.yml; safe to run locally.
+#   build-release.sh OUTDIR
+set -euo pipefail
+HERE="$(cd "$(dirname "$0")" && pwd)"
+OUT="$(mkdir -p "${1:?use: build-release.sh OUTDIR}" && cd "$1" && pwd)"
+VERSION="$(cat "$HERE/VERSION")"
+[[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Bad VERSION: $VERSION" >&2; exit 1; }
+TOP="claude-control-$VERSION"
+STAGE="$(mktemp -d)"; trap 'rm -rf "$STAGE"' EXIT
+mkdir "$STAGE/$TOP"
+# Only what runs on the PC: no tests, docs or caches.
+cp "$HERE/VERSION" "$HERE/claude-rc.sh" "$HERE/install.sh" "$STAGE/$TOP/"
+mkdir "$STAGE/$TOP/rc-web"
+cp "$HERE"/rc-web/*.py "$STAGE/$TOP/rc-web/"
+[[ -f "$HERE/rc-web/index.html" ]] && cp "$HERE/rc-web/index.html" "$STAGE/$TOP/rc-web/"
+chmod 755 "$STAGE/$TOP/claude-rc.sh" "$STAGE/$TOP/install.sh"
+# Reproducible: fixed owner, order and times.
+tar --sort=name --owner=0 --group=0 --numeric-owner --mtime='2000-01-01 00:00Z' \
+    -C "$STAGE" -czf "$OUT/$TOP.tar.gz" "$TOP"
+(cd "$OUT" && sha256sum "$TOP.tar.gz" > SHA256SUMS)
+echo "$OUT/$TOP.tar.gz"
+cat "$OUT/SHA256SUMS"
