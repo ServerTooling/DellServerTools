@@ -1,0 +1,43 @@
+name: Linux agent
+
+on:
+  push:
+    branches: ["**"]
+    paths:
+      - "linux-agent/**"
+      - ".github/workflows/linux-agent.yml"
+      - ".github/workflows/linux-agent-release.yml"
+  pull_request:
+    paths:
+      - "linux-agent/**"
+      - ".github/workflows/linux-agent.yml"
+      - ".github/workflows/linux-agent-release.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: linux-agent-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Shell syntax, Python tests, release tarball
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: linux-agent
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Shell syntax
+        run: bash -n claude-rc.sh install.sh build-release.sh
+
+      - name: Tests (stdlib unittest, no network)
+        run: python3 -m unittest discover -s tests -t tests -v
+
+      - name: Build the release assets
+        run: ./build-release.sh "$RUNNER_TEMP/out" && (cd "$RUNNER_TEMP/out" && sha256sum -c SHA256SUMS)

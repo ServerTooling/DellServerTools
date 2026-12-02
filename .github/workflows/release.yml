@@ -1,12 +1,18 @@
 name: Release
 
-# Every merge to main is published as a release named build-<N>; the app finds it through
-# GitHub's "latest release" and offers to update itself. A tag like v1.2.0 publishes the same
-# way under that name. Publishing needs the signing key secrets (see README): Android installs
+# Every merge to main that touches the app is published as a release named build-<N>; the app
+# finds it through GitHub's "latest release" and offers to update itself, so this workflow must be
+# the only one that makes a release "latest" (other components publish with --latest=false, under
+# their own tag prefixes: linux-agent-v*, later pve-runners-v*). A tag like v1.2.0 publishes the
+# same way under that name. Publishing needs the signing key secrets (see README): Android installs
 # an update only when it is signed with the same key as the installed app.
 on:
   push:
     branches: [main]
+    # Only app changes make a new APK (tag pushes ignore path filters, so v* tags always publish).
+    paths:
+      - "android/**"
+      - ".github/workflows/release.yml"
     tags: ["v*"]
   # Publish main again without a code change (Actions → Release → Run workflow).
   workflow_dispatch:
