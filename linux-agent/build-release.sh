@@ -14,7 +14,6 @@ mkdir "$STAGE/$TOP"
 cp "$HERE/VERSION" "$HERE/claude-rc.sh" "$HERE/install.sh" "$STAGE/$TOP/"
 mkdir "$STAGE/$TOP/rc-web"
 cp "$HERE"/rc-web/*.py "$STAGE/$TOP/rc-web/"
-[[ -f "$HERE/rc-web/index.html" ]] && cp "$HERE/rc-web/index.html" "$STAGE/$TOP/rc-web/"
 chmod 755 "$STAGE/$TOP/claude-rc.sh" "$STAGE/$TOP/install.sh"
 # Reproducible: fixed owner, order and times.
 tar --sort=name --owner=0 --group=0 --numeric-owner --mtime='2000-01-01 00:00Z' \

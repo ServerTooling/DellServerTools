@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""claude-rc agent: the JSON API the DellServerTools app uses to run claude-rc (Claude Code
+"""claude-rc agent: the JSON API (no web page) the DellServerTools app uses to run claude-rc (Claude Code
 Remote Control) for the folders in ~/repos. The contract is ../API.md.
 
 Security model (all of these, in this order)
@@ -159,9 +159,6 @@ def claude_defaults():
     except (OSError, ValueError):
         d = {}
     return {"model": d.get("model") or "Claude's default", "effort": d.get("effortLevel") or "default"}
-
-
-PAGE = (HERE / "index.html").read_text()
 
 
 def agent_info(user=None):
@@ -326,7 +323,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("X-Frame-Options", "DENY")
         self.send_header("Referrer-Policy", "no-referrer")
         self.send_header("Content-Security-Policy",
-                         "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'")
+                         "default-src 'none'; frame-ancestors 'none'")
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
         self.wfile.write(data)
@@ -362,27 +359,19 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         if not self._authorized():
-            if self.path.startswith("/api/v1/"):
-                return self._json(403, {"error": "forbidden", "code": "forbidden"})
-            return self._send(403, "Forbidden: open this through Tailscale, signed in as the machine's owner.\n", "text/plain")
-        if self.path.startswith("/api/v1/"):
-            if self._signed("GET", b"") is None:
-                return
-            user = self.headers.get("Tailscale-User-Name")
-            if self.path == "/api/v1/info":
-                return self._json(200, agent_info(user))
-            if self.path == "/api/v1/folders":
-                return self._json(200, {"folders": list_folders(), "user": user, "defaults": claude_defaults()})
-            if self.path == "/api/v1/update":
-                return self._json(*check_update())
+            return self._json(403, {"error": "forbidden", "code": "forbidden"})
+        if not self.path.startswith("/api/v1/"):
             return self._json(404, {"error": "not found", "code": "not_found"})
-        # Unsigned browser page (transition only; see API.md).
-        if self.path in ("/", "/index.html"):
-            return self._send(200, PAGE, "text/html")
-        if self.path == "/api/folders":
-            return self._json(200, {"folders": list_folders(), "user": self.headers.get("Tailscale-User-Name"),
-                                    "defaults": claude_defaults()})
-        self._send(404, "Not found\n", "text/plain")
+        if self._signed("GET", b"") is None:
+            return
+        user = self.headers.get("Tailscale-User-Name")
+        if self.path == "/api/v1/info":
+            return self._json(200, agent_info(user))
+        if self.path == "/api/v1/folders":
+            return self._json(200, {"folders": list_folders(), "user": user, "defaults": claude_defaults()})
+        if self.path == "/api/v1/update":
+            return self._json(*check_update())
+        return self._json(404, {"error": "not found", "code": "not_found"})
 
     def do_POST(self):
         if not self._authorized():
@@ -394,26 +383,20 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(413, {"error": "request too large", "code": "too_large"})
         if self.path == "/api/v1/pair":
             return self._pair(body)
-        if self.path.startswith("/api/v1/"):
-            if self._signed("POST", body) is None:
-                return
-            req = self._parse(body)
-            if req is None:
-                return self._json(400, {"error": "bad request", "code": "bad_request"})
-            if self.path == "/api/v1/action":
-                return self._json(*run_action(req))
-            if self.path == "/api/v1/create":
-                return self._json(*create_folder(req))
-            if self.path == "/api/v1/update":
-                return self._json(*run_update())
+        if not self.path.startswith("/api/v1/"):
             return self._json(404, {"error": "not found", "code": "not_found"})
-        # Unsigned browser page (transition only).
-        if self.path not in ("/api/action", "/api/create"):
-            return self._json(404, {"error": "not found"})
+        if self._signed("POST", body) is None:
+            return
         req = self._parse(body)
         if req is None:
-            return self._json(400, {"error": "bad request"})
-        return self._json(*(create_folder(req) if self.path == "/api/create" else run_action(req)))
+            return self._json(400, {"error": "bad request", "code": "bad_request"})
+        if self.path == "/api/v1/action":
+            return self._json(*run_action(req))
+        if self.path == "/api/v1/create":
+            return self._json(*create_folder(req))
+        if self.path == "/api/v1/update":
+            return self._json(*run_update())
+        return self._json(404, {"error": "not found", "code": "not_found"})
 
     def _pair(self, body):
         if not self.server.pair_limiter.allow():

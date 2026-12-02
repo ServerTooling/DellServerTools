@@ -20,7 +20,7 @@ class AgentTest(unittest.TestCase):
 
     def test_no_tailscale_login_is_forbidden_everywhere(self):
         for method, path in [("GET", "/api/v1/info"), ("GET", "/api/v1/folders"), ("POST", "/api/v1/pair"),
-                             ("POST", "/api/v1/action"), ("GET", "/api/folders"), ("GET", "/")]:
+                             ("POST", "/api/v1/action"), ("GET", "/api/v1/update")]:
             code, _ = self.agent.request(method, path, {} if method == "POST" else None, login=None)
             self.assertEqual(403, code, path)
 
@@ -38,7 +38,7 @@ class AgentTest(unittest.TestCase):
     # ---------------------------------------------------------------- CSRF header
 
     def test_post_without_requested_with_header_is_refused(self):
-        for path in ("/api/v1/action", "/api/v1/pair", "/api/action"):
+        for path in ("/api/v1/action", "/api/v1/pair", "/api/v1/create"):
             code, body = self.agent.request("POST", path, {}, headers={"X-Requested-With": None})
             self.assertEqual(400, code, path)
             self.assertEqual("missing header", body["error"])
@@ -183,6 +183,17 @@ class AgentTest(unittest.TestCase):
         self.assertEqual(200, code, body)
         self.assertTrue((ROOT / "fresh-1" / ".git").is_dir())
         self.assertEqual("fresh-1", body["status"]["name"])
+
+    def test_no_browser_page_or_unsigned_endpoints(self):
+        # The page and its unsigned /api/... paths were removed: only the paired app gets anything.
+        before = len(calls())
+        for method, path in [("GET", "/"), ("GET", "/index.html"), ("GET", "/api/folders"),
+                             ("POST", "/api/action"), ("POST", "/api/create")]:
+            code, body = self.agent.request(method, path, {"folder": "myproject", "action": "start"}
+                                            if method == "POST" else None)
+            self.assertEqual(404, code, path)
+            self.assertIsInstance(body, dict)
+        self.assertEqual(before, len(calls()))
 
     def test_unknown_v1_path_is_404(self):
         code, body = self.agent.signed("GET", "/api/v1/nope", secret=SECRET)

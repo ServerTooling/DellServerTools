@@ -210,8 +210,8 @@ seconds after answering. Remote Control sessions keep running.
 `updated: false` when already on the newest. **502** `update_failed` when it can't download or
 verify (nothing changes); **409** `busy` while another update runs.
 
-## Unsigned paths (transition only)
+## No web page
 
-Until the browser page is removed, `GET /`, `GET /api/folders`, `POST /api/action` and
-`POST /api/create` answer as before: Tailscale owner check (and the POST header), no signature,
-same bodies as their `/api/v1/` counterparts. Nothing new may use them.
+The agent serves no HTML and has no unsigned endpoints: anything outside `/api/v1/` is **404**
+`not_found` (after the Tailscale owner check). The old browser page (`/`, `/api/folders`,
+`/api/action`, `/api/create`) was removed once the app covered every action.
