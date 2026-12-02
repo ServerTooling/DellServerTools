@@ -48,6 +48,7 @@ class AppViewModels(
     val idracScreen: IdracScreenViewModel,
     val update: UpdateViewModel,
     val runners: RunnersViewModel,
+    val claude: ClaudeHostViewModel,
 )
 
 @Composable
@@ -110,6 +111,7 @@ fun DellServerToolsApp(vms: AppViewModels, onExit: () -> Unit) {
                     is Screen.Guest -> WithProfile(vms, screen.profileId) { GuestScreen(it, screen, vms) }
                     is Screen.Tasks -> WithProfile(vms, screen.profileId) { TasksScreen(it, vms) }
                     is Screen.Runners -> WithProfile(vms, screen.profileId) { RunnersScreen(it, vms) }
+                    is Screen.ClaudeHost -> WithProfile(vms, screen.profileId) { ClaudeHostScreen(it, vms) }
                     is Screen.TaskLog -> WithProfile(vms, screen.profileId) { TaskLogScreen(screen, vms) }
                     is Screen.Web -> WithProfile(vms, screen.profileId) { WebScreen(it, screen, vms) }
                     is Screen.VmConsole -> WithProfile(vms, screen.profileId) { VncScreen(it, screen, vms) }

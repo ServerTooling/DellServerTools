@@ -28,6 +28,7 @@ import androidx.compose.material.icons.filled.Computer
 import androidx.compose.material.icons.filled.DesktopWindows
 import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material.icons.automirrored.filled.HelpOutline
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
@@ -98,7 +99,7 @@ fun HomeScreen(profiles: List<ServerProfile>, vm: ServersViewModel, update: Upda
             if (profiles.isEmpty()) {
                 item {
                     Text(
-                        "Add your iDRAC6 and your Proxmox server to get started. " +
+                        "Add your iDRAC6, your Proxmox server or a Linux PC running Claude to get started. " +
                             "Everything stays on this phone.",
                         style = MaterialTheme.typography.bodyMedium,
                     )
@@ -108,14 +109,22 @@ fun HomeScreen(profiles: List<ServerProfile>, vm: ServersViewModel, update: Upda
                 Card(Modifier.fillMaxWidth().clickable { vm.open(profile) }) {
                     Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
                         Icon(
-                            if (profile.type == ServerType.IDRAC6) Icons.Filled.Dns else Icons.Filled.Computer,
+                            when (profile.type) {
+                                ServerType.IDRAC6 -> Icons.Filled.Dns
+                                ServerType.PROXMOX -> Icons.Filled.Computer
+                                ServerType.LINUX_CLAUDE -> Icons.Filled.Terminal
+                            },
                             contentDescription = null,
                         )
                         Spacer(Modifier.width(16.dp))
                         Column(Modifier.weight(1f)) {
                             Text(profile.displayName, fontWeight = FontWeight.SemiBold)
                             Text(
-                                "${profile.type.label} · ${profile.username}@${profile.host}",
+                                if (profile.type == ServerType.LINUX_CLAUDE) {
+                                    "${profile.type.label} · ${profile.host}:${profile.port}"
+                                } else {
+                                    "${profile.type.label} · ${profile.username}@${profile.host}"
+                                },
                                 style = MaterialTheme.typography.bodySmall,
                             )
                         }
@@ -135,6 +144,12 @@ fun HomeScreen(profiles: List<ServerProfile>, vm: ServersViewModel, update: Upda
                     }
                     Button(onClick = { vm.newProfile(ServerType.PROXMOX) }, modifier = Modifier.fillMaxWidth().testTag("add-proxmox")) {
                         Text("Add Proxmox VE server")
+                    }
+                    Button(
+                        onClick = { vm.newProfile(ServerType.LINUX_CLAUDE) },
+                        modifier = Modifier.fillMaxWidth().testTag("add-linux-claude"),
+                    ) {
+                        Text("Add Linux PC (Claude)")
                     }
                     OutlinedButton(onClick = { pickFile.launch(arrayOf("*/*")) }, modifier = Modifier.fillMaxWidth()) {
                         Text("Import iDRAC viewer.jnlp")
@@ -186,6 +201,10 @@ private fun UpdateCard(release: AppRelease, progress: Float?, update: UpdateView
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun EditServerScreen(screen: Screen.Edit, vm: ServersViewModel) {
+    if (screen.profile.type == ServerType.LINUX_CLAUDE) {
+        EditLinuxPcScreen(screen, vm)
+        return
+    }
     val original = screen.profile
     val isIdrac = original.type == ServerType.IDRAC6
     var name by rememberSaveable { mutableStateOf(original.name) }
@@ -419,6 +438,122 @@ fun EditServerScreen(screen: Screen.Edit, vm: ServersViewModel) {
     }
 }
 
+/**
+ * A Linux PC running the claude-rc agent: name, Tailscale host and port, and the one-time pairing code. No
+ * username or password: the agent trusts the PC owner's Tailscale identity plus the secret made when pairing.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun EditLinuxPcScreen(screen: Screen.Edit, vm: ServersViewModel) {
+    val original = screen.profile
+    val state by vm.state.collectAsStateWithLifecycle()
+    val pairing = state.pairing
+    val paired = !screen.isNew && vm.claudeDeviceSecret(original) != null && original.deviceName.isNotBlank()
+    var name by rememberSaveable { mutableStateOf(original.name) }
+    var host by rememberSaveable { mutableStateOf(original.host) }
+    var port by rememberSaveable { mutableStateOf(original.port.toString()) }
+    var code by rememberSaveable { mutableStateOf("") }
+    var confirmDelete by remember { mutableStateOf(false) }
+    val portValue = port.toIntOrNull()?.takeIf { it in 1..65535 }
+    val codeValid = code.isEmpty() || code.length == 6
+    val valid = host.isNotBlank() && portValue != null && codeValid && (paired || code.length == 6) && !pairing.busy
+
+    Column(Modifier.fillMaxSize().imePadding()) {
+        TopAppBar(
+            title = { Text(if (screen.isNew) "Add Linux PC (Claude)" else "Edit ${original.displayName}") },
+            navigationIcon = { IconButton(onClick = { vm.back() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } },
+        )
+        Column(
+            Modifier.verticalScroll(rememberScrollState()).padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(
+                "Manages Claude Code Remote Control on a Linux PC running the claude-rc agent " +
+                    "(linux-agent/ in this app's repository), over Tailscale. On the PC, run `claude-rc pair` " +
+                    "and enter the code it prints.",
+                style = MaterialTheme.typography.bodySmall,
+            )
+            OutlinedTextField(
+                value = name,
+                onValueChange = { name = it },
+                label = { Text("Name (optional)") },
+                placeholder = { Text("Workstation") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth().testTag("field-name"),
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = host,
+                    onValueChange = { host = it.trim() },
+                    label = { Text("Tailscale name") },
+                    placeholder = { Text("mypc") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false),
+                    modifier = Modifier.weight(1f).testTag("field-host"),
+                )
+                OutlinedTextField(
+                    value = port,
+                    onValueChange = { port = it.filter(Char::isDigit).take(5) },
+                    label = { Text("Port") },
+                    singleLine = true,
+                    isError = portValue == null,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    modifier = Modifier.width(110.dp).testTag("field-port"),
+                )
+            }
+            OutlinedTextField(
+                value = code,
+                onValueChange = { code = it.filter(Char::isDigit).take(6) },
+                label = { Text(if (paired) "Pairing code (only to pair again)" else "Pairing code") },
+                placeholder = { Text("123456") },
+                supportingText = {
+                    Text(
+                        if (paired) {
+                            "Paired as ${original.deviceName}. Leave empty to keep it."
+                        } else {
+                            "From `claude-rc pair` on the PC; works once, for 5 minutes."
+                        },
+                    )
+                },
+                isError = !codeValid,
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                modifier = Modifier.fillMaxWidth().testTag("field-pair-code"),
+            )
+            pairing.error?.let {
+                Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.testTag("pair-error"))
+            }
+            if (pairing.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+            Button(
+                onClick = {
+                    vm.saveLinuxPc(
+                        original.copy(name = name.trim(), host = host, port = portValue ?: original.port, username = ""),
+                        code,
+                    )
+                },
+                enabled = valid,
+                modifier = Modifier.fillMaxWidth().testTag("save"),
+            ) { Text(if (code.isNotEmpty()) "Pair and save" else "Save") }
+            if (!screen.isNew) {
+                TextButton(onClick = { confirmDelete = true }, modifier = Modifier.fillMaxWidth()) {
+                    Text("Delete server", color = MaterialTheme.colorScheme.error)
+                }
+            }
+        }
+    }
+
+    if (confirmDelete) {
+        ConfirmDialog(
+            title = "Delete ${original.displayName}?",
+            text = "Removes the PC and this phone's pairing secret from this phone. To revoke it on the PC too, " +
+                "run `claude-rc devices revoke ${original.deviceName.ifBlank { "NAME" }}` there.",
+            confirmLabel = "Delete",
+            onConfirm = { vm.delete(original) },
+            onDismiss = { confirmDelete = false },
+        )
+    }
+}
+
 @Composable
 fun AppHelpDialog(version: String, checking: Boolean, onCheckForUpdate: () -> Unit, onDismiss: () -> Unit) {
     AlertDialog(
@@ -442,6 +577,12 @@ fun AppHelpDialog(version: String, checking: Boolean, onCheckForUpdate: () -> Un
                         "snapshots, backups, tasks, node reboot/shutdown, plus an SSH shell. Anything else " +
                         "is available in the full Proxmox web interface built into the app (VM consoles included), " +
                         "logged in automatically.",
+                )
+                Text("Linux PC (Claude)", fontWeight = FontWeight.SemiBold)
+                Text(
+                    "Start, stop and answer Claude Code Remote Control sessions for each project folder on a Linux " +
+                        "PC running the claude-rc agent, over Tailscale. Pair once with the code from `claude-rc pair`; " +
+                        "permission mode, model and effort stay in the Claude app.",
                 )
                 Text("Security", fontWeight = FontWeight.SemiBold)
                 Text(

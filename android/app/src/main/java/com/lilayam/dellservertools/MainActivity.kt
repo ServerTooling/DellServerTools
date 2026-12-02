@@ -9,6 +9,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import com.lilayam.dellservertools.ui.AppViewModels
+import com.lilayam.dellservertools.ui.ClaudeHostViewModel
 import com.lilayam.dellservertools.ui.DellServerToolsApp
 import com.lilayam.dellservertools.ui.IdracScreenViewModel
 import com.lilayam.dellservertools.ui.ProxmoxViewModel
@@ -24,13 +25,14 @@ class MainActivity : ComponentActivity() {
     private val idracScreen: IdracScreenViewModel by viewModels()
     private val update: UpdateViewModel by viewModels()
     private val runners: RunnersViewModel by viewModels()
+    private val claude: ClaudeHostViewModel by viewModels()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         if (savedInstanceState == null) handleIntent(intent)
         setContent {
-            DellServerToolsApp(AppViewModels(servers, terminal, proxmox, idracScreen, update, runners), onExit = ::finish)
+            DellServerToolsApp(AppViewModels(servers, terminal, proxmox, idracScreen, update, runners, claude), onExit = ::finish)
         }
     }
 

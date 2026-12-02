@@ -2,7 +2,16 @@
 
 An Android app for managing a home-lab Dell PowerEdge server and the
 [Proxmox VE](https://www.proxmox.com/en/proxmox-virtual-environment) host running on it, from your phone.
-No Java and no PC required.
+No Java and no PC required. It also manages [Claude Code Remote Control](https://claude.ai/code) sessions on your
+Linux PCs, through a small agent ([`linux-agent/`](linux-agent)).
+
+This repository holds every component, each in its own folder with its own releases:
+
+| Folder | What | Releases |
+| --- | --- | --- |
+| [`android/`](android) | the app | `build-<N>` on every app change to `main`, `v*` tags; always the "latest" release |
+| [`linux-agent/`](linux-agent) | claude-rc agent for Linux PCs | `linux-agent-v<x.y.z>` tags |
+| [`pc-console/`](pc-console) | Windows launcher for the iDRAC6 Java console | none (run from a checkout) |
 
 ## Features
 
@@ -55,6 +64,18 @@ This app talks to the iDRAC over **SSH** instead:
 - **Full Proxmox web interface built in**, already logged in, for everything else (creating VMs,
   uploading ISOs, firewall, users, …). Toggle between the desktop and mobile layout.
 
+### Linux PC (Claude)
+
+For PCs running the [claude-rc agent](linux-agent) (no Proxmox needed), over [Tailscale](https://tailscale.com):
+
+- **Folders** in `~/repos` with their Remote Control status: **Online**, **Input req** (waiting for an answer),
+  **Offline**, and **Open session** to jump into the Claude app.
+- **Start / Restart / Stop / Log** per folder; answer one-time questions (**Yes / No / 1 / 2 / Enter**) while
+  reading the session's terminal; **Auto start on reboot**.
+- **New node**: clone a GitHub `owner/repo` or create an empty git folder.
+- The agent's version, and **Update** it to the newest release.
+- Permission mode, model and effort stay in the Claude app, per session.
+
 ## Install
 
 Download the latest APK from the [Releases](../../releases) page and open it on your phone
@@ -64,8 +85,8 @@ Download the latest APK from the [Releases](../../releases) page and open it on 
 starts (and from **About → Check for updates**) and shows an **Update** card; tapping it downloads and installs
 the new version. Android asks you to confirm the first time; from then on (Android 12+) the app is its own
 installer and updates install without a prompt. Android only installs an update signed with the same key
-as the installed app, so a build from your own PC (debug key) has to be uninstalled once before the first
-release build goes on. If you'd rather not have the app check, [Obtainium](https://github.com/ImranR98/Obtainium)
+as the installed app. A debug build from your own PC installs beside it as **DST Debug**
+(`com.lilayam.dellservertools.debug`) instead of replacing it. If you'd rather not have the app check, [Obtainium](https://github.com/ImranR98/Obtainium)
 can track this repository's releases instead.
 
 ## Setup
@@ -118,6 +139,15 @@ screen preview opens it inside the app (full keyboard and mouse, including the B
 4. For pve-runners, the server settings have its port (8765 unless its `web.listen` changed). The account or
    token needs `Sys.Modify` on the node, as for the service's settings.
 
+### Linux PC (Claude)
+
+1. On the PC, install the agent: `linux-agent/install.sh` (see [its README](linux-agent/README.md)). Tailscale must be
+   on, on the PC and on the phone, signed in to the same account (the PC's owner).
+2. On the PC, run `claude-rc pair`: it prints a 6-digit code, valid once for 5 minutes.
+3. In the app: **Add Linux PC (Claude)**, enter the PC's Tailscale name (e.g. `mypc`), port `8787` and the code.
+
+A lost phone: `claude-rc devices revoke <name>` on the PC (`claude-rc devices list` shows the names).
+
 ## Security
 
 - Everything stays on the phone. There is no server, account or analytics.
@@ -125,6 +155,10 @@ screen preview opens it inside the app (full keyboard and mouse, including the B
   API token secrets are stored the same way. App data is excluded from backups.
 - SSH host keys and self-signed TLS certificates are pinned on first use. If one changes, the app warns
   you before connecting.
+- Linux PCs: the agent listens on the PC's loopback only and is reached through `tailscale serve`. It answers
+  only the PC owner's Tailscale identity, and only requests signed (HMAC-SHA256, with replay protection) by a phone
+  that paired with a one-time code; the phone's pairing secret is stored like passwords. Optionally limit port 8787
+  to your phone with a [Tailscale ACL](linux-agent/README.md#limit-port-8787-to-your-phone-optional).
 - The iDRAC6 only supports old SSH algorithms (SHA-1 key exchange, `ssh-rsa`/`ssh-dss`, CBC ciphers).
   They are enabled for iDRAC6 connections only. Keep the iDRAC on a trusted management network.
 
@@ -153,7 +187,7 @@ cd android
 | Kind | Where | What it covers | Run |
 | --- | --- | --- | --- |
 | Unit | `app/src/test/.../core` | JNLP parsing, terminal emulator, profiles, Proxmox JSON, commands | `./gradlew testDebugUnitTest` |
-| Integration | `app/src/test/.../integration` | iDRAC screen preview client against a fake iDRAC web interface (login, ST2 token, session expiry, too many sessions); Proxmox client against a fake HTTPS Proxmox API (self-signed cert pinning, login, CSRF, ticket renewal, API tokens, tasks, snapshots); SSH against an in-process server that only speaks the iDRAC6's legacy algorithms (trust on first use, racadm, `console com2` and Ctrl+\, bad password, changed host key) | `./gradlew testDebugUnitTest` |
+| Integration | `app/src/test/.../integration` | iDRAC screen preview client against a fake iDRAC web interface (login, ST2 token, session expiry, too many sessions); Proxmox client against a fake HTTPS Proxmox API (self-signed cert pinning, login, CSRF, ticket renewal, API tokens, tasks, snapshots); SSH against an in-process server that only speaks the iDRAC6's legacy algorithms (trust on first use, racadm, `console com2` and Ctrl+\, bad password, changed host key); the Linux PC client against a fake claude-rc agent (pairing, signed requests, revoked phone, actions, update) | `./gradlew testDebugUnitTest` |
 | End-to-end | `app/src/sharedTest/.../e2e` | The real app driven through its UI: add/edit/delete servers, `viewer.jnlp` import, password prompt and connection errors, the iDRAC screen preview (certificate approval, image, logout), and a full Proxmox flow (certificate approval, overview, starting a VM and following its task, tasks and node screens) against fake servers running in the test | On the JVM with Robolectric: `./gradlew testDebugUnitTest`. On a device or emulator: `./gradlew connectedDebugAndroidTest` |
 
 The fakes (Proxmox API, iDRAC web interface) and the end-to-end tests live in `app/src/sharedTest`, which is part
@@ -164,8 +198,21 @@ and attaches the debug APK to each run as an artifact. The on-device emulator ru
 
 ### Releases
 
-The [Release workflow](.github/workflows/release.yml) publishes every push to `main` as a release named
-`build-<N>` (version code N, keeping the ten newest) and every `v*` tag under its own name. The APK asset is
+Each component releases on its own; only the app's releases are ever marked "latest", because the app's updater
+reads `releases/latest`.
+
+- **App** ([release.yml](.github/workflows/release.yml)): every push to `main` that changes `android/` (or that
+  workflow) is published as a release named `build-<N>` (version code N, keeping the ten newest); every `v*` tag is
+  published under its own name. Changes elsewhere (agent, docs) publish no APK.
+- **Linux agent** ([linux-agent-release.yml](.github/workflows/linux-agent-release.yml)): bump
+  `linux-agent/VERSION`, merge, then push the tag `linux-agent-v<VERSION>`. It publishes
+  `claude-control-<VERSION>.tar.gz` and `SHA256SUMS`, not marked latest. Agents update from it
+  (`claude-rc update` or **Update** in the app); they read the releases list and pick the newest
+  `linux-agent-v*` tag. Its tests run on changes to `linux-agent/` ([linux-agent.yml](.github/workflows/linux-agent.yml)).
+- A future component (e.g. `proxmox-runners/`, tags `pve-runners-v*`) follows the agent's pattern: its own tag
+  prefix, path-filtered CI, `--latest=false`.
+
+App releases: the [Release workflow](.github/workflows/release.yml) publishes the APK. The APK asset is
 `DellServerTools-<versionCode>.apk`; the in-app updater reads the version code from that name. Nothing is
 published until these repository secrets hold the signing key, since every release must be signed with the
 same key for updates to install:
@@ -191,7 +238,10 @@ android/app/src/main/java/com/lilayam/dellservertools/
     QuickCommands.kt       racadm / Proxmox shell shortcuts and special keys
     ServerProfile.kt       saved server model
     proxmox/               Proxmox VE API client, models, TLS pinning
+    claude/                claude-rc agent client (Linux PCs), request signing
   ui/              Jetpack Compose screens and view models
+linux-agent/       claude-rc agent for Linux PCs (bash + Python stdlib); API.md is the app's contract
+pc-console/        Windows launcher for the iDRAC6 Java console
 ```
 
 ## License

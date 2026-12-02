@@ -1,0 +1,196 @@
+package com.lilayam.dellservertools.testing
+
+import java.io.Closeable
+import java.net.InetAddress
+import java.security.MessageDigest
+import java.util.concurrent.CopyOnWriteArrayList
+import javax.crypto.Mac
+import javax.crypto.spec.SecretKeySpec
+import okhttp3.mockwebserver.Dispatcher
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.RecordedRequest
+import org.json.JSONArray
+import org.json.JSONObject
+
+/**
+ * A fake claude-rc agent (linux-agent/rc-web/server.py) over real HTTP, speaking linux-agent/API.md: pairing with a
+ * one-time code, HMAC-signed requests (checked here with its own code, not the app's signer), folders and actions.
+ * It plays `tailscale serve` too, so it doesn't check Tailscale headers.
+ */
+class FakeClaudeHost : Closeable {
+    val server = MockWebServer()
+    val port: Int get() = server.port
+
+    /** The code `claude-rc pair` would have printed; single use. */
+    @Volatile
+    var pairingCode: String? = "123456"
+
+    /** Paired devices: name to secret (hex). */
+    val devices = java.util.concurrent.ConcurrentHashMap<String, String>()
+
+    /** "folder action[ extra]" for each action the app ran, e.g. "myproject key y". */
+    val actions = CopyOnWriteArrayList<String>()
+
+    /** Requests refused for their signature, by code. */
+    val refused = CopyOnWriteArrayList<String>()
+
+    @Volatile
+    var version = "1.0.0"
+
+    @Volatile
+    var updates = 0
+
+    private data class Folder(var health: String, var autostart: Boolean, var screen: String)
+
+    private val folders = linkedMapOf(
+        "myproject" to Folder("down", false, ""),
+        "waiting-one" to Folder("waiting", true, "Do you trust the files in this folder?\n 1. Yes\n 2. No\n(y/n)?"),
+    )
+    private val nonces = mutableSetOf<String>()
+
+    init {
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse = handle(request)
+        }
+        server.start(InetAddress.getByName("127.0.0.1"), 0)
+    }
+
+    private fun json(code: Int, body: JSONObject) =
+        MockResponse().setResponseCode(code).setHeader("Content-Type", "application/json").setBody(body.toString())
+
+    private fun error(code: Int, token: String, msg: String) = json(code, JSONObject().put("error", msg).put("code", token))
+
+    @Synchronized
+    private fun handle(r: RecordedRequest): MockResponse {
+        val path = r.path.orEmpty()
+        val body = r.body.clone().readByteArray()
+        if (r.method == "POST" && r.getHeader("X-Requested-With") != "claude-rc-web") {
+            return error(400, "missing_header", "missing header")
+        }
+        if (path == "/api/v1/pair" && r.method == "POST") return pair(JSONObject(String(body)))
+        verify(r, path, body)?.let { (token, msg) ->
+            refused += token
+            return error(401, token, msg)
+        }
+        val req = if (body.isEmpty()) JSONObject() else JSONObject(String(body))
+        return when {
+            path == "/api/v1/info" -> json(200, info())
+            path == "/api/v1/folders" -> json(200, JSONObject().put("folders", JSONArray(folders.keys.map(::status)))
+                .put("user", "Me").put("defaults", defaults()))
+            path == "/api/v1/action" && r.method == "POST" -> action(req)
+            path == "/api/v1/create" && r.method == "POST" -> create(req)
+            path == "/api/v1/update" && r.method == "GET" ->
+                json(200, JSONObject().put("current", version).put("latest", "1.1.0").put("tag", "linux-agent-v1.1.0")
+                    .put("available", version != "1.1.0"))
+            path == "/api/v1/update" && r.method == "POST" -> {
+                val from = version
+                version = "1.1.0"
+                updates++
+                json(200, JSONObject().put("from", from).put("to", version).put("updated", from != version)
+                    .put("restarting", from != version).put("output", "Updated $from -> $version; the agent restarts in a few seconds."))
+            }
+            else -> error(404, "not_found", "not found")
+        }
+    }
+
+    private fun verify(r: RecordedRequest, path: String, body: ByteArray): Pair<String, String>? {
+        val device = r.getHeader("X-CC-Device")
+        val ts = r.getHeader("X-CC-Timestamp")
+        val nonce = r.getHeader("X-CC-Nonce")
+        val sig = r.getHeader("X-CC-Signature")
+        if (device == null || ts == null || nonce == null || sig == null) return "unsigned" to "unsigned"
+        val secret = devices[device] ?: return "unknown_device" to "not paired"
+        val t = ts.toLongOrNull() ?: return "skew" to "bad timestamp"
+        if (kotlin.math.abs(System.currentTimeMillis() / 1000 - t) > 60) return "skew" to "clock skew"
+        val bodyHash = MessageDigest.getInstance("SHA-256").digest(body).joinToString("") { "%02x".format(it) }
+        val message = "${r.method}\n$path\n$ts\n$nonce\n$bodyHash"
+        val mac = Mac.getInstance("HmacSHA256").apply {
+            init(SecretKeySpec(secret.chunked(2).map { it.toInt(16).toByte() }.toByteArray(), "HmacSHA256"))
+        }
+        val want = mac.doFinal(message.toByteArray()).joinToString("") { "%02x".format(it) }
+        if (!MessageDigest.isEqual(want.toByteArray(), sig.toByteArray())) return "bad_signature" to "bad signature"
+        if (!nonces.add("$device/$nonce")) return "replay" to "replayed"
+        return null
+    }
+
+    private fun pair(req: JSONObject): MockResponse {
+        val name = req.optString("deviceName")
+        val secret = req.optString("secret")
+        if (!Regex("[A-Za-z0-9][A-Za-z0-9 ._-]{0,63}").matches(name)) return error(400, "bad_name", "bad deviceName")
+        if (!Regex("[0-9a-f]{64}").matches(secret)) return error(400, "bad_secret", "bad secret")
+        val code = pairingCode
+        if (code == null || req.optString("code") != code) {
+            return error(403, "bad_code", "Wrong or expired code. Run `claude-rc pair` on the PC for a new one.")
+        }
+        pairingCode = null
+        devices[name] = secret
+        return json(200, info().put("device", name))
+    }
+
+    private fun defaults() = JSONObject().put("model", "claude-sonnet-5-5").put("effort", "high")
+
+    private fun info() = JSONObject().put("agentVersion", version).put("apiVersion", 1).put("hostname", "mypc")
+        .put("defaults", defaults()).put("user", "Me")
+
+    private fun status(name: String): JSONObject {
+        val f = folders.getValue(name)
+        val detail = when (f.health) {
+            "ok" -> "Connected · ~/repos/$name"
+            "waiting" -> "Waiting for an answer · ~/repos/$name"
+            else -> "Not running · ~/repos/$name"
+        }
+        return JSONObject().put("name", name).put("path", "/home/me/repos/$name").put("health", f.health)
+            .put("detail", detail).put("autostart", f.autostart)
+            .put("link", if (f.health == "ok") "https://claude.ai/code/session_$name" else JSONObject.NULL)
+            .put("screen", f.screen)
+    }
+
+    private fun action(req: JSONObject): MockResponse {
+        val name = req.optString("folder")
+        val f = folders[name] ?: return error(400, "unknown_folder", "unknown folder")
+        val action = req.optString("action")
+        var output = "claude-rc: did $action"
+        when (action) {
+            "start", "restart" -> {
+                f.health = "ok"
+                f.screen = "Remote Control active: https://claude.ai/code/session_$name"
+            }
+            "stop" -> {
+                f.health = "down"
+                f.screen = ""
+            }
+            "log" -> output = "line one\nline two"
+            "autostart" -> {
+                if (!req.has("on") || req.get("on") !is Boolean) return error(400, "bad_request", "on must be true or false")
+                f.autostart = req.getBoolean("on")
+            }
+            "key" -> {
+                val key = req.optString("key")
+                if (key !in setOf("y", "n", "1", "2", "enter")) return error(400, "key_not_allowed", "key not allowed")
+                output = "sent $key"
+                f.health = "ok"
+                f.screen = "Remote Control active"
+            }
+            else -> return error(400, "unknown_action", "unknown action")
+        }
+        actions += listOfNotNull(name, action, req.opt("key")?.toString(), req.opt("on")?.toString()).joinToString(" ")
+        return json(200, JSONObject().put("code", 0).put("output", output).put("status", status(name)))
+    }
+
+    private fun create(req: JSONObject): MockResponse {
+        val name = when (req.optString("kind")) {
+            "clone" -> Regex("([A-Za-z0-9-]+)/([A-Za-z0-9._-]+)").matchEntire(req.optString("repo"))?.groupValues?.get(2)
+                ?: return error(400, "bad_repo", "Use owner/repo, https://github.com/owner/repo or git@github.com:owner/repo")
+            "new" -> req.optString("name").takeIf { Regex("[A-Za-z0-9_][A-Za-z0-9._-]{0,99}").matches(it) }
+                ?: return error(400, "bad_name", "bad folder name")
+            else -> return error(400, "bad_request", "unknown kind")
+        }
+        if (name in folders) return error(409, "exists", "$name already exists in /home/me/repos")
+        folders[name] = Folder("down", false, "")
+        actions += "$name create ${req.optString("kind")}"
+        return json(200, JSONObject().put("output", "Created /home/me/repos/$name").put("status", status(name)))
+    }
+
+    override fun close() = server.shutdown()
+}
