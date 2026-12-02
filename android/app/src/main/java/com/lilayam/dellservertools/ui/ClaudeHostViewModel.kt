@@ -1,0 +1,204 @@
+package com.lilayam.dellservertools.ui
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.lilayam.dellservertools.core.claude.ClaudeActionResult
+import com.lilayam.dellservertools.core.claude.ClaudeApiException
+import com.lilayam.dellservertools.core.claude.ClaudeDefaults
+import com.lilayam.dellservertools.core.claude.ClaudeFolder
+import com.lilayam.dellservertools.core.claude.ClaudeHostClient
+import com.lilayam.dellservertools.core.claude.ClaudeHostInfo
+import com.lilayam.dellservertools.core.claude.ClaudeKey
+import com.lilayam.dellservertools.core.claude.ClaudeUpdateCheck
+import java.net.ConnectException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+data class ClaudeHostUiState(
+    val loading: Boolean = false,
+    val error: String? = null,
+    /** The phone must pair again (revoked, or the PC's devices were reset). */
+    val needsPairing: Boolean = false,
+    val info: ClaudeHostInfo? = null,
+    val folders: List<ClaudeFolder> = emptyList(),
+    val defaults: ClaudeDefaults? = null,
+    /** Folders with an action in flight. */
+    val busy: Set<String> = emptySet(),
+    /** The last action's output, per folder (the page's per-card output box). */
+    val output: Map<String, String> = emptyMap(),
+    val creating: Boolean = false,
+    val createOutput: String? = null,
+    val createError: String? = null,
+    val update: ClaudeUpdateCheck? = null,
+    val updating: Boolean = false,
+    val message: String? = null,
+)
+
+/** A Linux PC's claude-rc agent: its folders and their Remote Control sessions, as the Control Deck page had them. */
+class ClaudeHostViewModel : ViewModel() {
+    private val _state = MutableStateFlow(ClaudeHostUiState())
+    val state: StateFlow<ClaudeHostUiState> = _state.asStateFlow()
+
+    private var client: ClaudeHostClient? = null
+
+    fun open(client: ClaudeHostClient) {
+        // Coming back to the same PC keeps what's shown, unless it failed (e.g. it was just paired again).
+        if (this.client?.baseUrl == client.baseUrl && _state.value.info != null && _state.value.error == null) {
+            this.client = client
+            return
+        }
+        this.client = client
+        _state.value = ClaudeHostUiState(loading = true)
+        reload()
+    }
+
+    fun reload() {
+        val c = client ?: return
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) { runCatching { c.info() to c.folders() } }
+            if (c !== client) return@launch
+            result.onSuccess { (info, folders) ->
+                _state.update {
+                    it.copy(loading = false, error = null, needsPairing = false, info = info, folders = folders.folders,
+                        defaults = folders.defaults)
+                }
+            }.onFailure { e -> fail(e) }
+        }
+    }
+
+    /** Refreshes the folders for the auto-refresh; leaves folders with an action in flight as they are. */
+    fun poll() {
+        val c = client ?: return
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) { runCatching { c.folders() } }
+            if (c !== client) return@launch
+            result.onSuccess { f ->
+                _state.update { s ->
+                    val kept = f.folders.map { new -> if (new.name in s.busy) s.folders.firstOrNull { it.name == new.name } ?: new else new }
+                    s.copy(error = null, folders = kept, defaults = f.defaults)
+                }
+            }.onFailure { e -> fail(e) }
+        }
+    }
+
+    fun start(folder: String) = act(folder) { it.start(folder) }
+
+    fun restart(folder: String) = act(folder) { it.restart(folder) }
+
+    fun stop(folder: String) = act(folder) { it.stop(folder) }
+
+    fun log(folder: String) = act(folder) { it.log(folder) }
+
+    fun sendKey(folder: String, key: ClaudeKey) = act(folder) { it.sendKey(folder, key) }
+
+    fun setAutostart(folder: String, on: Boolean) {
+        // Show the new value at once; a failure puts the folder back as the agent reports it.
+        _state.update { s -> s.copy(folders = s.folders.map { if (it.name == folder) it.copy(autostart = on) else it }) }
+        act(folder) { it.setAutostart(folder, on) }
+    }
+
+    private fun act(folder: String, call: (ClaudeHostClient) -> ClaudeActionResult) {
+        val c = client ?: return
+        if (folder in _state.value.busy) return
+        _state.update { it.copy(busy = it.busy + folder) }
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) { runCatching { call(c) } }
+            if (c !== client) return@launch
+            result.onSuccess { r ->
+                _state.update { s ->
+                    s.copy(busy = s.busy - folder, output = s.output + (folder to r.output), folders = s.folders.withStatus(r.status))
+                }
+            }.onFailure { e ->
+                _state.update { it.copy(busy = it.busy - folder, output = it.output + (folder to "ERR: ${describe(e)}")) }
+                if (e is ClaudeApiException && e.httpStatus == 401) fail(e) else poll()
+            }
+        }
+    }
+
+    /** Clones `owner/repo` ([clone]) or makes a new empty git folder, under ~/repos on the PC. */
+    fun create(value: String, clone: Boolean) {
+        val c = client ?: return
+        _state.update { it.copy(creating = true, createOutput = null, createError = null) }
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) { runCatching { if (clone) c.clone(value) else c.newFolder(value) } }
+            if (c !== client) return@launch
+            result.onSuccess { r ->
+                _state.update { s ->
+                    s.copy(creating = false, createOutput = r.output + "\nPress Start on its card to begin a Remote Control session.",
+                        folders = s.folders.withStatus(r.status).sortedBy { it.name })
+                }
+            }.onFailure { e -> _state.update { it.copy(creating = false, createError = describe(e)) } }
+        }
+    }
+
+    fun checkUpdate() {
+        val c = client ?: return
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) { runCatching { c.checkUpdate() } }
+            if (c !== client) return@launch
+            result.onSuccess { u ->
+                _state.update {
+                    it.copy(update = u, message = if (u.available) null else "Agent ${u.current} is up to date.")
+                }
+            }.onFailure { e -> _state.update { it.copy(message = "Couldn't check for updates: ${describe(e)}") } }
+        }
+    }
+
+    fun update() {
+        val c = client ?: return
+        _state.update { it.copy(updating = true) }
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) { runCatching { c.update() } }
+            if (c !== client) return@launch
+            result.onSuccess { r ->
+                _state.update { it.copy(updating = r.updated, message = r.output, update = null) }
+                if (r.updated) {
+                    // The agent restarts a couple of seconds after answering; read its new version once it's back.
+                    // (Waited off the main thread: real time, not the UI clock.)
+                    withContext(Dispatchers.IO) { delay(RESTART_WAIT_MS) }
+                    _state.update { it.copy(updating = false) }
+                    reload()
+                }
+            }.onFailure { e -> _state.update { it.copy(updating = false, message = "Update failed: ${describe(e)}") } }
+        }
+    }
+
+    fun clearMessage() = _state.update { it.copy(message = null) }
+
+    private fun fail(e: Throwable) {
+        val unpaired = e is ClaudeApiException && e.code in setOf("unknown_device", "bad_signature", "unsigned")
+        _state.update { it.copy(loading = false, error = describe(e), needsPairing = unpaired) }
+    }
+
+    private fun List<ClaudeFolder>.withStatus(f: ClaudeFolder): List<ClaudeFolder> =
+        if (any { it.name == f.name }) map { if (it.name == f.name) f else it } else this + f
+
+    private fun describe(e: Throwable): String {
+        val causes = generateSequence(e) { it.cause }.toList()
+        return when {
+            e is ClaudeApiException -> when (e.code) {
+                "unknown_device", "bad_signature", "unsigned" ->
+                    "This PC doesn't know this phone any more. Edit the PC and pair again (claude-rc pair)."
+                "skew" -> "This phone's clock is more than a minute off the PC's. Set both to automatic time."
+                "forbidden" -> "The PC refused this phone's Tailscale account. Sign in to Tailscale as the PC's owner."
+                else -> e.message ?: "Error ${e.httpStatus}"
+            }
+            causes.any { it is UnknownHostException || it is ConnectException } ->
+                "Can't reach the PC. Is Tailscale on (here and on the PC), and is the agent running?"
+            causes.any { it is SocketTimeoutException } -> "The PC didn't answer in time."
+            else -> e.message ?: e.javaClass.simpleName
+        }
+    }
+
+    private companion object {
+        const val RESTART_WAIT_MS = 5_000L
+    }
+}

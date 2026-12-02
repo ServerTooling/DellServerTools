@@ -1,0 +1,425 @@
+package com.lilayam.dellservertools.ui
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.CutCornerShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.lilayam.dellservertools.core.ServerProfile
+import com.lilayam.dellservertools.core.claude.ClaudeFolder
+import com.lilayam.dellservertools.core.claude.ClaudeHealth
+import com.lilayam.dellservertools.core.claude.ClaudeKey
+import kotlinx.coroutines.delay
+
+/** The Control Deck page's palette: near-black void, cyan/violet neon, green/amber/red states. */
+private object Deck {
+    val void = Color(0xFF05070D)
+    val panel = Color(0xFF0E1422)
+    val edge = Color(0x2978DCFF)
+    val text = Color(0xFFE6F4FF)
+    val dim = Color(0xFF7F93AB)
+    val cyan = Color(0xFF5EE7FF)
+    val violet = Color(0xFFA78BFA)
+    val ok = Color(0xFF3DFFA8)
+    val wait = Color(0xFFFFC04D)
+    val down = Color(0xFFFF5D7A)
+    val mono = FontFamily.Monospace
+    val colors = darkColorScheme(
+        primary = cyan, onPrimary = void, secondary = violet, background = void, surface = panel,
+        onSurface = text, onBackground = text, error = down, outline = edge,
+    )
+
+    fun of(h: ClaudeHealth) = when (h) {
+        ClaudeHealth.ONLINE -> ok
+        ClaudeHealth.INPUT_REQUIRED -> wait
+        ClaudeHealth.OFFLINE -> down
+    }
+}
+
+private val prettyModels = mapOf(
+    "claude-opus-5-5" to "Opus 5.5", "claude-sonnet-5-5" to "Sonnet 5.5",
+    "claude-haiku-5-5" to "Haiku 5.5", "claude-fable-5-2" to "Fable 5.2",
+)
+
+/** A Linux PC's Claude Remote Control folders, through its claude-rc agent. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ClaudeHostScreen(profile: ServerProfile, vms: AppViewModels) {
+    val vm = vms.claude
+    val state by vm.state.collectAsStateWithLifecycle()
+
+    LaunchedEffect(profile.id, profile.host, profile.port) {
+        val client = vms.servers.claudeClient(profile)
+        if (client == null) vms.servers.edit(profile) else vm.open(client)
+    }
+    // Like the page: refresh every 30 s while shown.
+    LaunchedEffect(profile.id) {
+        while (true) {
+            delay(30_000)
+            vm.poll()
+        }
+    }
+    LaunchedEffect(state.message) {
+        state.message?.let {
+            vms.servers.showMessage(it)
+            vm.clearMessage()
+        }
+    }
+
+    MaterialTheme(colorScheme = Deck.colors) {
+        Column(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFF0C0A1C), Deck.void)))) {
+            TopAppBar(
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent, titleContentColor = Deck.text),
+                title = {
+                    Column {
+                        Text("CLAUDE // REMOTE CONTROL", color = Deck.cyan, fontFamily = Deck.mono, fontSize = 10.sp, letterSpacing = 3.sp)
+                        Text(
+                            "CONTROL DECK",
+                            fontFamily = Deck.mono,
+                            fontWeight = FontWeight.Bold,
+                            style = TextStyle(brush = Brush.horizontalGradient(listOf(Deck.cyan, Deck.violet))),
+                            fontSize = 20.sp,
+                        )
+                    }
+                },
+                navigationIcon = {
+                    IconButton(onClick = { vms.servers.back() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = Deck.text) }
+                },
+                actions = {
+                    IconButton(onClick = { vm.reload() }, modifier = Modifier.testTag("claude-refresh")) {
+                        Icon(Icons.Filled.Refresh, "Refresh", tint = Deck.cyan)
+                    }
+                    IconButton(onClick = { vms.servers.edit(profile) }) {
+                        Icon(Icons.Filled.Edit, "Edit ${profile.displayName}", tint = Deck.dim)
+                    }
+                },
+            )
+            if (state.loading) LinearProgressIndicator(Modifier.fillMaxWidth(), color = Deck.cyan)
+            LazyColumn(
+                contentPadding = PaddingValues(16.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+                modifier = Modifier.weight(1f).testTag("claude-folders"),
+            ) {
+                item { HostHeader(profile, state, vm) }
+                state.error?.let { err ->
+                    item {
+                        DeckCard(accent = Deck.down) {
+                            Text(err, color = Deck.down, fontFamily = Deck.mono, fontSize = 13.sp, modifier = Modifier.testTag("claude-error"))
+                            if (state.needsPairing) {
+                                Button(onClick = { vms.servers.edit(profile) }, modifier = Modifier.padding(top = 10.dp).testTag("claude-repair")) {
+                                    Text("Pair again")
+                                }
+                            }
+                        }
+                    }
+                }
+                if (state.info != null) {
+                    item { NewNode(state, vm) }
+                }
+                if (state.info != null && state.folders.isEmpty() && state.error == null) {
+                    item { Text("No folders in ~/repos yet. Clone one above.", color = Deck.dim, fontFamily = Deck.mono) }
+                }
+                items(state.folders, key = { it.name }) { f ->
+                    FolderCard(f, f.name in state.busy, state.output[f.name], vm)
+                }
+                item {
+                    Text(
+                        "TAILNET ONLY · OWNER-LOCKED · PAIRED",
+                        color = Color(0xFF4A5A70), fontFamily = Deck.mono, fontSize = 10.sp, letterSpacing = 3.sp,
+                        modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DeckCard(modifier: Modifier = Modifier, accent: Color = Deck.edge, content: @Composable () -> Unit) {
+    val shape = CutCornerShape(topEnd = 16.dp, bottomStart = 16.dp)
+    Column(
+        modifier
+            .fillMaxWidth()
+            .background(Deck.panel.copy(alpha = 0.85f), shape)
+            .border(BorderStroke(1.dp, accent), shape)
+            .padding(16.dp),
+    ) { content() }
+}
+
+@Composable
+private fun HostHeader(profile: ServerProfile, state: ClaudeHostUiState, vm: ClaudeHostViewModel) {
+    DeckCard {
+        val info = state.info
+        Text(info?.hostname?.ifBlank { null } ?: profile.host, color = Deck.text, fontFamily = Deck.mono,
+            fontWeight = FontWeight.SemiBold, fontSize = 17.sp)
+        Text("${profile.host}:${profile.port}", color = Deck.dim, fontFamily = Deck.mono, fontSize = 12.sp)
+        if (info != null) {
+            Text(
+                "AGENT ${info.agentVersion} · API v${info.apiVersion}",
+                color = Deck.cyan, fontFamily = Deck.mono, fontSize = 11.sp, letterSpacing = 1.sp,
+                modifier = Modifier.padding(top = 6.dp).testTag("claude-agent-version"),
+            )
+            state.defaults?.let { d ->
+                // Informational: the Claude app sets permission mode, model and effort per session.
+                Text(
+                    "New sessions: model ${prettyModels[d.model] ?: d.model} · effort ${d.effort}",
+                    color = Deck.violet, fontFamily = Deck.mono, fontSize = 11.sp,
+                )
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 10.dp)) {
+                val update = state.update
+                if (update?.available == true) {
+                    Button(onClick = vm::update, enabled = !state.updating, modifier = Modifier.testTag("claude-update")) {
+                        Text(if (state.updating) "Updating…" else "Update to ${update.latest}")
+                    }
+                } else {
+                    OutlinedButton(onClick = vm::checkUpdate, enabled = !state.updating, modifier = Modifier.testTag("claude-check-update")) {
+                        Text(if (state.updating) "Restarting…" else "Check for agent update", fontFamily = Deck.mono, fontSize = 12.sp)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun NewNode(state: ClaudeHostUiState, vm: ClaudeHostViewModel) {
+    var open by rememberSaveable { mutableStateOf(false) }
+    var clone by rememberSaveable { mutableStateOf(true) }
+    var value by rememberSaveable { mutableStateOf("") }
+    DeckCard {
+        Text(
+            if (open) "− NEW NODE" else "+ NEW NODE",
+            color = Deck.cyan, fontFamily = Deck.mono, fontSize = 12.sp, letterSpacing = 2.sp,
+            modifier = Modifier.fillMaxWidth().clickable { open = !open }.testTag("claude-new-node"),
+        )
+        if (open) {
+            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(top = 10.dp)) {
+                listOf(true to "Clone repo", false to "New folder").forEachIndexed { i, (isClone, label) ->
+                    SegmentedButton(
+                        selected = clone == isClone,
+                        onClick = { clone = isClone },
+                        shape = SegmentedButtonDefaults.itemShape(i, 2),
+                        modifier = Modifier.testTag(if (isClone) "claude-kind-clone" else "claude-kind-new"),
+                    ) { Text(label, fontFamily = Deck.mono, fontSize = 12.sp) }
+                }
+            }
+            OutlinedTextField(
+                value = value,
+                onValueChange = { value = it },
+                label = { Text(if (clone) "GitHub repository" else "Folder name") },
+                placeholder = { Text(if (clone) "owner/repo" else "folder-name") },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(
+                    capitalization = KeyboardCapitalization.None, autoCorrectEnabled = false, keyboardType = KeyboardType.Uri,
+                ),
+                textStyle = TextStyle(fontFamily = Deck.mono),
+                modifier = Modifier.fillMaxWidth().padding(top = 8.dp).testTag("claude-create-input"),
+            )
+            Text(
+                if (clone) {
+                    "GitHub owner/repo, or its https:// or git@ URL. Cloned into ~/repos over the PC's SSH key."
+                } else {
+                    "Letters, numbers, - _ . : creates ~/repos/<name> with git init."
+                },
+                color = Deck.dim, fontFamily = Deck.mono, fontSize = 11.sp, modifier = Modifier.padding(top = 4.dp),
+            )
+            Button(
+                onClick = { vm.create(value, clone) },
+                enabled = value.isNotBlank() && !state.creating,
+                modifier = Modifier.padding(top = 8.dp).testTag("claude-create"),
+            ) { Text(if (state.creating) (if (clone) "Cloning…" else "Creating…") else if (clone) "Clone" else "Create") }
+            state.createError?.let {
+                Text("ERR: $it", color = Deck.down, fontFamily = Deck.mono, fontSize = 12.sp,
+                    modifier = Modifier.padding(top = 8.dp).testTag("claude-create-output"))
+            }
+            state.createOutput?.let {
+                Text(it, color = Deck.ok, fontFamily = Deck.mono, fontSize = 12.sp,
+                    modifier = Modifier.padding(top = 8.dp).testTag("claude-create-output"))
+            }
+        }
+    }
+}
+
+@Composable
+private fun FolderCard(f: ClaudeFolder, busy: Boolean, output: String?, vm: ClaudeHostViewModel) {
+    val color = Deck.of(f.health)
+    var feedOpen by remember(f.name) { mutableStateOf(false) }
+    val showFeed = feedOpen || f.health == ClaudeHealth.INPUT_REQUIRED
+    val uri = LocalUriHandler.current
+    DeckCard(Modifier.testTag("folder-${f.name}"), accent = if (f.health == ClaudeHealth.OFFLINE) Deck.edge else color.copy(alpha = 0.5f)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(12.dp).background(color, CircleShape))
+            Text(
+                f.name, color = Deck.text, fontFamily = Deck.mono, fontWeight = FontWeight.SemiBold, fontSize = 17.sp,
+                modifier = Modifier.weight(1f).padding(horizontal = 12.dp),
+            )
+            Text(
+                if (busy) "WORKING" else f.health.label.uppercase(),
+                color = if (busy) Deck.cyan else color, fontFamily = Deck.mono, fontSize = 10.sp, letterSpacing = 2.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier
+                    .border(1.dp, if (busy) Deck.cyan else color, RoundedCornerShape(4.dp))
+                    .padding(horizontal = 8.dp, vertical = 5.dp)
+                    .testTag("health-${f.name}"),
+            )
+        }
+        Text(f.detail.ifBlank { f.path }, color = Deck.dim, fontFamily = Deck.mono, fontSize = 12.sp,
+            modifier = Modifier.padding(start = 24.dp, top = 6.dp))
+        if (f.health == ClaudeHealth.ONLINE && f.link != null) {
+            Button(
+                onClick = { uri.openUri(f.link) },
+                colors = ButtonDefaults.buttonColors(containerColor = Deck.ok, contentColor = Deck.void),
+                modifier = Modifier.padding(start = 24.dp, top = 10.dp).testTag("open-${f.name}"),
+            ) { Text("OPEN SESSION ↗", fontFamily = Deck.mono, fontSize = 12.sp) }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth().padding(top = 12.dp)) {
+            DeckButton("Start", "start-${f.name}", busy, primary = true, Modifier.weight(1f)) { vm.start(f.name) }
+            DeckButton("Restart", "restart-${f.name}", busy, modifier = Modifier.weight(1f)) { vm.restart(f.name) }
+            DeckButton("Stop", "stop-${f.name}", busy, modifier = Modifier.weight(1f)) { vm.stop(f.name) }
+            DeckButton("Log", "log-${f.name}", busy, modifier = Modifier.weight(1f)) { vm.log(f.name) }
+        }
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 6.dp)) {
+            Checkbox(
+                checked = f.autostart,
+                onCheckedChange = { vm.setAutostart(f.name, it) },
+                enabled = !busy,
+                colors = CheckboxDefaults.colors(checkedColor = Deck.ok, uncheckedColor = Deck.dim, checkmarkColor = Deck.void),
+                modifier = Modifier.testTag("autostart-${f.name}"),
+            )
+            Text("AUTO START ON REBOOT", color = if (f.autostart) Deck.ok else Deck.dim, fontFamily = Deck.mono, fontSize = 12.sp)
+        }
+        if (f.health == ClaudeHealth.INPUT_REQUIRED) {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(top = 10.dp)
+                    .border(1.dp, Deck.wait.copy(alpha = 0.5f), RoundedCornerShape(10.dp))
+                    .background(Deck.wait.copy(alpha = 0.06f), RoundedCornerShape(10.dp))
+                    .padding(12.dp),
+            ) {
+                Text("⚠ INPUT REQUIRED. READ THE SCREEN, THEN ANSWER:", color = Deck.wait, fontFamily = Deck.mono, fontSize = 11.sp)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(top = 8.dp)) {
+                    ClaudeKey.entries.forEach { k ->
+                        DeckButton(k.label, "key-${k.wire}-${f.name}", busy, modifier = Modifier.weight(1f)) { vm.sendKey(f.name, k) }
+                    }
+                }
+            }
+        }
+        if (f.screen.isNotBlank()) {
+            Text(
+                if (showFeed) "▾ TERMINAL FEED" else "▸ TERMINAL FEED",
+                color = Deck.dim, fontFamily = Deck.mono, fontSize = 11.sp, letterSpacing = 1.sp,
+                modifier = Modifier.padding(top = 12.dp).clickable { feedOpen = !feedOpen }.testTag("feed-toggle-${f.name}"),
+            )
+            if (showFeed) Terminal(f.screen, Color(0xFFBFEFFF), "feed-${f.name}")
+        }
+        if (busy) CircularProgressIndicator(Modifier.padding(top = 8.dp).size(18.dp), color = Deck.cyan, strokeWidth = 2.dp)
+        output?.takeIf { it.isNotBlank() }?.let { Terminal(it, Color(0xFFD7FFE9), "output-${f.name}") }
+    }
+}
+
+@Composable
+private fun Terminal(text: String, color: Color, tag: String) {
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .padding(top = 10.dp)
+            .heightIn(max = 280.dp)
+            .background(Color.Black.copy(alpha = 0.55f), RoundedCornerShape(8.dp))
+            .border(1.dp, Deck.edge, RoundedCornerShape(8.dp))
+            .verticalScroll(rememberScrollState())
+            .horizontalScroll(rememberScrollState())
+            .padding(12.dp),
+    ) {
+        Text(text, color = color, fontFamily = Deck.mono, fontSize = 11.sp, lineHeight = 15.sp, modifier = Modifier.testTag(tag))
+    }
+}
+
+@Composable
+private fun DeckButton(
+    label: String,
+    tag: String,
+    busy: Boolean,
+    primary: Boolean = false,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    val shape = RoundedCornerShape(8.dp)
+    if (primary) {
+        Button(
+            onClick = onClick, enabled = !busy, shape = shape, contentPadding = PaddingValues(horizontal = 4.dp),
+            colors = ButtonDefaults.buttonColors(containerColor = Deck.cyan, contentColor = Deck.void),
+            modifier = modifier.heightIn(min = 46.dp).testTag(tag),
+        ) { Text(label.uppercase(), fontFamily = Deck.mono, fontSize = 11.sp, maxLines = 1) }
+    } else {
+        TextButton(
+            onClick = onClick, enabled = !busy, shape = shape, contentPadding = PaddingValues(horizontal = 4.dp),
+            colors = ButtonDefaults.textButtonColors(contentColor = Deck.text),
+            modifier = modifier.heightIn(min = 46.dp).border(1.dp, Deck.edge, shape).testTag(tag),
+        ) { Text(label.uppercase(), fontFamily = Deck.mono, fontSize = 11.sp, maxLines = 1) }
+    }
+}

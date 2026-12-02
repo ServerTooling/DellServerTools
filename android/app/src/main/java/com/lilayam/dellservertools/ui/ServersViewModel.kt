@@ -7,6 +7,9 @@ import androidx.lifecycle.viewModelScope
 import com.lilayam.dellservertools.core.JnlpParser
 import com.lilayam.dellservertools.core.ServerProfile
 import com.lilayam.dellservertools.core.ServerType
+import com.lilayam.dellservertools.core.claude.ClaudeApiException
+import com.lilayam.dellservertools.core.claude.ClaudeHostClient
+import com.lilayam.dellservertools.core.claude.ClaudeSigner
 import com.lilayam.dellservertools.core.proxmox.FirewallScope
 import com.lilayam.dellservertools.core.proxmox.GuestType
 import kotlinx.coroutines.Dispatchers
@@ -52,6 +55,8 @@ sealed interface Screen {
     data class NodeSystem(val profileId: String, val node: String) : Screen
     data class BackupJobEdit(val profileId: String, val id: String?) : Screen
     data class Runners(val profileId: String) : Screen
+    /** A Linux PC's Claude Remote Control folders (the claude-rc agent). */
+    data class ClaudeHost(val profileId: String) : Screen
     data class TaskLog(val profileId: String, val node: String, val upid: String, val title: String) : Screen
     /** A QEMU VM's screen in the app's own VNC viewer. */
     data class VmConsole(val profileId: String, val node: String, val vmid: Int, val name: String) : Screen
@@ -73,11 +78,15 @@ data class ConsoleVm(val node: String, val vmid: Int)
 /** Something that needs a password the app doesn't have yet. */
 data class PasswordRequest(val profileId: String, val profileName: String, val then: Screen)
 
+/** Pairing a Linux PC with a `claude-rc pair` code, from its edit form. */
+data class PairingState(val busy: Boolean = false, val error: String? = null)
+
 data class ServersUiState(
     val profiles: List<ServerProfile> = emptyList(),
     val backStack: List<Screen> = listOf(Screen.Home),
     val passwordRequest: PasswordRequest? = null,
     val message: String? = null,
+    val pairing: PairingState = PairingState(),
 ) {
     val screen: Screen get() = backStack.last()
 }
@@ -100,9 +109,19 @@ class ServersViewModel(application: Application) : AndroidViewModel(application)
 
     fun apiTokenSecret(profile: ServerProfile): String? = secrets.load(profile.id, SecretKind.API_TOKEN)
 
+    /** The secret a Linux PC's agent knows this phone by; null until paired. */
+    fun claudeDeviceSecret(profile: ServerProfile): String? = secrets.load(profile.id, SecretKind.CLAUDE_DEVICE)
+
+    /** A client for a paired Linux PC, or null when it isn't paired (yet). */
+    fun claudeClient(profile: ServerProfile): ClaudeHostClient? {
+        val secret = claudeDeviceSecret(profile) ?: return null
+        if (profile.deviceName.isBlank()) return null
+        return ClaudeHostClient(profile.host, profile.port, profile.deviceName, secret)
+    }
+
     // ------------------------------------------------------------ navigation
 
-    fun navigate(screen: Screen) = _state.update { it.copy(backStack = it.backStack + screen) }
+    fun navigate(screen: Screen) = _state.update { it.copy(backStack = it.backStack + screen, pairing = PairingState()) }
 
     /** Returns false when already at the home screen. */
     fun back(): Boolean {
@@ -118,6 +137,11 @@ class ServersViewModel(application: Application) : AndroidViewModel(application)
         val target = when (profile.type) {
             ServerType.IDRAC6 -> Screen.Terminal(profile.id)
             ServerType.PROXMOX -> Screen.Proxmox(profile.id)
+            ServerType.LINUX_CLAUDE -> {
+                // Tailscale identity plus the paired secret: no password. Unpaired: pair first.
+                if (claudeClient(profile) == null) edit(profile) else navigate(Screen.ClaudeHost(profile.id))
+                return
+            }
         }
         val needsPassword = !(profile.type == ServerType.PROXMOX && profile.usesApiToken)
         openWithPassword(profile, target, needsPassword)
@@ -162,7 +186,7 @@ class ServersViewModel(application: Application) : AndroidViewModel(application)
 
     fun newProfile(type: ServerType) = navigate(
         Screen.Edit(
-            ServerProfile(type = type, name = "", host = "", username = "root"),
+            ServerProfile(type = type, name = "", host = "", username = if (type == ServerType.LINUX_CLAUDE) "" else "root"),
             isNew = true,
         ),
     )
@@ -179,6 +203,63 @@ class ServersViewModel(application: Application) : AndroidViewModel(application)
         }
         upsert(profile)
         back()
+    }
+
+    /**
+     * Saves a Linux PC. With a pairing [code], first pairs with its agent: a fresh secret is made here, sent once,
+     * and kept only if the agent accepts the code. Without one, an already paired PC's name/host/port are saved.
+     */
+    fun saveLinuxPc(profile: ServerProfile, code: String) {
+        if (code.isBlank()) {
+            if (claudeDeviceSecret(profile) == null) {
+                _state.update { it.copy(pairing = PairingState(error = "Enter the code from `claude-rc pair` on the PC.")) }
+                return
+            }
+            upsert(profile)
+            back()
+            return
+        }
+        val deviceName = profile.deviceName.ifBlank { newDeviceName() }
+        val secret = ClaudeSigner.newSecret()
+        _state.update { it.copy(pairing = PairingState(busy = true)) }
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching { ClaudeHostClient.pair(profile.host, profile.port, deviceName, secret, code) }
+            }
+            result.onSuccess { info ->
+                secrets.save(profile.id, SecretKind.CLAUDE_DEVICE, secret)
+                upsert(profile.copy(deviceName = deviceName))
+                _state.update { it.copy(pairing = PairingState()) }
+                back()
+                showMessage("Paired with ${info.hostname.ifBlank { profile.host }} as $deviceName.")
+            }.onFailure { e ->
+                _state.update { it.copy(pairing = PairingState(error = describePairing(e, profile))) }
+            }
+        }
+    }
+
+    private fun describePairing(e: Throwable, profile: ServerProfile): String {
+        val causes = generateSequence(e) { it.cause }.toList()
+        return when {
+            e is ClaudeApiException && e.code == "bad_code" ->
+                "Wrong or expired code. Run `claude-rc pair` on the PC again and enter the new code."
+            e is ClaudeApiException && e.code == "rate_limited" -> "Too many tries. Wait a minute, then try again."
+            e is ClaudeApiException && e.httpStatus == 403 ->
+                "The PC refused this phone's Tailscale account. Sign in to Tailscale as the PC's owner."
+            e is ClaudeApiException -> e.message ?: "The agent refused (${e.code})."
+            causes.any { it is java.net.UnknownHostException || it is java.net.ConnectException } ->
+                "Can't reach ${profile.host}:${profile.port}. Is Tailscale on (on this phone and the PC), and is the " +
+                    "agent installed (linux-agent/install.sh)?"
+            causes.any { it is java.net.SocketTimeoutException } -> "${profile.host} didn't answer in time."
+            else -> e.message ?: e.javaClass.simpleName
+        }
+    }
+
+    /** E.g. `Pixel-9-a1b2`: readable in `claude-rc devices list`, unique enough not to replace another phone. */
+    private fun newDeviceName(): String {
+        val model = android.os.Build.MODEL.orEmpty().replace(Regex("[^A-Za-z0-9._-]+"), "-").trim('-', '.', '_')
+            .take(50).ifBlank { "phone" }
+        return "$model-${ClaudeSigner.newNonce().take(4)}"
     }
 
     fun delete(profile: ServerProfile) {

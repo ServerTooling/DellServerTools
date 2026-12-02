@@ -28,7 +28,8 @@ class ProfileStore(app: Application) {
     }
 }
 
-enum class SecretKind { PASSWORD, API_TOKEN }
+/** [CLAUDE_DEVICE]: the secret a Linux PC's agent knows this phone by (its requests are signed with it). */
+enum class SecretKind { PASSWORD, API_TOKEN, CLAUDE_DEVICE }
 
 /**
  * Passwords and API token secrets, encrypted with an AES key that never leaves

@@ -50,6 +50,20 @@ class ServerProfileTest {
     }
 
     @Test
+    fun `a Linux PC (Claude) defaults to the agent's port and keeps its device name`() {
+        val pc = ServerProfile(type = ServerType.LINUX_CLAUDE, name = "Workstation", host = "mypc", username = "")
+        assertEquals(8787, pc.port)
+        assertEquals("Linux · Claude", pc.type.label)
+        assertFalse(pc.usesApiToken)
+        val back = ServerProfile.listFromJson(ServerProfile.listToJson(listOf(pc.copy(deviceName = "Pixel-9-a1b2")))).single()
+        assertEquals(ServerType.LINUX_CLAUDE, back.type)
+        assertEquals("Pixel-9-a1b2", back.deviceName)
+        assertEquals(8787, ServerProfile.listFromJson("""[{"type":"LINUX_CLAUDE","host":"mypc"}]""").single().port)
+        // Profiles saved before Linux PCs existed have no device name.
+        assertEquals("", ServerProfile.listFromJson("""[{"type":"PROXMOX","host":"h"}]""").single().deviceName)
+    }
+
+    @Test
     fun `proxmox user gets the realm appended unless already present`() {
         val pam = ServerProfile(type = ServerType.PROXMOX, name = "", host = "h", username = "root")
         assertEquals("root@pam", pam.proxmoxUser)

@@ -1,0 +1,212 @@
+"""The agent's HTTP API: Tailscale owner check, CSRF header, pairing, signatures and the endpoints."""
+import secrets
+import time
+import unittest
+
+from helpers import OWNER, ROOT, Running, calls
+
+SECRET = "ab" * 32
+
+
+class AgentTest(unittest.TestCase):
+    def setUp(self):
+        self.agent = Running()
+        self.agent.store.add("Pixel-test", SECRET)
+
+    def tearDown(self):
+        self.agent.close()
+
+    # ---------------------------------------------------------------- Tailscale owner
+
+    def test_no_tailscale_login_is_forbidden_everywhere(self):
+        for method, path in [("GET", "/api/v1/info"), ("GET", "/api/v1/folders"), ("POST", "/api/v1/pair"),
+                             ("POST", "/api/v1/action"), ("GET", "/api/v1/update")]:
+            code, _ = self.agent.request(method, path, {} if method == "POST" else None, login=None)
+            self.assertEqual(403, code, path)
+
+    def test_another_tailnet_user_is_forbidden_even_when_signed(self):
+        code, body = self.agent.signed("GET", "/api/v1/info", secret=SECRET,
+                                       headers={"Tailscale-User-Login": "someone@example.org"})
+        self.assertEqual(403, code)
+        self.assertEqual("forbidden", body["code"])
+
+    def test_owner_login_is_case_insensitive(self):
+        code, _ = self.agent.signed("GET", "/api/v1/info", secret=SECRET,
+                                    headers={"Tailscale-User-Login": OWNER.upper()})
+        self.assertEqual(200, code)
+
+    # ---------------------------------------------------------------- CSRF header
+
+    def test_post_without_requested_with_header_is_refused(self):
+        for path in ("/api/v1/action", "/api/v1/pair", "/api/v1/create"):
+            code, body = self.agent.request("POST", path, {}, headers={"X-Requested-With": None})
+            self.assertEqual(400, code, path)
+            self.assertEqual("missing header", body["error"])
+
+    # ---------------------------------------------------------------- signatures
+
+    def test_info_needs_a_signature(self):
+        code, body = self.agent.request("GET", "/api/v1/info")
+        self.assertEqual(401, code)
+        self.assertEqual("unsigned", body["code"])
+
+    def test_info_reports_versions_hostname_and_defaults(self):
+        code, body = self.agent.signed("GET", "/api/v1/info", secret=SECRET)
+        self.assertEqual(200, code)
+        self.assertEqual(1, body["apiVersion"])
+        self.assertRegex(body["agentVersion"], r"^(\d+\.\d+\.\d+|dev)$")
+        self.assertTrue(body["hostname"])
+        self.assertEqual({"model": "claude-sonnet-5-5", "effort": "high"}, body["defaults"])
+
+    def test_unknown_device_wrong_secret_skew_and_replay_are_refused(self):
+        code, body = self.agent.signed("GET", "/api/v1/info", device="Stranger", secret=SECRET)
+        self.assertEqual((401, "unknown_device"), (code, body["code"]))
+
+        code, body = self.agent.signed("GET", "/api/v1/info", secret="cd" * 32)
+        self.assertEqual((401, "bad_signature"), (code, body["code"]))
+
+        code, body = self.agent.signed("GET", "/api/v1/info", secret=SECRET, ts=int(time.time()) - 120)
+        self.assertEqual((401, "skew"), (code, body["code"]))
+
+        nonce = secrets.token_hex(16)
+        self.assertEqual(200, self.agent.signed("GET", "/api/v1/info", secret=SECRET, nonce=nonce)[0])
+        code, body = self.agent.signed("GET", "/api/v1/info", secret=SECRET, nonce=nonce)
+        self.assertEqual((401, "replay"), (code, body["code"]))
+
+    def test_signature_covers_the_path_and_the_body(self):
+        code, body = self.agent.signed("GET", "/api/v1/folders", secret=SECRET, sign_path="/api/v1/info")
+        self.assertEqual((401, "bad_signature"), (code, body["code"]))
+        # Body signed as one thing, sent as another.
+        ts, nonce = str(int(time.time())), secrets.token_hex(16)
+        import devices
+        sig = devices.signature(SECRET, "POST", "/api/v1/action", ts, nonce, b'{"folder":"other","action":"log"}')
+        code, body = self.agent.request("POST", "/api/v1/action", raw=b'{"folder":"myproject","action":"stop"}',
+                                        headers={"X-CC-Device": "Pixel-test", "X-CC-Timestamp": ts,
+                                                 "X-CC-Nonce": nonce, "X-CC-Signature": sig})
+        self.assertEqual((401, "bad_signature"), (code, body["code"]))
+
+    def test_revoked_device_is_refused(self):
+        self.assertEqual(200, self.agent.signed("GET", "/api/v1/info", secret=SECRET)[0])
+        self.agent.store.remove("Pixel-test")
+        code, body = self.agent.signed("GET", "/api/v1/info", secret=SECRET)
+        self.assertEqual((401, "unknown_device"), (code, body["code"]))
+
+    def test_oversized_body_is_refused(self):
+        code, body = self.agent.request("POST", "/api/v1/action", raw=b"x" * 5000)
+        self.assertEqual(413, code)
+
+    # ---------------------------------------------------------------- pairing
+
+    def test_pairing_with_the_code_registers_the_device_once(self):
+        code = self.agent.codes.issue()
+        new_secret = secrets.token_hex(32)
+        status, body = self.agent.request("POST", "/api/v1/pair",
+                                          {"deviceName": "Pixel 9-a1b2", "secret": new_secret, "code": code})
+        self.assertEqual(200, status, body)
+        self.assertEqual("Pixel 9-a1b2", body["device"])
+        self.assertEqual(1, body["apiVersion"])
+        self.assertEqual(new_secret, self.agent.store.secret("Pixel 9-a1b2"))
+        self.assertEqual(200, self.agent.signed("GET", "/api/v1/info", device="Pixel 9-a1b2", secret=new_secret)[0])
+        # Single use.
+        status, body = self.agent.request("POST", "/api/v1/pair",
+                                          {"deviceName": "Another", "secret": new_secret, "code": code})
+        self.assertEqual((403, "bad_code"), (status, body["code"]))
+
+    def test_pairing_validates_name_and_secret_and_is_rate_limited(self):
+        code = self.agent.codes.issue()
+        status, body = self.agent.request("POST", "/api/v1/pair", {"deviceName": "../x", "secret": SECRET, "code": code})
+        self.assertEqual((400, "bad_name"), (status, body["code"]))
+        status, body = self.agent.request("POST", "/api/v1/pair", {"deviceName": "ok", "secret": "XYZ", "code": code})
+        self.assertEqual((400, "bad_secret"), (status, body["code"]))
+        for _ in range(3):
+            self.agent.request("POST", "/api/v1/pair", {"deviceName": "ok", "secret": SECRET, "code": "000000x"})
+        status, body = self.agent.request("POST", "/api/v1/pair", {"deviceName": "ok", "secret": SECRET, "code": code})
+        self.assertEqual((429, "rate_limited"), (status, body["code"]))
+        self.assertIsNone(self.agent.store.secret("ok"))
+
+    # ---------------------------------------------------------------- folders and actions
+
+    def test_folders_lists_repos_subfolders_but_not_hidden_ones(self):
+        code, body = self.agent.signed("GET", "/api/v1/folders", secret=SECRET)
+        self.assertEqual(200, code)
+        names = [f["name"] for f in body["folders"]]
+        self.assertIn("myproject", names)
+        self.assertIn("other", names)
+        self.assertNotIn(".hidden", names)
+        f = next(f for f in body["folders"] if f["name"] == "myproject")
+        self.assertEqual("down", f["health"])
+        self.assertFalse(f["autostart"])
+
+    def test_action_runs_claude_rc_on_a_listed_folder_only(self):
+        code, body = self.agent.signed("POST", "/api/v1/action", {"folder": "myproject", "action": "start"}, secret=SECRET)
+        self.assertEqual(200, code, body)
+        self.assertEqual("claude-rc: did start", body["output"])
+        self.assertEqual("myproject", body["status"]["name"])
+        self.assertIn(f"start {ROOT / 'myproject'}", calls())
+
+        for bad in ("../etc", "/etc", ".hidden", "nope", 5):
+            code, body = self.agent.signed("POST", "/api/v1/action", {"folder": bad, "action": "start"}, secret=SECRET)
+            self.assertEqual((400, "unknown_folder"), (code, body["code"]), bad)
+
+    def test_action_and_key_allowlists(self):
+        code, body = self.agent.signed("POST", "/api/v1/action", {"folder": "myproject", "action": "rm"}, secret=SECRET)
+        self.assertEqual((400, "unknown_action"), (code, body["code"]))
+        code, body = self.agent.signed("POST", "/api/v1/action",
+                                       {"folder": "myproject", "action": "key", "key": "\x03"}, secret=SECRET)
+        self.assertEqual((400, "key_not_allowed"), (code, body["code"]))
+        code, body = self.agent.signed("POST", "/api/v1/action",
+                                       {"folder": "myproject", "action": "autostart", "on": "yes"}, secret=SECRET)
+        self.assertEqual((400, "bad_request"), (code, body["code"]))
+        code, body = self.agent.signed("POST", "/api/v1/action",
+                                       {"folder": "myproject", "action": "autostart", "on": True}, secret=SECRET)
+        self.assertEqual(200, code)
+        self.assertIn(f"autostart on {ROOT / 'myproject'}", calls())
+
+    def test_permission_modes_are_never_passed_through(self):
+        self.agent.signed("POST", "/api/v1/action", {"folder": "other", "action": "start",
+                                                     "mode": "bypassPermissions"}, secret=SECRET)
+        self.assertFalse(any("bypass" in c or "--permission-mode" in c for c in calls()))
+
+    def test_create_validates_repo_and_folder_names(self):
+        for repo in ("owner", "owner/repo/extra", "https://evil.example/owner/repo", "-x/repo", "owner/..",
+                     "owner/.git", "git@github.com:owner/repo;rm -rf ~", 42):
+            code, body = self.agent.signed("POST", "/api/v1/create", {"kind": "clone", "repo": repo}, secret=SECRET)
+            self.assertEqual((400, "bad_repo"), (code, body["code"]), repo)
+        for name in ("", ".", "..", ".hidden", "-x", "a/b", "x" * 101):
+            code, body = self.agent.signed("POST", "/api/v1/create", {"kind": "new", "name": name}, secret=SECRET)
+            self.assertEqual((400, "bad_name"), (code, body["code"]), name)
+        code, body = self.agent.signed("POST", "/api/v1/create", {"kind": "new", "name": "other"}, secret=SECRET)
+        self.assertEqual((409, "exists"), (code, body["code"]))
+
+    def test_create_new_folder_runs_git_init(self):
+        code, body = self.agent.signed("POST", "/api/v1/create", {"kind": "new", "name": "fresh-1"}, secret=SECRET)
+        self.assertEqual(200, code, body)
+        self.assertTrue((ROOT / "fresh-1" / ".git").is_dir())
+        self.assertEqual("fresh-1", body["status"]["name"])
+
+    def test_no_browser_page_or_unsigned_endpoints(self):
+        # The page and its unsigned /api/... paths were removed: only the paired app gets anything.
+        before = len(calls())
+        for method, path in [("GET", "/"), ("GET", "/index.html"), ("GET", "/api/folders"),
+                             ("POST", "/api/action"), ("POST", "/api/create")]:
+            code, body = self.agent.request(method, path, {"folder": "myproject", "action": "start"}
+                                            if method == "POST" else None)
+            self.assertEqual(404, code, path)
+            self.assertIsInstance(body, dict)
+        self.assertEqual(before, len(calls()))
+
+    def test_unknown_v1_path_is_404(self):
+        code, body = self.agent.signed("GET", "/api/v1/nope", secret=SECRET)
+        self.assertEqual((404, "not_found"), (code, body["code"]))
+
+
+class ParseGithubTest(unittest.TestCase):
+    def test_accepted_forms(self):
+        import server
+        for text in ("owner/repo", "owner/repo.git", "https://github.com/owner/repo", "https://github.com/owner/repo/",
+                     "git@github.com:owner/repo.git", "  owner/repo  "):
+            self.assertEqual(("owner", "repo"), server.parse_github(text), text)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,59 @@
+# linux-agent (claude-rc)
+
+Runs [Claude Code Remote Control](https://claude.ai/code) for each project folder on a Linux PC and lets the
+DellServerTools app manage it from your phone: see each folder's status (Online / Input req / Offline), start,
+restart and stop sessions, answer one-time questions, open the session, start folders at boot, clone a repo or make
+a new folder, and update the agent. Everything goes over [Tailscale](https://tailscale.com); nothing is exposed to
+your LAN or the internet. Needs the [Claude CLI](https://claude.ai/install.sh) (signed in), GNU `screen`, Tailscale
+and Python 3.12+ (standard library only).
+
+## Install
+
+```bash
+git clone https://github.com/ServerTooling/DellServerTools.git
+DellServerTools/linux-agent/install.sh        # as your user; asks for sudo once (linger, tailscale serve)
+claude-rc pair                                # prints a one-time code
+```
+
+In the app: **Add Linux PC (Claude)**, enter the PC's Tailscale name (e.g. `mypc`), port `8787` and the code. Or
+install a release instead of a checkout: download `claude-control-<version>.tar.gz` and `SHA256SUMS` from a
+`linux-agent-v*` release, `sha256sum -c SHA256SUMS`, unpack, and run its `install.sh`.
+
+The agent runs as a user service (`systemctl --user status claude-rc-web`) that starts at boot, listens on
+127.0.0.1 only, and is shared on your tailnet by `tailscale serve`. It answers only requests that carry the machine
+owner's Tailscale identity **and** are signed by a paired phone (see [API.md](API.md)).
+
+## From a shell
+
+```bash
+claude-rc start ~/repos/myproject      # first time: claude-rc attach … and answer the trust prompt
+claude-rc check  [DIR]                 # exit 0 ok, 2 waiting for an answer, 3 down
+claude-rc status | log | attach | stop  [DIR]
+claude-rc autostart on|off|status|list [DIR]
+claude-rc version | update | rollback
+claude-rc pair                         # pair a phone (code valid 5 minutes, once)
+claude-rc devices list | revoke NAME   # paired phones; revoke a lost one
+```
+
+`start` is safe to run over and over: it never starts a second session for a folder, leaves a healthy or waiting one
+alone, and restarts a dead or disconnected one, reattaching to the same Remote Control session when it can.
+Permission mode, model and effort are chosen per session in the Claude app; from a shell you can still start in a
+given mode with `CLAUDE_RC_MODE=auto claude-rc start DIR`.
+
+## Updates
+
+`claude-rc update` (or **Update** in the app) installs the newest `linux-agent-v*` release from GitHub after checking
+it against the release's `SHA256SUMS`, into `~/.local/share/claude-control/<version>/`, switches the `current`
+symlink and restarts the agent. Running sessions keep going. `claude-rc rollback` returns to the previous version.
+
+## Limit port 8787 to your phone (optional)
+
+The agent already refuses everyone but you and your paired phones. To stop other devices on your tailnet from even
+reaching the port, add a rule to your [Tailscale ACL](https://login.tailscale.com/admin/acls), for example with your
+phone tagged or named in `hosts`:
+
+```json
+{"action": "accept", "src": ["tag:phone"], "dst": ["mypc:8787"]}
+```
+
+(With the default allow-all policy, replace it with explicit rules like this one plus the access you already use.)

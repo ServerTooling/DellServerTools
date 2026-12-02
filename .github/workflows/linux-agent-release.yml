@@ -1,0 +1,57 @@
+name: Linux agent release
+
+# Pushing a tag linux-agent-v<x.y.z> publishes claude-control-<x.y.z>.tar.gz and SHA256SUMS as a
+# release. It is never marked "latest": that is the Android app's release, which its in-app updater
+# finds through releases/latest. The agent's own updater lists all releases and picks the newest
+# linux-agent-v* tag.
+on:
+  push:
+    tags: ["linux-agent-v*"]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: linux-agent-release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: linux-agent
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Tag matches VERSION
+        run: |
+          want="linux-agent-v$(cat VERSION)"
+          if [ "$GITHUB_REF_NAME" != "$want" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME doesn't match linux-agent/VERSION ($want)."
+            exit 1
+          fi
+
+      - name: Tests
+        run: |
+          bash -n claude-rc.sh install.sh build-release.sh
+          python3 -m unittest discover -s tests -t tests
+
+      - name: Build
+        run: ./build-release.sh "$RUNNER_TEMP/out"
+
+      - name: Publish (not latest)
+        working-directory: ${{ runner.temp }}/out
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          version="${GITHUB_REF_NAME#linux-agent-v}"
+          gh release create "$GITHUB_REF_NAME" "claude-control-$version.tar.gz" SHA256SUMS \
+            --verify-tag --latest=false --title "Linux agent $version" \
+            --notes "claude-rc agent $version for Linux PCs. Install or update: see linux-agent/README.md. Verify with \`sha256sum -c SHA256SUMS\`."

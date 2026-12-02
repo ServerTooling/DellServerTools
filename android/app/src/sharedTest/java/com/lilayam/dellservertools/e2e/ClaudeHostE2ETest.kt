@@ -1,0 +1,155 @@
+package com.lilayam.dellservertools.e2e
+
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.lilayam.dellservertools.testing.FakeClaudeHost
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+
+/** A Linux PC (Claude): pairing from the form, then the Control Deck screen against the fake agent. */
+@RunWith(AndroidJUnit4::class)
+class ClaudeHostE2ETest : E2ETest() {
+    private lateinit var agent: FakeClaudeHost
+
+    @Before
+    fun startAgent() {
+        agent = FakeClaudeHost()
+    }
+
+    @After
+    fun stopAgent() = agent.close()
+
+    /**
+     * Scrolls the deck's list to [tag] and clicks it. Through its click action rather than a touch at its position:
+     * the "Paired with…" snackbar can still cover the bottom of the list.
+     */
+    private fun tapInDeck(tag: String) {
+        compose.onNodeWithTag("claude-folders").performScrollToNode(hasTestTag(tag))
+        compose.onNodeWithTag(tag).performSemanticsAction(SemanticsActions.OnClick)
+    }
+
+    private fun waitForTag(tag: String) = waitUntil { compose.onAllNodes(hasTestTag(tag)).fetchSemanticsNodes().isNotEmpty() }
+
+    /** Waits until no card shows WORKING, i.e. every action's answer has been shown (buttons are enabled again). */
+    private fun waitIdle() = waitUntil { compose.onAllNodes(androidx.compose.ui.test.hasText("WORKING")).fetchSemanticsNodes().isEmpty() }
+
+    private fun showInDeck(tag: String) {
+        waitUntil { compose.onAllNodes(hasTestTag("claude-folders")).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag("claude-folders").performScrollToNode(hasTestTag(tag))
+    }
+
+    private fun addAndPair() {
+        launch()
+        waitForText("Add Linux PC (Claude)")
+        tap("add-linux-claude")
+        waitForText("Pairing code")
+        type("field-name", "Workstation")
+        type("field-host", "127.0.0.1")
+        type("field-port", agent.port.toString(), replace = true)
+
+        // A wrong code is refused by the agent and nothing is saved.
+        type("field-pair-code", "000000")
+        tap("save")
+        waitForText("Wrong or expired code", substring = true)
+        assertTrue(agent.devices.isEmpty())
+
+        type("field-pair-code", "123456", replace = true)
+        tap("save")
+        // The home screen's card (the form also shows "Workstation", in its name field).
+        waitForText("Linux · Claude · 127.0.0.1:${agent.port}")
+        assertEquals(1, agent.devices.size)
+    }
+
+    @Test
+    fun pairThenManageFolders() {
+        addAndPair()
+        compose.onNodeWithText("Workstation").performClick()
+
+        waitForText("AGENT 1.0.0 · API v1")
+        compose.onNodeWithText("New sessions: model Sonnet 5.5 · effort high").assertExists()
+        showInDeck("folder-myproject")
+        compose.onNodeWithTag("health-myproject").assertExists()
+        waitForText("OFFLINE")
+
+        // Start: the card turns Online and offers the session link.
+        tapInDeck("start-myproject")
+        waitUntil { "myproject start" in agent.actions }
+        waitIdle()
+        waitForTag("open-myproject")
+        waitForText("ONLINE")
+
+        // Auto start on reboot.
+        compose.onNodeWithTag("autostart-myproject").assertIsOff()
+        tapInDeck("autostart-myproject")
+        waitUntil { "myproject autostart true" in agent.actions }
+        waitIdle()
+        compose.onNodeWithTag("autostart-myproject").assertIsOn()
+
+        // Log shows its output.
+        tapInDeck("log-myproject")
+        waitForText("line one\nline two")
+
+        // A waiting folder shows its terminal and the answer buttons.
+        showInDeck("feed-waiting-one")
+        waitForText("Do you trust the files in this folder?", substring = true)
+        tapInDeck("key-y-waiting-one")
+        waitUntil { "waiting-one key y" in agent.actions }
+        waitIdle()
+
+        // New node: clone owner/repo.
+        tapInDeck("claude-new-node")
+        tapInDeck("claude-kind-clone")
+        compose.onNodeWithTag("claude-folders").performScrollToNode(hasTestTag("claude-create-input"))
+        type("claude-create-input", "owner/newrepo")
+        tapInDeck("claude-create")
+        waitUntil { "newrepo create clone" in agent.actions }
+        waitForTag("claude-create-output")
+        showInDeck("folder-newrepo")
+
+        // Agent update.
+        compose.onNodeWithTag("claude-folders").performScrollToNode(hasTestTag("claude-check-update"))
+        compose.onNodeWithTag("claude-check-update").performClick()
+        waitForText("Update to 1.1.0")
+        compose.onNodeWithTag("claude-update").performClick()
+        waitUntil { agent.updates == 1 }
+        waitForText("AGENT 1.1.0 · API v1", timeoutMs = 30_000)
+        assertTrue(agent.refused.isEmpty())
+    }
+
+    @Test
+    fun revokedPhoneIsAskedToPairAgain() {
+        addAndPair()
+
+        // The pairing survives a restart (the secret is in the Keystore-encrypted store).
+        launch()
+        waitForText("Workstation")
+        compose.onNodeWithText("Workstation").performClick()
+        waitForText("AGENT 1.0.0 · API v1")
+
+        // `claude-rc devices revoke` on the PC.
+        agent.devices.clear()
+        compose.onNodeWithTag("claude-refresh").performClick()
+        waitForText("This PC doesn't know this phone any more", substring = true)
+        tapInDeck("claude-repair")
+
+        agent.pairingCode = "654321"
+        waitForText("Pairing code (only to pair again)")
+        type("field-pair-code", "654321")
+        tap("save")
+        waitUntil { agent.devices.size == 1 }
+        // Back on the deck, working again with the new secret.
+        waitForText("AGENT 1.0.0 · API v1")
+    }
+}
