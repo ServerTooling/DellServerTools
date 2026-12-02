@@ -50,7 +50,8 @@ for k in list(ENV):  # don't leak a parent Claude session's settings into child 
 
 KEYS = {"y": "y\r", "n": "n\r", "enter": "\r", "1": "1\r", "2": "2\r"}
 ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
-LINK = re.compile(r"https://claude\.ai/code[^\s\"'<>]*")
+LINK = re.compile(r"https://claude\.ai/code[^\s\"'<>\x00-\x1f\x7f]*")
+LOG_TAIL = 256 * 1024
 HEALTH = {0: "ok", 2: "waiting", 3: "down"}
 
 
@@ -139,6 +140,22 @@ def unwrap(text):
     return "\n".join(out)
 
 
+def log_link(path):
+    """The session's link from its screen log, or None. Claude prints it as a terminal hyperlink
+    (OSC 8), so the screen shows only the folder name and the URL lives only in the raw log.
+    Prefers the session's own link over the generic claude.ai/code one."""
+    try:
+        with open(STATE_DIR / f"{session_name(path)}.log", "rb") as f:
+            f.seek(0, os.SEEK_END)
+            f.seek(max(0, f.tell() - LOG_TAIL))
+            text = f.read().decode("utf-8", "replace")
+    except OSError:
+        return None
+    links = LINK.findall(text)
+    sessions = [link for link in links if "/code/session_" in link]
+    return (sessions or links or [None])[-1]
+
+
 def status(name, path):
     code, _ = rc("check", str(path), timeout=30)
     health = HEALTH.get(code, "down")
@@ -147,9 +164,9 @@ def status(name, path):
               "waiting": f"Waiting for an answer · {short}"}.get(health, f"Not running · {short}")
     screen = screen_text(path) if health != "down" else ""
     links = LINK.findall(unwrap(screen))
+    link = links[-1] if links else (log_link(path) if health != "down" else None)
     return {"name": name, "path": str(path), "health": health, "detail": detail,
-            "autostart": autostart_on(path),
-            "link": links[-1] if links else None, "screen": screen[-1500:]}
+            "autostart": autostart_on(path), "link": link, "screen": screen[-1500:]}
 
 
 def claude_defaults():

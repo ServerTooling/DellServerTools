@@ -3,6 +3,7 @@ package com.lilayam.dellservertools.e2e
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -125,6 +126,11 @@ class ClaudeHostE2ETest : E2ETest() {
         compose.onNodeWithTag("claude-update").performClick()
         waitUntil { agent.updates == 1 }
         waitForText("AGENT 1.1.0 · API v1", timeoutMs = 30_000)
+        // The result shows under the button, not only in a snackbar.
+        compose.onNodeWithTag("claude-folders").performScrollToNode(hasTestTag("claude-check-update"))
+        compose.onNodeWithTag("claude-check-update").performClick()
+        waitForText("Agent 1.1.0 is up to date.")
+        compose.onNodeWithTag("claude-update-status").assertTextEquals("Agent 1.1.0 is up to date.")
         assertTrue(agent.refused.isEmpty())
     }
 

@@ -241,6 +241,10 @@ private fun HostHeader(profile: ServerProfile, state: ClaudeHostUiState, vm: Cla
                     }
                 }
             }
+            state.updateStatus?.let {
+                Text(it, color = Deck.dim, fontFamily = Deck.mono, fontSize = 12.sp,
+                    modifier = Modifier.padding(top = 8.dp).testTag("claude-update-status"))
+            }
         }
     }
 }
