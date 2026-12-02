@@ -110,7 +110,8 @@ One per subfolder of `~/repos` (or each `RC_WEB_ROOTS` entry), hidden folders ex
 
 - `health`: `ok` (running, connected: the app shows **Online**), `waiting` (asking a question:
   **Input req**), `down` (anything else: **Offline**). Unknown values: treat as `down`.
-- `link`: the session's claude.ai link when one is on screen, else `null`. Show it only when `ok`.
+- `link`: the session's claude.ai link (from the screen, or the session's log when Claude printed it as a terminal
+  hyperlink), else `null`. Show it only when `ok`.
 - `screen`: what's on its terminal now (empty when `down`).
 
 ### Defaults

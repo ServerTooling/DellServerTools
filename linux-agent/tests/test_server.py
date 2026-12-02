@@ -2,8 +2,9 @@
 import secrets
 import time
 import unittest
+from unittest import mock
 
-from helpers import OWNER, ROOT, Running, calls
+from helpers import OWNER, ROOT, Running, calls, server
 
 SECRET = "ab" * 32
 
@@ -198,6 +199,41 @@ class AgentTest(unittest.TestCase):
     def test_unknown_v1_path_is_404(self):
         code, body = self.agent.signed("GET", "/api/v1/nope", secret=SECRET)
         self.assertEqual((404, "not_found"), (code, body["code"]))
+
+
+class LogLinkTest(unittest.TestCase):
+    """Claude prints the session link as an OSC 8 hyperlink: the screen shows only the folder name,
+    so the link has to come from the raw screen log."""
+
+    SESSION = "https://claude.ai/code/session_01ExampleExampleExample?from=cli"
+
+    def setUp(self):
+        self.path = ROOT / "myproject"
+        self.log = server.STATE_DIR / f"{server.session_name(self.path)}.log"
+        self.log.parent.mkdir(parents=True, exist_ok=True)
+
+    def tearDown(self):
+        self.log.unlink(missing_ok=True)
+
+    def test_session_hyperlink_is_read_from_the_log(self):
+        self.log.write_bytes(
+            b"\x1b[2mStart new sessions: https://claude.ai/code?environment=env_example\x1b[22m\r\n"
+            + b"    \x1b]8;;" + self.SESSION.encode() + b"\x07myproject\x1b]8;;\x07\r\n"
+            + b"\x1b[2mContinue coding https://claude.ai/code?environment=env_example\x1b[22m\r\n")
+        self.assertEqual(self.SESSION, server.log_link(self.path))
+
+    def test_generic_link_when_no_session_link_and_none_without_a_log(self):
+        self.assertIsNone(server.log_link(self.path))
+        self.log.write_bytes(b"see https://claude.ai/code?environment=env_example\x1b[22m\r\n")
+        self.assertEqual("https://claude.ai/code?environment=env_example", server.log_link(self.path))
+
+    def test_status_falls_back_to_the_log_only_when_running(self):
+        self.log.write_bytes(b"\x1b]8;;" + self.SESSION.encode() + b"\x07myproject\x1b]8;;\x07")
+        with mock.patch.object(server, "rc", return_value=(0, "ok")), \
+                mock.patch.object(server, "screen_text", return_value="Remote Control active\nmyproject"):
+            self.assertEqual(self.SESSION, server.status("myproject", self.path)["link"])
+        with mock.patch.object(server, "rc", return_value=(3, "down")):
+            self.assertIsNone(server.status("myproject", self.path)["link"])
 
 
 class ParseGithubTest(unittest.TestCase):
