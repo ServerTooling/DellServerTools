@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
@@ -78,7 +79,8 @@ fun DellServerToolsApp(vms: AppViewModels, onExit: () -> Unit) {
         }
 
         Scaffold(
-            snackbarHost = { SnackbarHost(snackbar) },
+            // Edge to edge: keep snackbars above the phone's navigation bar.
+            snackbarHost = { SnackbarHost(snackbar, Modifier.navigationBarsPadding()) },
             contentWindowInsets = WindowInsets(0, 0, 0, 0),
         ) { padding ->
             Box(

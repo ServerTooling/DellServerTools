@@ -39,6 +39,8 @@ data class ClaudeHostUiState(
     val createError: String? = null,
     val update: ClaudeUpdateCheck? = null,
     val updating: Boolean = false,
+    /** The last update check's or update's result, shown under the button (a snackbar can hide behind the nav bar). */
+    val updateStatus: String? = null,
     val message: String? = null,
 )
 
@@ -141,25 +143,26 @@ class ClaudeHostViewModel : ViewModel() {
 
     fun checkUpdate() {
         val c = client ?: return
+        _state.update { it.copy(updateStatus = "Checking…") }
         viewModelScope.launch {
             val result = withContext(Dispatchers.IO) { runCatching { c.checkUpdate() } }
             if (c !== client) return@launch
             result.onSuccess { u ->
                 _state.update {
-                    it.copy(update = u, message = if (u.available) null else "Agent ${u.current} is up to date.")
+                    it.copy(update = u, updateStatus = if (u.available) "Agent ${u.latest} is available." else "Agent ${u.current} is up to date.")
                 }
-            }.onFailure { e -> _state.update { it.copy(message = "Couldn't check for updates: ${describe(e)}") } }
+            }.onFailure { e -> _state.update { it.copy(updateStatus = "Couldn't check for updates: ${describe(e)}") } }
         }
     }
 
     fun update() {
         val c = client ?: return
-        _state.update { it.copy(updating = true) }
+        _state.update { it.copy(updating = true, updateStatus = "Updating…") }
         viewModelScope.launch {
             val result = withContext(Dispatchers.IO) { runCatching { c.update() } }
             if (c !== client) return@launch
             result.onSuccess { r ->
-                _state.update { it.copy(updating = r.updated, message = r.output, update = null) }
+                _state.update { it.copy(updating = r.updated, updateStatus = r.output, update = null) }
                 if (r.updated) {
                     // The agent restarts a couple of seconds after answering; read its new version once it's back.
                     // (Waited off the main thread: real time, not the UI clock.)
@@ -167,7 +170,7 @@ class ClaudeHostViewModel : ViewModel() {
                     _state.update { it.copy(updating = false) }
                     reload()
                 }
-            }.onFailure { e -> _state.update { it.copy(updating = false, message = "Update failed: ${describe(e)}") } }
+            }.onFailure { e -> _state.update { it.copy(updating = false, updateStatus = "Update failed: ${describe(e)}") } }
         }
     }
 
