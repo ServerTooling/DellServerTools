@@ -256,6 +256,12 @@ pve-runners/       GitHub Actions runners on Proxmox (Go module, its own CLAUDE.
 pc-console/        Windows launcher for the iDRAC6 Java console
 ```
 
+## Contributing
+
+Contributions are welcome; see [CONTRIBUTING.md](CONTRIBUTING.md). This is a public repository: never put personal
+data (real IPs, hostnames, emails, names, private org or repo names, tokens) in code, docs, commit messages or PR
+text, whether you are a person or an AI agent. Use `192.0.2.x` and `example-org` placeholders.
+
 ## License
 
 [Apache License 2.0](LICENSE). Uses [JSch](https://github.com/mwiede/jsch) (BSD).

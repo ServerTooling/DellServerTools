@@ -2,7 +2,13 @@
 
 Thanks for your interest in improving Dell Server Tools. This is a small,
 home-lab-focused project: an Android app for managing a Dell iDRAC6 and the
-Proxmox VE host on it, plus a PC helper for the legacy iDRAC6 console.
+Proxmox VE host on it, the claude-rc agent for Linux PCs, a Go service that
+runs ephemeral GitHub Actions runners on Proxmox, and a PC helper for the
+legacy iDRAC6 console.
+
+**This repository is public and open source.** Before anything else, read
+[No personal data](#no-personal-data): it applies to every contributor,
+people and AI coding agents alike.
 
 ## Ground rules
 
@@ -37,8 +43,14 @@ android/                      the Android app (Kotlin, Jetpack Compose)
   app/src/sharedTest/     fakes + end-to-end tests shared by JVM (Robolectric)
                           and on-device runs
   app/src/androidTest/    on-device entry point for the shared E2E tests
+linux-agent/                  claude-rc agent for Linux PCs (bash + Python stdlib);
+                              API.md is its contract with the app
+pve-runners/                  ephemeral GitHub Actions runners on Proxmox (Go)
 pc-console/                   Windows launcher for the iDRAC6 graphical console
 ```
+
+`linux-agent/` and `pve-runners/` each have their own `CLAUDE.md` with the
+rules for that component; the root `CLAUDE.md` covers the whole repository.
 
 ## Building and testing
 
@@ -52,6 +64,13 @@ cd android
 ```
 
 `./gradlew` is a bootstrap script that downloads Gradle on first use.
+
+The other components:
+
+```bash
+cd linux-agent && python3 -m unittest discover -s tests -t tests
+cd pve-runners && go test ./... && go vet ./... && gofmt -l . && scripts/privacy-scan.sh
+```
 
 GitHub Actions runs the unit/integration suite — which includes the Compose
 end-to-end tests on the JVM via Robolectric — on every push and pull request;
@@ -84,12 +103,38 @@ create/edit/delete tests for the style).
   *why*, not *what*.
 - No new dependencies without a clear reason in the PR description.
 
-## Security and privacy
+## No personal data
 
-- **Never commit secrets or real infrastructure details** — no real IPs,
-  hostnames, iDRAC/Proxmox passwords, API tokens, or `viewer.jnlp` files (they
-  contain one-time session tokens and are git-ignored). Use `192.0.2.x`
-  (TEST-NET) and placeholders like `<your idrac ip>` in docs and tests.
+Everything here, including the full git history, is public: it is copied,
+cached and indexed, and deleting it later doesn't take it back. So nothing
+personal or identifying goes into **anything that reaches GitHub**: code,
+tests, fixtures, docs, screenshots, logs, commit messages, branch and tag
+names, pull request and issue text, review comments and release notes. This
+applies equally to AI coding agents working on your behalf; make sure yours
+follows the "Public repository" section of [CLAUDE.md](CLAUDE.md).
+
+Never include:
+
+- real IP addresses (LAN, Tailscale, public), hostnames, domains, tailnet or
+  MagicDNS names, MAC addresses or serial numbers;
+- people's names, usernames or email addresses (commit with your GitHub
+  noreply address if you don't want your email public);
+- names of private organizations, repositories, projects or customers, for
+  example the ones you run the runners for;
+- local paths containing your username, or server and storage names from
+  your setup;
+- passwords, API tokens, pairing codes, private keys, or `viewer.jnlp` files
+  (they contain one-time session tokens and are git-ignored).
+
+Use placeholders: `192.0.2.x` (TEST-NET; also `198.51.100.x`,
+`203.0.113.x`), `pve.example.org`, `mypc`, `example-org/example-repo`,
+`owner@example.com`, `<your idrac ip>`. Describe what happened on your setup in
+general terms. `pve-runners/scripts/privacy-scan.sh` catches private IPs,
+home-network hostnames, emails and token formats (run it from the repository
+root to scan everything), but not names, so read your diff and your commit
+messages before pushing.
+
+## Security
 - Credentials in the app are optional and, when saved, encrypted with the
   Android Keystore. Don't add code that logs them or weakens that.
 - The iDRAC6 needs legacy TLS/SSH algorithms; those are enabled **only** for
@@ -99,8 +144,9 @@ create/edit/delete tests for the style).
 
 ## Pull request checklist
 
-- [ ] `./gradlew testDebugUnitTest assembleDebug` passes locally.
+- [ ] The tests of each component you changed pass locally (see above).
 - [ ] New/changed behavior has unit, integration, and/or E2E tests.
-- [ ] No secrets, real IPs/hostnames, or `.jnlp` files added.
+- [ ] No personal data in code, tests, docs, commit messages or the PR text
+      (see [No personal data](#no-personal-data)).
 - [ ] Commit messages explain the change; the PR description says what and why.
 - [ ] Linked to the relevant issue where one exists.

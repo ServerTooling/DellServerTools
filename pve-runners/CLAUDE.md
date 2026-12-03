@@ -54,8 +54,11 @@ SKIP_ROLES=go,helm templates/build.sh ubuntu-latest /tmp/out    # local image bu
 
 ## Rules
 
-- This repo is **public**. Never commit real IPs, hostnames, usernames, emails, tokens or keys;
-  use `192.0.2.x` and `example-org`. Run `scripts/privacy-scan.sh` before pushing.
+- This repo is **public and open source**, for people and AI agents alike (full rule: "Public repository" in
+  the root `CLAUDE.md`). Never put real IPs, hostnames, usernames, emails, tokens or keys, or the names of the
+  private orgs and repos the runners serve, in code, tests, docs, commit messages, branch names or PR/issue text;
+  use `192.0.2.x`, `example-org` and `example-repo`. Run `scripts/privacy-scan.sh` before pushing (it can't
+  catch org or repo names, so check those yourself).
 - Only private repositories are served; never add a path that registers runners usable by public
   repos.
 - Runners must stay off the LAN (cluster firewall group `gh-runner-egress`); spawning refuses when

@@ -51,7 +51,7 @@ else
 fi
 for f in "${files[@]}"; do
   [ -f "$f" ] || continue
-  case "$f" in scripts/privacy-scan.sh) continue ;; esac
+  case "$f" in scripts/privacy-scan.sh | */scripts/privacy-scan.sh) continue ;; esac
   if grep -Iq . "$f" 2>/dev/null || [ ! -s "$f" ]; then
     scan_stream "$f" 0 <"$f" || status=1
   else

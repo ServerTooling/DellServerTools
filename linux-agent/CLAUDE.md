@@ -36,5 +36,7 @@ bash -n claude-rc.sh install.sh build-release.sh
 - Updates read the releases *list* and pick the newest `linux-agent-v*` tag; never `releases/latest` (that is the
   Android app's). Refuse anything that doesn't verify against `SHA256SUMS`.
 - Every behavioural change needs a test in `tests/` (stdlib `unittest`, no network: fakes only).
-- Never commit real hostnames, tailnet names, logins or paths: use `mypc`, `~/repos/myproject`, `owner@example.com`.
+- The repository is public (see "Public repository" in the root `CLAUDE.md`): never put real hostnames, tailnet
+  names, logins, paths or private repo names in code, tests, docs, commit messages or PR text: use `mypc`,
+  `~/repos/myproject`, `owner@example.com`, `example-org/example-repo`.
 - Release: bump `VERSION`, merge, then push tag `linux-agent-v<VERSION>` (`.github/workflows/linux-agent-release.yml`).
