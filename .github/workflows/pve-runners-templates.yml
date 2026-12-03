@@ -1,23 +1,23 @@
-name: Templates
+name: pve-runners templates
 
-# Builds the LXC runner template images in templates/ and publishes each as a
-# template-<name>-<yyyymmdd>-<run> release. Pull requests only build and smoke-test; main, the weekly
+# Builds the LXC runner template images in pve-runners/templates/ and publishes each as a
+# pve-runners-template-<name>-<yyyymmdd>-<run> release (never "latest": that is the Android app's). Pull requests only build and smoke-test; main, the weekly
 # rebuild (security updates, new tool versions) and manual runs publish. Hosts verify the signed
 # SHA256SUMS with the same key as tool updates before using an image.
 on:
   pull_request:
     paths:
-      - templates/**
-      - packaging/runner-version
-      - internal/provision/template-setup.sh
-      - .github/workflows/templates.yml
+      - pve-runners/templates/**
+      - pve-runners/packaging/runner-version
+      - pve-runners/internal/provision/template-setup.sh
+      - .github/workflows/pve-runners-templates.yml
   push:
     branches: [main]
     paths:
-      - templates/**
-      - packaging/runner-version
-      - internal/provision/template-setup.sh
-      - .github/workflows/templates.yml
+      - pve-runners/templates/**
+      - pve-runners/packaging/runner-version
+      - pve-runners/internal/provision/template-setup.sh
+      - .github/workflows/pve-runners-templates.yml
   schedule:
     - cron: "17 4 * * 1"
   workflow_dispatch:
@@ -26,12 +26,15 @@ permissions:
   contents: write
 
 concurrency:
-  group: templates-${{ github.ref }}
+  group: pve-runners-templates-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
   list:
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: pve-runners
     outputs:
       names: ${{ steps.list.outputs.names }}
     steps:
@@ -47,15 +50,20 @@ jobs:
       fail-fast: false
       matrix:
         name: ${{ fromJSON(needs.list.outputs.names) }}
+    defaults:
+      run:
+        working-directory: pve-runners
     env:
       UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
       GH_TOKEN: ${{ github.token }}
-      PUBLISH: ${{ github.event_name != 'pull_request' }}
+      # Only main publishes (a manual run from another branch just builds and smoke-tests).
+      PUBLISH: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
-          go-version-file: go.mod
+          go-version-file: pve-runners/go.mod
+          cache-dependency-path: pve-runners/go.sum
 
       - name: Install Ansible
         run: |
@@ -78,7 +86,7 @@ jobs:
           echo "RUNNER_SHA256=$sha" >> "$GITHUB_ENV"
 
       - name: Release tag
-        run: echo "TAG=template-${{ matrix.name }}-$(date -u +%Y%m%d)-${GITHUB_RUN_NUMBER}" >> "$GITHUB_ENV"
+        run: echo "TAG=pve-runners-template-${{ matrix.name }}-$(date -u +%Y%m%d)-${GITHUB_RUN_NUMBER}" >> "$GITHUB_ENV"
 
       - name: Build and smoke-test
         run: BUILD_ID="$TAG" templates/build.sh "${{ matrix.name }}" dist

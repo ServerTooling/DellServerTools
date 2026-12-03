@@ -1,5 +1,10 @@
 # Proxmox GitHub Runner Autoscaler: Plan
 
+> Historical: the original plan, written when this lived in `ServerTooling/proxmox-github-runners`.
+> It is now `pve-runners/` in DellServerTools; release tags are `pve-runners-build-<n>`,
+> `pve-runners-v<x.y.z>` and `pve-runners-template-…`, and install/update details are in
+> [../README.md](../README.md).
+
 Repo: `ServerTooling/proxmox-github-runners` (public). Max runners: 4 by default, set per host with `proxmox.max_runners` in `/etc/pve-runners/config.yaml`. Runner OS follows GitHub's `ubuntu-latest` (24.04 today; the template's base moves when GitHub's does). Ephemeral runners only for now; `mode: permanent` is a reserved config value that validation rejects until a later phase. Default label: `proxmox`. Default runner size: 4 cores, 8 GB RAM, 40 GB disk (per pool: `cores`, `memory_mb`, `disk_gb`). Only private repos in orgs you manage; runners get internet but no LAN.
 
 A single Go binary (`pve-runners`, name TBD) running as a root systemd service on the Proxmox host. It watches GitHub Actions demand for one or more organizations and creates LXC containers or VMs as self-hosted runners: ephemeral (one job, then destroyed); permanent runners are reserved for later.

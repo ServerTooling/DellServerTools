@@ -1,21 +1,32 @@
-name: CI
+name: pve-runners
 
+# Tests and builds pve-runners/ (the Proxmox GitHub runners service) on every change to it.
 on:
   push:
     branches: ["**"]
+    paths:
+      - "pve-runners/**"
+      - ".github/workflows/pve-runners*.yml"
   pull_request:
+    paths:
+      - "pve-runners/**"
+      - ".github/workflows/pve-runners*.yml"
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
+  group: pve-runners-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: pve-runners
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5

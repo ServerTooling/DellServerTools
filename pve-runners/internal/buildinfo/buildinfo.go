@@ -2,7 +2,7 @@
 package buildinfo
 
 var (
-	// Version is the release tag (build-<n> or v<semver>); "dev" for local builds, which never self-update.
+	// Version is the release tag (pve-runners-build-<n> or pve-runners-v<semver>); "dev" for local builds, which never self-update.
 	Version = "dev"
 	// UpdatePublicKey is the base64 DER (SPKI) ed25519 key that release SHA256SUMS files are signed with.
 	UpdatePublicKey = ""

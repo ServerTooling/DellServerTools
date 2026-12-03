@@ -21,9 +21,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ServerTooling/proxmox-github-runners/internal/pve"
-	"github.com/ServerTooling/proxmox-github-runners/internal/pve/pvetest"
-	"github.com/ServerTooling/proxmox-github-runners/internal/update"
+	"github.com/ServerTooling/DellServerTools/pve-runners/internal/pve"
+	"github.com/ServerTooling/DellServerTools/pve-runners/internal/pve/pvetest"
+	"github.com/ServerTooling/DellServerTools/pve-runners/internal/update"
 )
 
 const now = 1790000000
@@ -104,10 +104,10 @@ func (f *fixture) publish(tag, name string, at int64, tamper bool) {
 
 func TestEnsureDownloadsVerifiesAndCreatesTemplate(t *testing.T) {
 	f := newFixture(t)
-	f.publish("template-ubuntu-latest-20261001-1", "ubuntu-latest", now-700000, false)
-	f.publish("template-ubuntu-latest-20261008-2", "ubuntu-latest", now-100000, false)
+	f.publish("pve-runners-template-ubuntu-latest-20261001-1", "ubuntu-latest", now-700000, false)
+	f.publish("pve-runners-template-ubuntu-latest-20261008-2", "ubuntu-latest", now-100000, false)
 	// A different image whose name merely starts the same, and a tool release, are never picked.
-	f.publish("template-ubuntu-latest-gpu-20261009-3", "ubuntu-latest-gpu", now-50000, false)
+	f.publish("pve-runners-template-ubuntu-latest-gpu-20261009-3", "ubuntu-latest-gpu", now-50000, false)
 	f.rels = append(f.rels, update.Release{Tag: "build-9", Published: time.Unix(now, 0)})
 
 	id, err := f.m.Ensure(context.Background(), ParseRef("ubuntu-latest"))
@@ -119,14 +119,14 @@ func TestEnsureDownloadsVerifiesAndCreatesTemplate(t *testing.T) {
 			"--pool gh-runners --rootfs local-lvm:16 --unprivileged 1 --features nesting=1,keyctl=1 --cores 2 --memory 2048 " +
 			"--net0 name=eth0,bridge=vmbr0,ip=dhcp,firewall=1 --onboot 0 " +
 			"--tags gh-template;image-ubuntu-latest;rel-ubuntu-latest-20261008-2;store-local-lvm;created-1790000000 " +
-			"--description Runner template template-ubuntu-latest-20261008-2 managed by pve-runners",
+			"--description Runner template pve-runners-template-ubuntu-latest-20261008-2 managed by pve-runners",
 		"pct template 8900",
 	}
 	if m := f.pve.Mutations(); id != 8900 || !reflect.DeepEqual(m, want) {
 		t.Fatalf("id %d, commands\n got %q\nwant %q", id, m, want)
 	}
 	b, err := os.ReadFile(filepath.Join(f.m.CacheDir, "pve-runners-template-ubuntu-latest-20261008-2-amd64.tar.zst"))
-	if err != nil || string(b) != "rootfs of template-ubuntu-latest-20261008-2" {
+	if err != nil || string(b) != "rootfs of pve-runners-template-ubuntu-latest-20261008-2" {
 		t.Fatalf("cached archive: %q %v", b, err)
 	}
 
@@ -139,7 +139,7 @@ func TestEnsureDownloadsVerifiesAndCreatesTemplate(t *testing.T) {
 	}
 
 	// A pinned ref gets exactly that release, as a second template.
-	id3, err := f.m.Ensure(context.Background(), ParseRef("ubuntu-latest@template-ubuntu-latest-20261001-1"))
+	id3, err := f.m.Ensure(context.Background(), ParseRef("ubuntu-latest@pve-runners-template-ubuntu-latest-20261001-1"))
 	if err != nil || id3 != 8901 {
 		t.Fatalf("pinned: %d %v", id3, err)
 	}
@@ -151,7 +151,7 @@ func TestEnsureDownloadsVerifiesAndCreatesTemplate(t *testing.T) {
 func TestEnsureCreatesMissingResourcePool(t *testing.T) {
 	f := newFixture(t)
 	f.pve.ResourcePools = nil
-	f.publish("template-ubuntu-latest-20261008-2", "ubuntu-latest", now-100000, false)
+	f.publish("pve-runners-template-ubuntu-latest-20261008-2", "ubuntu-latest", now-100000, false)
 	if _, err := f.m.Ensure(context.Background(), ParseRef("ubuntu-latest")); err != nil {
 		t.Fatal(err)
 	}
@@ -164,16 +164,16 @@ func TestEnsureCreatesMissingResourcePool(t *testing.T) {
 
 func TestEnsureRefusesUnverifiedImages(t *testing.T) {
 	f := newFixture(t)
-	f.publish("template-ubuntu-latest-20261008-2", "ubuntu-latest", now, true)
+	f.publish("pve-runners-template-ubuntu-latest-20261008-2", "ubuntu-latest", now, true)
 	if _, err := f.m.Ensure(context.Background(), ParseRef("ubuntu-latest")); err == nil || !strings.Contains(err.Error(), "checksum mismatch") {
 		t.Fatalf("tampered archive: %v", err)
 	}
 	f = newFixture(t)
-	f.publish("template-ubuntu-latest-20261008-2", "ubuntu-latest", now, false)
+	f.publish("pve-runners-template-ubuntu-latest-20261008-2", "ubuntu-latest", now, false)
 	_, other, _ := ed25519.GenerateKey(rand.Reader)
 	f.priv = other
 	f.rels = nil
-	f.publish("template-ubuntu-latest-20261008-2", "ubuntu-latest", now, false) // signed with the wrong key
+	f.publish("pve-runners-template-ubuntu-latest-20261008-2", "ubuntu-latest", now, false) // signed with the wrong key
 	if _, err := f.m.Ensure(context.Background(), ParseRef("ubuntu-latest")); err == nil || !strings.Contains(err.Error(), "signature") {
 		t.Fatalf("wrong key: %v", err)
 	}
@@ -195,11 +195,35 @@ func TestEnsureFallsBackToLocalTemplateWhenOffline(t *testing.T) {
 	if id, err := f.m.Ensure(context.Background(), ParseRef("ubuntu-latest")); err != nil || id != 8901 {
 		t.Fatalf("offline: %d %v", id, err)
 	}
-	if id, err := f.m.Ensure(context.Background(), ParseRef("ubuntu-latest@template-ubuntu-latest-20261001-1")); err != nil || id != 8900 {
+	if id, err := f.m.Ensure(context.Background(), ParseRef("ubuntu-latest@pve-runners-template-ubuntu-latest-20261001-1")); err != nil || id != 8900 {
 		t.Fatalf("offline pinned: %d %v", id, err)
 	}
 	if _, err := f.m.Ensure(context.Background(), ParseRef("other")); err == nil {
 		t.Fatal("offline with no local template must fail")
+	}
+}
+
+// Templates made before the move into the monorepo came from template-<name>-… releases. Their rel
+// tag and cached archive name are the same as the pve-runners-template-… release's, so they stay in
+// use and nothing is downloaded again; a pinned legacy tag keeps its template.
+func TestTemplatesFromLegacyTagsStayInUse(t *testing.T) {
+	tpl := func(id int, rel string, at int64) pve.Guest {
+		return pve.Guest{VMID: id, Type: "lxc", Template: 1,
+			RawTags: fmt.Sprintf("gh-template;image-ubuntu-latest;rel-%s;store-local-lvm;created-%d", rel, at)}
+	}
+	f := newFixture(t, tpl(8900, "ubuntu-latest-20261001-1", now-1000), tpl(8901, "ubuntu-latest-20261008-2", now-10))
+	f.publish("pve-runners-template-ubuntu-latest-20261008-2", "ubuntu-latest", now-100000, false)
+	if id, err := f.m.Ensure(context.Background(), ParseRef("ubuntu-latest")); err != nil || id != 8901 {
+		t.Fatalf("same release under the new tag: %d %v", id, err)
+	}
+	if id, err := f.m.Ensure(context.Background(), ParseRef("ubuntu-latest@template-ubuntu-latest-20261001-1")); err != nil || id != 8900 {
+		t.Fatalf("pinned legacy tag: %d %v", id, err)
+	}
+	if len(f.pve.Mutations()) != 0 || f.downloads.Load() != 0 {
+		t.Fatalf("did work: %q, %d downloads", f.pve.Mutations(), f.downloads.Load())
+	}
+	if got := f.m.archiveFile("template-ubuntu-latest-20261001-1"); got != "pve-runners-template-ubuntu-latest-20261001-1-amd64.tar.zst" {
+		t.Fatalf("legacy archive name: %s", got)
 	}
 }
 
@@ -226,7 +250,7 @@ func TestPruneKeepsNewestPinnedAndInUse(t *testing.T) {
 		_ = os.WriteFile(p, []byte("x"), 0o644)
 		_ = os.Chtimes(p, old, old)
 	}
-	removed, err := f.m.Prune(context.Background(), []Ref{ParseRef("ubuntu-latest@template-ubuntu-latest-20260301-3")}, []int{8901})
+	removed, err := f.m.Prune(context.Background(), []Ref{ParseRef("ubuntu-latest@pve-runners-template-ubuntu-latest-20260301-3")}, []int{8901})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -255,7 +279,7 @@ func TestStorageChangeMovesTheTemplate(t *testing.T) {
 	}
 	// 8900 predates the store tag, 8901 is on the old storage; runners cloned from 8901 still run.
 	f := newFixture(t, tpl(8900, ""), tpl(8901, "store-local-zfs;"))
-	f.publish("template-ubuntu-latest-20261008-2", "ubuntu-latest", now-100000, false)
+	f.publish("pve-runners-template-ubuntu-latest-20261008-2", "ubuntu-latest", now-100000, false)
 	id, err := f.m.Ensure(context.Background(), ParseRef("ubuntu-latest"))
 	if err != nil || id != 8902 {
 		t.Fatalf("ensure: %d %v", id, err)
@@ -279,7 +303,7 @@ func TestStorageChangeMovesTheTemplate(t *testing.T) {
 
 func TestConcurrentManagersCreateOneTemplate(t *testing.T) {
 	f := newFixture(t)
-	f.publish("template-ubuntu-latest-20261008-2", "ubuntu-latest", now-100000, false)
+	f.publish("pve-runners-template-ubuntu-latest-20261008-2", "ubuntu-latest", now-100000, false)
 	other := *f.m // the image sync and a spawn each build their own Manager
 	ids := make(chan int, 2)
 	for _, m := range []*Manager{f.m, &other} {
@@ -348,7 +372,7 @@ func interrupted(id int) pve.Guest {
 
 func TestFailedCreateRemovesItsLockedContainer(t *testing.T) {
 	f := newFixture(t)
-	f.publish("template-ubuntu-latest-20261008-2", "ubuntu-latest", now-100000, false)
+	f.publish("pve-runners-template-ubuntu-latest-20261008-2", "ubuntu-latest", now-100000, false)
 	f.pve.FailOn["pct create 8900"] = errors.New("extracting archive failed")
 	f.pve.Before = func(line string) {
 		if strings.HasPrefix(line, "pct create 8900 ") {
@@ -420,7 +444,7 @@ func TestPruneUnlocksAnUnconvertedTemplateBeforeDestroying(t *testing.T) {
 
 func TestEnsurePreloadsDockerImagesIntoTheTemplate(t *testing.T) {
 	f := newFixture(t)
-	f.publish("template-ubuntu-latest-20261008-2", "ubuntu-latest", now-100000, false)
+	f.publish("pve-runners-template-ubuntu-latest-20261008-2", "ubuntu-latest", now-100000, false)
 	f.m.DockerImages = []string{"postgres:16", "nginx:alpine"}
 	f.m.Nameservers = []string{"192.0.2.53"}
 	id, err := f.m.Ensure(context.Background(), ParseRef("ubuntu-latest"))
@@ -463,7 +487,7 @@ func TestEnsurePreloadsDockerImagesIntoTheTemplate(t *testing.T) {
 
 func TestFailedDockerPreloadStillMakesTheTemplate(t *testing.T) {
 	f := newFixture(t)
-	f.publish("template-ubuntu-latest-20261008-2", "ubuntu-latest", now-100000, false)
+	f.publish("pve-runners-template-ubuntu-latest-20261008-2", "ubuntu-latest", now-100000, false)
 	f.m.DockerImages = []string{"postgres:16"}
 	f.pve.FailOn["pct exec 8900 -- sh -c i=0"] = fmt.Errorf("exit status 1")
 	id, err := f.m.Ensure(context.Background(), ParseRef("ubuntu-latest"))
@@ -483,7 +507,7 @@ func TestFailedDockerPreloadStillMakesTheTemplate(t *testing.T) {
 func TestEnsureDoesNotWaitForATemplateBeingMade(t *testing.T) {
 	f := newFixture(t, pve.Guest{VMID: 8900, Type: "lxc", Template: 1,
 		RawTags: "gh-template;image-ubuntu-latest;rel-ubuntu-latest-20261001-1;store-local-lvm;created-1789000000"})
-	f.publish("template-ubuntu-latest-20261008-2", "ubuntu-latest", now-100000, false)
+	f.publish("pve-runners-template-ubuntu-latest-20261008-2", "ubuntu-latest", now-100000, false)
 	syncMu.Lock() // another Ensure is creating the new release's template
 	defer syncMu.Unlock()
 	id, err := f.m.Ensure(context.Background(), ParseRef("ubuntu-latest"))

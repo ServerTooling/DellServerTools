@@ -8,6 +8,7 @@ A monorepo, one folder per component, each with its own release stream:
 
 - `android/`: an Android app (Kotlin, Jetpack Compose, package `com.lilayam.dellservertools`) for managing a Dell iDRAC6, the Proxmox VE host on it, and Claude Code Remote Control on Linux PCs. Everything runs on the phone; there is no backend.
 - `linux-agent/`: the claude-rc agent the app talks to on Linux PCs (bash + Python stdlib). It has its own `CLAUDE.md`; `linux-agent/API.md` is the contract with `core/claude/`.
+- `pve-runners/`: the Proxmox GitHub runners service (Go, its own module; run `go test ./...` from that folder). It has its own `CLAUDE.md` with its rules (public-repo privacy scan, private repos only, runners off the LAN). The app's GitHub runners screens talk to its web API.
 - `pc-console/`: a separate Windows PowerShell launcher for Dell's legacy Java iDRAC6 console, unrelated to the Gradle build.
 
 ## Commands
@@ -21,7 +22,7 @@ Run from `android/` (needs JDK 17 and Android SDK platform 35; `./gradlew` boots
 ./gradlew testDebugUnitTest --tests 'com.lilayam.dellservertools.core.proxmox.LxcRequestTest'   # single test class
 ```
 
-There is no lint task configured. Every push to `main` that touches `android/` (and every `v*` tag) is published as a signed GitHub release by `.github/workflows/release.yml`, which the in-app updater (`core/update/AppUpdate`, `ui/UpdateViewModel`) installs from via `releases/latest`; signing comes from `RELEASE_*` env vars/secrets, never a committed keystore. Only that workflow may mark a release "latest": other components publish under their own tag prefix (`linux-agent-v*`, later `pve-runners-v*`) with `--latest=false`.
+There is no lint task configured. Every push to `main` that touches `android/` (and every `v*` tag) is published as a signed GitHub release by `.github/workflows/release.yml`, which the in-app updater (`core/update/AppUpdate`, `ui/UpdateViewModel`) installs from via `releases/latest`; signing comes from `RELEASE_*` env vars/secrets, never a committed keystore. Only that workflow may mark a release "latest": other components publish under their own tag prefix (`linux-agent-v*`; `pve-runners-build-*`, `pve-runners-v*`, `pve-runners-template-*`) with `--latest=false`, and their updaters never read `releases/latest`.
 
 ## Architecture
 

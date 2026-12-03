@@ -1,4 +1,4 @@
-# proxmox-github-runners
+# pve-runners
 
 Ephemeral GitHub Actions self-hosted runners on Proxmox VE.
 
@@ -7,6 +7,10 @@ repositories of the GitHub organizations you choose, it creates an LXC container
 built in this repo's CI (Ubuntu 24.04 with Python, Go, Node, Helm, kubectl and Docker), registers it as a single-use (JIT) runner, and destroys it as soon as the job finishes.
 Runners get internet access but no access to your LAN. The service keeps itself updated from this
 repository's releases.
+
+This is the `pve-runners/` component of the [DellServerTools](../README.md) monorepo. It used to live
+in `ServerTooling/proxmox-github-runners` (its history came along); installed hosts move here by
+themselves, see [Moving from proxmox-github-runners](#moving-from-proxmox-github-runners).
 
 > Status: Phase 3. Runners start automatically for queued jobs, from CI-built images. See
 > [docs/plan.md](docs/plan.md).
@@ -32,7 +36,7 @@ repository's releases.
   `https://github.com/<owner>/<repo>/actions/runs/<run ID>`), and its notes name the repository, job,
   workflow, branch and run link.
 - **Images:** [templates/](templates/) defines runner images with Ansible. CI builds, smoke-tests,
-  signs and publishes them as `template-<name>-<date>-<run>` releases. The host downloads the newest
+  signs and publishes them as `pve-runners-template-<name>-<date>-<run>` releases. The host downloads the newest
   one, checks the signature and checksum, keeps it in the Proxmox template cache and creates a
   template container from it (IDs 8900-8999). Old images age out after `images.retention_days`.
 - **Safety:** the tool only ever modifies containers that carry its tag *and* sit in its ID range.
@@ -45,8 +49,12 @@ repository's releases.
 On the Proxmox host, as root:
 
 ```sh
-curl -fsSL https://github.com/ServerTooling/proxmox-github-runners/releases/latest/download/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/ServerTooling/DellServerTools/main/pve-runners/install.sh | sh
 ```
+
+It installs the newest `pve-runners-build-<n>` release (`PVE_RUNNERS_CHANNEL=stable` for the newest
+`pve-runners-v<x.y.z>`, `PVE_RUNNERS_TAG=<tag>` for a given one). The repository's "latest" release is
+the Android app's, so the installer looks the tag up itself instead of using `releases/latest`.
 
 The installer writes `/etc/pve-runners/config.yaml` with every setting at its default and a comment
 explaining each one (an existing config is never overwritten). Then:
@@ -220,13 +228,28 @@ storage lock while a slow ZFS destroy holds it are retried.
 The service checks this repo's releases every 15 minutes. A newer build is downloaded, its
 `SHA256SUMS` signature is checked against the key compiled into the running binary, the binary is
 swapped (the old one kept as `.prev`), and the service restarts. If the new build doesn't report
-healthy within 90 seconds it is rolled back and skipped. `update.channel: stable` follows `v*` tags
-only.
+healthy within 90 seconds it is rolled back and skipped. `update.channel: stable` follows
+`pve-runners-v*` tags only. Only `pve-runners-*` tags are ever considered: the repository's other
+components (the Android app's `build-<n>`/`v*`, `linux-agent-v*`) publish releases of their own. When
+GitHub's API rate limit runs out, the tag list comes from git (`<repo>.git/info/refs`) instead.
+
+### Moving from proxmox-github-runners
+
+Hosts installed from `ServerTooling/proxmox-github-runners` pick up a last release there, built from
+this code. On start it rewrites `update.repo` and `images.repo` in `/etc/pve-runners/config.yaml` from
+the old repository to `ServerTooling/DellServerTools` (keeping `config.yaml.bak`) and updates from here
+from then on. Templates and cached images made from the old `template-…` releases keep being used and
+pruned as before; the next weekly image build replaces them. A pool pinned to an old
+`image: <name>@template-…` keeps its existing template; pin a `pve-runners-template-…` tag to move it.
 
 ## Releases (maintainers)
 
-Every push to `main` publishes `build-<n>`; a `v*` tag publishes a stable release. One repository
-secret is required, `UPDATE_SIGNING_KEY`, an ed25519 private key in PEM:
+The workflows live at the repository root: `.github/workflows/pve-runners.yml` (tests, on changes
+under `pve-runners/`), `pve-runners-release.yml` and `pve-runners-templates.yml`. Every push to `main`
+that touches `pve-runners/` publishes `pve-runners-build-<n>`; a `pve-runners-v<x.y.z>` tag publishes a
+stable release. None is ever marked "latest" (that is the Android app's). One repository secret is
+required, `UPDATE_SIGNING_KEY`, an ed25519 private key in PEM; it must be the same key the hosts'
+binaries were built with:
 
 ```sh
 openssl genpkey -algorithm ed25519 -out signing.pem   # paste the file's contents into the secret
@@ -241,6 +264,8 @@ private IP addresses, home hostnames, emails and credentials. This repository is
 `192.0.2.x` and placeholders in docs and tests.
 
 ## Development
+
+From `pve-runners/`:
 
 ```sh
 go test ./...          # unit + integration tests against in-repo fakes (no Proxmox or GitHub needed)
