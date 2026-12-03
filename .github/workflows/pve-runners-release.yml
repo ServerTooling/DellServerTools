@@ -1,0 +1,114 @@
+name: pve-runners release
+
+# Every push to main that touches pve-runners/ publishes a pve-runners-build-<n> release that
+# installed hosts pick up on the edge channel. Pushing a pve-runners-v<x.y.z> tag publishes a stable
+# release. Neither is ever marked "latest": that is the Android app's release (release.yml), which
+# its in-app updater finds through releases/latest. Hosts list the releases and keep only
+# pve-runners-* tags, and verify the signature on SHA256SUMS before installing. It is signed with the
+# Android app's release key (the keystore secrets release.yml uses); builds embed its public half from
+# pve-runners/packaging/update-key.pub, and signing refuses if the keystore doesn't match that file.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "pve-runners/**"
+      - ".github/workflows/pve-runners-release.yml"
+    # Tag pushes ignore path filters, so a pve-runners-v* tag always publishes.
+    tags: ["pve-runners-v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: pve-runners-release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    # A manual run from another branch must not publish.
+    if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/pve-runners-v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: pve-runners
+    env:
+      ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+      ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+      ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+      ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: pve-runners/go.mod
+          cache-dependency-path: pve-runners/go.sum
+      - run: go vet ./...
+      - run: go test ./...
+      - name: Privacy scan (source)
+        run: scripts/privacy-scan.sh
+
+      - name: Check signing key
+        # Before any build: the keystore's public key must be the committed one hosts will trust.
+        run: |
+          scripts/sign-release.sh check
+          echo "PUBKEY=$(tr -d ' \n' < packaging/update-key.pub)" >> "$GITHUB_ENV"
+
+      - name: Release tag
+        run: |
+          if [ "${GITHUB_REF_TYPE}" = tag ]; then TAG="${GITHUB_REF_NAME}"; else TAG="pve-runners-build-${GITHUB_RUN_NUMBER}"; fi
+          echo "TAG=$TAG" >> "$GITHUB_ENV"
+
+      - name: Pin and verify actions/runner
+        run: |
+          pinned=$(tr -d ' \n' < packaging/runner-version)
+          latest=$(gh api repos/actions/runner/releases/latest --jq .tag_name) || latest=""
+          # GitHub stops sending jobs to deprecated runner versions, so always take the newest release;
+          # packaging/runner-version is the floor and the fallback if the lookup fails.
+          RV=$(printf '%s\n' "$pinned" "${latest#v}" | grep . | sort -V | tail -1)
+          echo "RUNNER_VERSION=$RV" >> "$GITHUB_ENV"
+          notes=$(gh api "repos/actions/runner/releases/tags/v$RV" --jq .body)
+          for pair in amd64:x64 arm64:arm64; do
+            goarch=${pair%%:*}; rarch=${pair##*:}
+            curl -fsSL -o runner.tgz "https://github.com/actions/runner/releases/download/v$RV/actions-runner-linux-$rarch-$RV.tar.gz"
+            sha=$(sha256sum runner.tgz | cut -d' ' -f1)
+            # Cross-check against the hash GitHub publishes in the release notes.
+            grep -q "$sha" <<<"$notes" || { echo "::error::actions/runner $RV linux-$rarch hash not in its release notes"; exit 1; }
+            echo "RUNNER_SHA_$goarch=$sha" >> "$GITHUB_ENV"
+          done
+          rm -f runner.tgz
+
+      - name: Build
+        run: |
+          mkdir -p dist
+          for arch in amd64 arm64; do
+            sha_var="RUNNER_SHA_$arch"
+            CGO_ENABLED=0 GOOS=linux GOARCH=$arch go build -trimpath \
+              -ldflags "-s -w \
+                -X github.com/ServerTooling/DellServerTools/pve-runners/internal/buildinfo.Version=$TAG \
+                -X github.com/ServerTooling/DellServerTools/pve-runners/internal/buildinfo.UpdatePublicKey=$PUBKEY \
+                -X github.com/ServerTooling/DellServerTools/pve-runners/internal/buildinfo.RunnerVersion=$RUNNER_VERSION \
+                -X github.com/ServerTooling/DellServerTools/pve-runners/internal/buildinfo.RunnerSHA256=${!sha_var}" \
+              -o dist/pve-runners-linux-$arch ./cmd/pve-runners
+          done
+          cp install.sh dist/
+          (cd dist && sha256sum pve-runners-linux-amd64 pve-runners-linux-arm64 install.sh > SHA256SUMS)
+          scripts/sign-release.sh dist/SHA256SUMS
+
+      - name: Remove signing key files
+        if: always()
+        run: rm -rf "$RUNNER_TEMP"/pve-runners-sign.*
+
+      - name: Privacy scan (release files)
+        run: scripts/privacy-scan.sh dist
+
+      - name: Publish
+        run: |
+          if [ "${GITHUB_REF_TYPE}" = tag ]; then
+            notes="pve-runners stable release $TAG."
+          else
+            notes="pve-runners build from main at ${GITHUB_SHA::7}. Hosts on the edge channel install this automatically."
+          fi
+          gh release create "$TAG" dist/* --target "$GITHUB_SHA" --title "$TAG" --notes "$notes" --latest=false

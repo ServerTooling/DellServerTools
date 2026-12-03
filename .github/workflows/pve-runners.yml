@@ -1,0 +1,46 @@
+name: pve-runners
+
+# Tests and builds pve-runners/ (the Proxmox GitHub runners service) on every change to it.
+on:
+  push:
+    branches: ["**"]
+    paths:
+      - "pve-runners/**"
+      - ".github/workflows/pve-runners*.yml"
+  pull_request:
+    paths:
+      - "pve-runners/**"
+      - ".github/workflows/pve-runners*.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pve-runners-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: pve-runners
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: pve-runners/go.mod
+          cache-dependency-path: pve-runners/go.sum
+      - name: gofmt
+        run: test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
+      - run: go vet ./...
+      - run: go test -race ./...
+      - name: Build linux/amd64 and linux/arm64
+        run: |
+          for arch in amd64 arm64; do
+            CGO_ENABLED=0 GOOS=linux GOARCH=$arch go build -trimpath -o dist/pve-runners-linux-$arch ./cmd/pve-runners
+          done
+      - name: Privacy scan (source and binaries)
+        run: scripts/privacy-scan.sh && scripts/privacy-scan.sh dist

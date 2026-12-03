@@ -11,6 +11,7 @@ This repository holds every component, each in its own folder with its own relea
 | --- | --- | --- |
 | [`android/`](android) | the app | `build-<N>` on every app change to `main`, `v*` tags; always the "latest" release |
 | [`linux-agent/`](linux-agent) | claude-rc agent for Linux PCs | `linux-agent-v<x.y.z>` tags |
+| [`pve-runners/`](pve-runners) | ephemeral GitHub Actions runners on the Proxmox host (Go service) | `pve-runners-build-<n>` on every runner change to `main`, `pve-runners-v<x.y.z>` tags, `pve-runners-template-…` images |
 | [`pc-console/`](pc-console) | Windows launcher for the iDRAC6 Java console | none (run from a checkout) |
 
 ## Features
@@ -56,7 +57,7 @@ This app talks to the iDRAC over **SSH** instead:
 - **Consoles**: noVNC (VMs) and xterm.js (containers, node shell) open inside the app.
 - **Tasks**: recent cluster tasks with live logs; action results are tracked until the task finishes.
 - **Node**: status, storage, reboot / shut down.
-- **GitHub runners**: if the host runs [pve-runners](https://github.com/ServerTooling/Proxmox-github-runners),
+- **GitHub runners**: if the host runs [pve-runners](pve-runners),
   its status, settings and actions (clean up, start a runner, images, updates, caches) in native screens,
   using the same login and certificate pin as the Proxmox API. Adding an org or account opens GitHub in
   the browser, where its private App is created.
@@ -212,8 +213,15 @@ reads `releases/latest`.
   `claude-control-<VERSION>.tar.gz` and `SHA256SUMS`, not marked latest. Agents update from it
   (`claude-rc update` or **Update** in the app); they read the releases list and pick the newest
   `linux-agent-v*` tag. Its tests run on changes to `linux-agent/` ([linux-agent.yml](.github/workflows/linux-agent.yml)).
-- A future component (e.g. `proxmox-runners/`, tags `pve-runners-v*`) follows the agent's pattern: its own tag
-  prefix, path-filtered CI, `--latest=false`.
+- **pve-runners** ([pve-runners-release.yml](.github/workflows/pve-runners-release.yml)): every push to `main`
+  that changes `pve-runners/` publishes `pve-runners-build-<n>` (the edge channel); a `pve-runners-v<x.y.z>` tag
+  publishes a stable release; [pve-runners-templates.yml](.github/workflows/pve-runners-templates.yml) publishes
+  runner images as `pve-runners-template-<name>-<date>-<run>`. None is marked latest. Hosts update themselves from
+  the signed releases. They are signed with the app's release key (the keystore secrets below), so pve-runners
+  needs no secret of its own; a leak of that key would let someone sign both app updates and pve-runners
+  updates and images (see [its README](pve-runners/README.md#releases-maintainers)).
+  Its tests run on changes to `pve-runners/` ([pve-runners.yml](.github/workflows/pve-runners.yml)).
+- A new component follows the same pattern: its own tag prefix, path-filtered CI, `--latest=false`.
 
 App releases: the [Release workflow](.github/workflows/release.yml) publishes the APK. The APK asset is
 `DellServerTools-<versionCode>.apk`; the in-app updater reads the version code from that name. Nothing is
@@ -244,6 +252,7 @@ android/app/src/main/java/com/lilayam/dellservertools/
     claude/                claude-rc agent client (Linux PCs), request signing
   ui/              Jetpack Compose screens and view models
 linux-agent/       claude-rc agent for Linux PCs (bash + Python stdlib); API.md is the app's contract
+pve-runners/       GitHub Actions runners on Proxmox (Go module, its own CLAUDE.md and README)
 pc-console/        Windows launcher for the iDRAC6 Java console
 ```
 

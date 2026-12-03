@@ -1,0 +1,130 @@
+name: pve-runners templates
+
+# Builds the LXC runner template images in pve-runners/templates/ and publishes each as a
+# pve-runners-template-<name>-<yyyymmdd>-<run> release (never "latest": that is the Android app's). Pull requests only build and smoke-test; main, the weekly
+# rebuild (security updates, new tool versions) and manual runs publish. Hosts verify the signed
+# SHA256SUMS with the same key as tool updates (the Android app's release key) before using an image.
+on:
+  pull_request:
+    paths:
+      - pve-runners/templates/**
+      - pve-runners/packaging/runner-version
+      - pve-runners/internal/provision/template-setup.sh
+      - .github/workflows/pve-runners-templates.yml
+  push:
+    branches: [main]
+    paths:
+      - pve-runners/templates/**
+      - pve-runners/packaging/runner-version
+      - pve-runners/internal/provision/template-setup.sh
+      - .github/workflows/pve-runners-templates.yml
+  schedule:
+    - cron: "17 4 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: pve-runners-templates-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  list:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: pve-runners
+    outputs:
+      names: ${{ steps.list.outputs.names }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: list
+        run: echo "names=$(ls templates/*/template.yaml | cut -d/ -f2 | jq -Rnc '[inputs]')" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: list
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        name: ${{ fromJSON(needs.list.outputs.names) }}
+    defaults:
+      run:
+        working-directory: pve-runners
+    env:
+      ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+      ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+      ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+      ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+      GH_TOKEN: ${{ github.token }}
+      # Only main publishes (a manual run from another branch just builds and smoke-tests).
+      PUBLISH: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: pve-runners/go.mod
+          cache-dependency-path: pve-runners/go.sum
+
+      - name: Install Ansible
+        run: |
+          pipx install --include-deps 'ansible==12.*'
+          sudo apt-get install -y -qq zstd
+
+      - name: Pin and verify actions/runner
+        run: |
+          pinned=$(tr -d ' \n' < packaging/runner-version)
+          latest=$(gh api repos/actions/runner/releases/latest --jq .tag_name) || latest=""
+          # GitHub stops sending jobs to deprecated runner versions, so always take the newest release;
+          # packaging/runner-version is the floor and the fallback if the lookup fails.
+          RV=$(printf '%s\n' "$pinned" "${latest#v}" | grep . | sort -V | tail -1)
+          notes=$(gh api "repos/actions/runner/releases/tags/v$RV" --jq .body)
+          curl -fsSL -o runner.tgz "https://github.com/actions/runner/releases/download/v$RV/actions-runner-linux-x64-$RV.tar.gz"
+          sha=$(sha256sum runner.tgz | cut -d' ' -f1)
+          grep -q "$sha" <<<"$notes" || { echo "::error::actions/runner $RV linux-x64 hash not in its release notes"; exit 1; }
+          rm -f runner.tgz
+          echo "RUNNER_VERSION=$RV" >> "$GITHUB_ENV"
+          echo "RUNNER_SHA256=$sha" >> "$GITHUB_ENV"
+
+      - name: Release tag
+        run: echo "TAG=pve-runners-template-${{ matrix.name }}-$(date -u +%Y%m%d)-${GITHUB_RUN_NUMBER}" >> "$GITHUB_ENV"
+
+      - name: Build and smoke-test
+        run: BUILD_ID="$TAG" templates/build.sh "${{ matrix.name }}" dist
+
+      - name: Check size
+        run: |
+          # GitHub release assets are capped at 2 GiB.
+          size=$(stat -c %s dist/*.tar.zst)
+          echo "image is $((size >> 20)) MiB"
+          [ "$size" -lt $((1900 << 20)) ] || { echo "::error::image is over the 1.9 GiB budget"; exit 1; }
+
+      - name: Sign
+        if: env.PUBLISH == 'true'
+        # The Android app's release key, checked against packaging/update-key.pub (scripts/sign-release.sh).
+        run: |
+          (cd dist && sha256sum * > SHA256SUMS)
+          scripts/sign-release.sh dist/SHA256SUMS
+
+      - name: Remove signing key files
+        if: always() && env.PUBLISH == 'true'
+        run: rm -rf "$RUNNER_TEMP"/pve-runners-sign.*
+
+      - name: Privacy scan (image metadata)
+        run: scripts/privacy-scan.sh dist/*.json
+
+      - name: Publish
+        if: env.PUBLISH == 'true'
+        run: |
+          {
+            echo "Runner template image \`${{ matrix.name }}\`, built from main at ${GITHUB_SHA::7}."
+            echo
+            echo "Pools with \`image: ${{ matrix.name }}\` pick up the newest one automatically."
+            echo
+            echo '```json'
+            cat dist/*.json
+            echo '```'
+          } > notes.md
+          gh release create "$TAG" dist/* --target "$GITHUB_SHA" --title "$TAG" --notes-file notes.md --latest=false
