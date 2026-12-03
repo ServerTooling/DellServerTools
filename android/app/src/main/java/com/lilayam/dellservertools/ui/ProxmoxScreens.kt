@@ -3,6 +3,16 @@ package com.lilayam.dellservertools.ui
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import com.lilayam.dellservertools.ui.theme.BlueprintText
+import com.lilayam.dellservertools.ui.theme.ScreenHeader
+import com.lilayam.dellservertools.ui.theme.SectionLabel
+import com.lilayam.dellservertools.ui.theme.SegmentedFilter
+import com.lilayam.dellservertools.ui.theme.SegmentedMeter
+import com.lilayam.dellservertools.ui.theme.StatStrip
+import com.lilayam.dellservertools.ui.theme.TagBox
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -50,7 +60,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.Switch
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
+import com.lilayam.dellservertools.ui.theme.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.DisposableEffect
@@ -136,31 +146,26 @@ fun ProxmoxHomeScreen(profile: ServerProfile, vms: AppViewModels) {
     var showCreate by remember { mutableStateOf(false) }
 
     Column(Modifier.fillMaxSize()) {
-        TopAppBar(
-            title = {
-                Column {
-                    Text(profile.displayName, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    state.version?.let { Text("Proxmox VE $it", style = MaterialTheme.typography.labelSmall) }
-                }
-            },
-            navigationIcon = { IconButton(onClick = { vms.servers.back() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } },
-            actions = {
-                IconButton(onClick = { openWebUi(profile, vms) }, enabled = state.connected) {
-                    Icon(Icons.Filled.Public, "Full web interface")
-                }
-                IconButton(
-                    onClick = { showCreate = true },
-                    enabled = state.connected,
-                ) { Icon(Icons.Filled.Add, "Create container or VM") }
-                IconButton(onClick = { vms.servers.openShell(profile) }) { Icon(Icons.Filled.Terminal, "SSH shell") }
-                IconButton(onClick = { vms.servers.navigate(Screen.Tasks(profile.id)) }, enabled = state.connected) {
-                    Icon(Icons.AutoMirrored.Filled.List, "Tasks")
-                }
-                IconButton(onClick = { if (state.connected) vm.refreshResources() else vm.retry() }) {
-                    Icon(Icons.Filled.Refresh, "Refresh")
-                }
-            },
-        )
+        ScreenHeader(
+            title = profile.displayName,
+            eyebrow = state.version?.let { "Proxmox VE $it" } ?: "Proxmox VE",
+            onBack = { vms.servers.back() },
+        ) {
+            IconButton(onClick = { openWebUi(profile, vms) }, enabled = state.connected) {
+                Icon(Icons.Filled.Public, "Full web interface")
+            }
+            IconButton(
+                onClick = { showCreate = true },
+                enabled = state.connected,
+            ) { Icon(Icons.Filled.Add, "Create container or VM") }
+            IconButton(onClick = { vms.servers.openShell(profile) }) { Icon(Icons.Filled.Terminal, "SSH shell") }
+            IconButton(onClick = { vms.servers.navigate(Screen.Tasks(profile.id)) }, enabled = state.connected) {
+                Icon(Icons.AutoMirrored.Filled.List, "Tasks")
+            }
+            IconButton(onClick = { if (state.connected) vm.refreshResources() else vm.retry() }) {
+                Icon(Icons.Filled.Refresh, "Refresh")
+            }
+        }
         BusyBar(state.busy)
 
         LazyColumn(
@@ -202,6 +207,17 @@ fun ProxmoxHomeScreen(profile: ServerProfile, vms: AppViewModels) {
             val storage = state.resources.filter { it.type == "storage" }
 
             if (nodes.isNotEmpty()) {
+                item {
+                    val cpu = nodes.map { it.cpu }.average()
+                    StatStrip(
+                        listOf(
+                            "${guests.size}" to "Guests",
+                            "${guests.count { it.isRunning }}" to "Running",
+                            Format.percent(cpu) to "Node CPU",
+                        ),
+                        Modifier.testTag("pve-stats"),
+                    )
+                }
                 section("Nodes")
                 items(nodes, key = { it.id }) { node ->
                     ResourceCard(node, onClick = { vms.servers.navigate(Screen.Node(profile.id, node.node)) })
@@ -210,11 +226,12 @@ fun ProxmoxHomeScreen(profile: ServerProfile, vms: AppViewModels) {
             if (guests.isNotEmpty()) {
                 section("VMs & containers")
                 item {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        listOf("all" to "All (${guests.size})", "running" to "Running", "stopped" to "Stopped").forEach { (key, label) ->
-                            FilterChip(selected = filter == key, onClick = { filter = key }, label = { Text(label) })
-                        }
-                    }
+                    SegmentedFilter(
+                        listOf("all" to "All ${guests.size}", "running" to "Running", "stopped" to "Stopped"),
+                        selected = filter,
+                        onSelect = { filter = it },
+                        modifier = Modifier.testTag("guest-filter"),
+                    )
                 }
                 val shown = guests.filter {
                     when (filter) {
@@ -302,33 +319,29 @@ private fun openWebUi(profile: ServerProfile, vms: AppViewModels) {
 }
 
 private fun LazyListScope.section(title: String) {
-    item {
-        Text(
-            title,
-            style = MaterialTheme.typography.titleSmall,
-            color = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.padding(top = 8.dp),
-        )
-    }
+    item { SectionLabel(title) }
 }
 
 @Composable
 private fun ResourceCard(resource: ClusterResource, onClick: () -> Unit) {
-    Card(Modifier.fillMaxWidth().clickable(onClick = onClick)) {
-        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    val c = Blueprint.colors
+    Card(onClick = onClick, modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 StatusDot(statusColor(resource.status))
                 Spacer(Modifier.width(10.dp))
-                val title = when {
-                    resource.vmid != null -> "${resource.vmid} · ${resource.name}"
-                    else -> resource.name
+                // One text, so "100 · web-01" stays findable, with the id in muted mono like the mockup.
+                val title = buildAnnotatedString {
+                    resource.vmid?.let {
+                        withStyle(SpanStyle(fontFamily = Blueprint.mono, color = c.muted, fontWeight = FontWeight.Normal)) {
+                            append("$it")
+                        }
+                        append(" · ")
+                    }
+                    append(resource.name)
                 }
-                Text(title, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                val kind = resource.guestType?.label ?: "Node"
-                Text(
-                    if (resource.template) "Template" else "$kind · ${resource.status}",
-                    style = MaterialTheme.typography.labelSmall,
-                )
+                Text(title, style = BlueprintText.name, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                TagBox(if (resource.template) "Template" else resource.guestType?.label ?: "Node")
             }
             if (resource.isRunning) {
                 UsageLine("CPU", resource.cpu, "${Format.percent(resource.cpu)} of ${resource.maxCpu} CPU")
@@ -339,14 +352,16 @@ private fun ResourceCard(resource: ClusterResource, onClick: () -> Unit) {
                         "${Format.bytes(resource.mem)} / ${Format.bytes(resource.maxMem)}",
                     )
                 }
-                Text("Up ${Format.duration(resource.uptime)}", style = MaterialTheme.typography.bodySmall)
+                Text("Up ${Format.duration(resource.uptime)}", style = BlueprintText.meta)
+            } else if (!resource.template) {
+                Text(resource.status.replaceFirstChar { it.uppercase() }, style = BlueprintText.meta)
             }
             val job = RunnerJob.fromTags(resource.tags)
             if (job != null) RunnerJobLines(job, resource.vmid)
             // The job's own tags are spelled out above, so only the rest stay in the tag line.
             val tags = if (job != null) resource.tags.filterNot(RunnerJob::isJobTag) else resource.tags
             if (tags.isNotEmpty()) {
-                Text(tags.joinToString("  ") { "#$it" }, style = MaterialTheme.typography.labelSmall)
+                Text(tags.joinToString("  ") { "#$it" }, style = BlueprintText.meta)
             }
         }
     }
@@ -377,19 +392,20 @@ private fun RunnerJobLines(job: RunnerJob, vmid: Int?) {
 
 @Composable
 private fun UsageLine(label: String, fraction: Double, text: String) {
+    val c = Blueprint.colors
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Text(label, style = MaterialTheme.typography.labelSmall, modifier = Modifier.width(36.dp))
-        LinearProgressIndicator(
-            progress = { fraction.toFloat().coerceIn(0f, 1f) },
+        Text(label.uppercase(), style = MaterialTheme.typography.labelSmall, color = c.muted, modifier = Modifier.width(40.dp))
+        SegmentedMeter(
+            fraction.toFloat(),
             color = when {
-                fraction > 0.9 -> Red
-                fraction > 0.75 -> Amber
-                else -> MaterialTheme.colorScheme.primary
+                fraction > 0.9 -> c.bad
+                fraction > 0.75 -> c.warn
+                else -> c.meter
             },
             modifier = Modifier.weight(1f),
         )
-        Spacer(Modifier.width(8.dp))
-        Text(text, style = MaterialTheme.typography.labelSmall)
+        Spacer(Modifier.width(10.dp))
+        Text(text, style = MaterialTheme.typography.labelMedium, color = c.text)
     }
 }
 
@@ -404,8 +420,8 @@ private fun StorageRow(
     media: String? = null,
     onClick: () -> Unit,
 ) {
-    Card(Modifier.fillMaxWidth().clickable(onClick = onClick).testTag("storage-$name")) {
-        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    Card(onClick = onClick, modifier = Modifier.fillMaxWidth().testTag("storage-$name")) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 StatusDot(statusColor(status))
                 Spacer(Modifier.width(10.dp))

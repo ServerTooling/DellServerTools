@@ -36,3 +36,9 @@ key.** A debug build won't install over a release-signed build (and vice versa);
 uninstall the other one first if adb reports a signature mismatch.
 
 Requires `adb` (set `ANDROID_HOME` to your SDK, or have `adb` on `PATH`).
+
+# Screenshots on an emulator
+
+`./scripts/emulator-screenshots.sh` (from `android/`, with an emulator running) takes PNGs of the main screens in
+light and dark against the in-repo fakes, into `app/build/outputs/screenshots/screenshots`. The manual
+"End-to-end UI tests (emulator)" job of `android.yml` runs it and uploads them as the `screenshots` artifact.

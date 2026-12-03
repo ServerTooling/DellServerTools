@@ -48,7 +48,7 @@ import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
+import com.lilayam.dellservertools.ui.theme.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -68,6 +68,16 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.material.icons.filled.FileOpen
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.text.style.TextOverflow
+import com.lilayam.dellservertools.ui.theme.ActionTile
+import com.lilayam.dellservertools.ui.theme.BlueprintText
+import com.lilayam.dellservertools.ui.theme.IconTile
+import com.lilayam.dellservertools.ui.theme.ScreenHeader
+import com.lilayam.dellservertools.ui.theme.SectionLabel
+import com.lilayam.dellservertools.ui.theme.StatusBadge
+import com.lilayam.dellservertools.ui.theme.Tone
 import com.lilayam.dellservertools.core.ServerProfile
 import com.lilayam.dellservertools.core.ServerType
 import com.lilayam.dellservertools.core.update.AppRelease
@@ -81,13 +91,13 @@ fun HomeScreen(profiles: List<ServerProfile>, vm: ServersViewModel, update: Upda
     var showHelp by remember { mutableStateOf(false) }
     val updateState by update.state.collectAsStateWithLifecycle()
 
+    val reachable = vm.state.collectAsStateWithLifecycle().value.reachable
+    LaunchedEffect(profiles) { vm.checkReachable() }
+
     Column(Modifier.fillMaxSize()) {
-        TopAppBar(
-            title = { Text("Dell Server Tools") },
-            actions = {
-                IconButton(onClick = { showHelp = true }) { Icon(Icons.AutoMirrored.Filled.HelpOutline, "Help") }
-            },
-        )
+        ScreenHeader(title = "Dell Server Tools", eyebrow = "Homelab") {
+            IconButton(onClick = { showHelp = true }) { Icon(Icons.AutoMirrored.Filled.HelpOutline, "Help") }
+        }
         LazyColumn(
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -104,55 +114,34 @@ fun HomeScreen(profiles: List<ServerProfile>, vm: ServersViewModel, update: Upda
                         style = MaterialTheme.typography.bodyMedium,
                     )
                 }
+            } else {
+                item { SectionLabel("Devices [${profiles.size}]") }
             }
             items(profiles, key = { it.id }) { profile ->
-                Card(Modifier.fillMaxWidth().clickable { vm.open(profile) }) {
-                    Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            when (profile.type) {
-                                ServerType.IDRAC6 -> Icons.Filled.Dns
-                                ServerType.PROXMOX -> Icons.Filled.Computer
-                                ServerType.LINUX_CLAUDE -> Icons.Filled.Terminal
-                            },
-                            contentDescription = null,
-                        )
-                        Spacer(Modifier.width(16.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text(profile.displayName, fontWeight = FontWeight.SemiBold)
-                            Text(
-                                if (profile.type == ServerType.LINUX_CLAUDE) {
-                                    "${profile.type.label} · ${profile.host}:${profile.port}"
-                                } else {
-                                    "${profile.type.label} · ${profile.username}@${profile.host}"
-                                },
-                                style = MaterialTheme.typography.bodySmall,
-                            )
-                        }
-                        if (profile.type == ServerType.IDRAC6) {
-                            IconButton(onClick = { vm.openScreen(profile) }) {
-                                Icon(Icons.Filled.DesktopWindows, "Screen of ${profile.displayName}")
-                            }
-                        }
-                        IconButton(onClick = { vm.edit(profile) }) { Icon(Icons.Filled.Edit, "Edit ${profile.displayName}") }
-                    }
-                }
+                DeviceCard(profile, reachable[profile.id], vm)
             }
+            item { SectionLabel("Add") }
             item {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 8.dp)) {
-                    Button(onClick = { vm.newProfile(ServerType.IDRAC6) }, modifier = Modifier.fillMaxWidth().testTag("add-idrac")) {
-                        Text("Add iDRAC6")
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        ActionTile(
+                            Icons.Filled.Dns, "iDRAC6", { vm.newProfile(ServerType.IDRAC6) },
+                            Modifier.weight(1f).testTag("add-idrac"), primary = true,
+                        )
+                        ActionTile(
+                            Icons.Filled.Computer, "Proxmox VE", { vm.newProfile(ServerType.PROXMOX) },
+                            Modifier.weight(1f).testTag("add-proxmox"),
+                        )
                     }
-                    Button(onClick = { vm.newProfile(ServerType.PROXMOX) }, modifier = Modifier.fillMaxWidth().testTag("add-proxmox")) {
-                        Text("Add Proxmox VE server")
-                    }
-                    Button(
-                        onClick = { vm.newProfile(ServerType.LINUX_CLAUDE) },
-                        modifier = Modifier.fillMaxWidth().testTag("add-linux-claude"),
-                    ) {
-                        Text("Add Linux PC (Claude)")
-                    }
-                    OutlinedButton(onClick = { pickFile.launch(arrayOf("*/*")) }, modifier = Modifier.fillMaxWidth()) {
-                        Text("Import iDRAC viewer.jnlp")
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        ActionTile(
+                            Icons.Filled.Terminal, "Linux PC (Claude)", { vm.newProfile(ServerType.LINUX_CLAUDE) },
+                            Modifier.weight(1f).testTag("add-linux-claude"),
+                        )
+                        ActionTile(
+                            Icons.Filled.FileOpen, "Import .jnlp", { pickFile.launch(arrayOf("*/*")) },
+                            Modifier.weight(1f).testTag("import-jnlp"),
+                        )
                     }
                 }
             }
@@ -166,6 +155,50 @@ fun HomeScreen(profiles: List<ServerProfile>, vm: ServersViewModel, update: Upda
             onCheckForUpdate = { update.checkForUpdate() },
             onDismiss = { showHelp = false },
         )
+    }
+}
+
+/** A saved server: icon tile, name, how the app reaches it, whether its port answered, and its quick actions. */
+@Composable
+private fun DeviceCard(profile: ServerProfile, up: Boolean?, vm: ServersViewModel) {
+    Card(onClick = { vm.open(profile) }, modifier = Modifier.fillMaxWidth()) {
+        Row(
+            Modifier.padding(start = 14.dp, top = 12.dp, bottom = 12.dp, end = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            IconTile(
+                when (profile.type) {
+                    ServerType.IDRAC6 -> Icons.Filled.Dns
+                    ServerType.PROXMOX -> Icons.Filled.Computer
+                    ServerType.LINUX_CLAUDE -> Icons.Filled.Terminal
+                },
+            )
+            Spacer(Modifier.width(14.dp))
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(profile.displayName, style = BlueprintText.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(
+                    if (profile.type == ServerType.LINUX_CLAUDE) {
+                        "${profile.type.label} · ${profile.host}:${profile.port}"
+                    } else {
+                        "${profile.type.label} · ${profile.username}@${profile.host}"
+                    },
+                    style = BlueprintText.meta,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                when (up) {
+                    true -> StatusBadge("Online", Tone.OK, Modifier.padding(top = 4.dp))
+                    false -> StatusBadge("Offline", Tone.NEUTRAL, Modifier.padding(top = 4.dp))
+                    null -> StatusBadge("Checking", Tone.NEUTRAL, Modifier.padding(top = 4.dp))
+                }
+            }
+            if (profile.type == ServerType.IDRAC6) {
+                IconButton(onClick = { vm.openScreen(profile) }) {
+                    Icon(Icons.Filled.DesktopWindows, "Screen of ${profile.displayName}")
+                }
+            }
+            IconButton(onClick = { vm.edit(profile) }) { Icon(Icons.Filled.Edit, "Edit ${profile.displayName}") }
+        }
     }
 }
 

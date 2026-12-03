@@ -1,5 +1,11 @@
 package com.lilayam.dellservertools.ui
 
+import com.lilayam.dellservertools.ui.theme.BlueprintText
+import com.lilayam.dellservertools.ui.theme.ScreenHeader
+import com.lilayam.dellservertools.ui.theme.SectionLabel
+import com.lilayam.dellservertools.ui.theme.SegmentedMeter
+import com.lilayam.dellservertools.ui.theme.StatusBadge
+import com.lilayam.dellservertools.ui.theme.Tone
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -46,8 +52,6 @@ import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.ReadOnlyComposable
@@ -148,32 +152,18 @@ fun ClaudeHostScreen(profile: ServerProfile, vms: AppViewModels) {
 
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize()) {
-            TopAppBar(
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent, titleContentColor = Deck.text),
-                title = {
-                    Column {
-                        Text("CLAUDE // REMOTE CONTROL", color = Deck.cyan, fontFamily = Deck.mono, fontSize = 10.sp, letterSpacing = 3.sp)
-                        Text(
-                            "CONTROL DECK",
-                            color = Deck.text,
-                            fontFamily = Deck.mono,
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 20.sp,
-                        )
-                    }
-                },
-                navigationIcon = {
-                    IconButton(onClick = { vms.servers.back() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = Deck.text) }
-                },
-                actions = {
-                    IconButton(onClick = { vm.reload() }, modifier = Modifier.testTag("claude-refresh")) {
-                        Icon(Icons.Filled.Refresh, "Refresh", tint = Deck.cyan)
-                    }
-                    IconButton(onClick = { vms.servers.edit(profile) }) {
-                        Icon(Icons.Filled.Edit, "Edit ${profile.displayName}", tint = Deck.dim)
-                    }
-                },
-            )
+            ScreenHeader(
+                title = state.info?.hostname?.ifBlank { null } ?: profile.displayName,
+                eyebrow = "Claude · Remote Control",
+                onBack = { vms.servers.back() },
+            ) {
+                IconButton(onClick = { vm.reload() }, modifier = Modifier.testTag("claude-refresh")) {
+                    Icon(Icons.Filled.Refresh, "Refresh")
+                }
+                IconButton(onClick = { vms.servers.edit(profile) }) {
+                    Icon(Icons.Filled.Edit, "Edit ${profile.displayName}")
+                }
+            }
             if (state.loading) LinearProgressIndicator(Modifier.fillMaxWidth(), color = Deck.cyan)
             LazyColumn(
                 contentPadding = PaddingValues(16.dp),
@@ -181,7 +171,10 @@ fun ClaudeHostScreen(profile: ServerProfile, vms: AppViewModels) {
                 modifier = Modifier.weight(1f).testTag("claude-folders"),
             ) {
                 item { HostHeader(profile, state, vm) }
-                state.stats?.let { s -> item { HostHealth(s) } }
+                state.stats?.let { s ->
+                    item { SectionLabel("Host health") }
+                    item { HostHealth(s) }
+                }
                 state.error?.let { err ->
                     item {
                         DeckCard(accent = Deck.down) {
@@ -200,12 +193,13 @@ fun ClaudeHostScreen(profile: ServerProfile, vms: AppViewModels) {
                 if (state.info != null && state.folders.isEmpty() && state.error == null) {
                     item { Text("No folders in ~/repos yet. Clone one above.", color = Deck.dim, fontFamily = Deck.mono) }
                 }
+                if (state.folders.isNotEmpty()) item { SectionLabel("Folders [${state.folders.size}]") }
                 items(state.folders, key = { it.name }) { f ->
                     FolderCard(f, f.name in state.busy, state.output[f.name], state.stats?.session(f.name), state.stats?.disk(f.name), vm)
                 }
                 item {
                     Text(
-                        "TAILNET ONLY · OWNER-LOCKED · PAIRED",
+                        "Tailnet only · owner-locked · paired".uppercase(),
                         color = Deck.dim, fontFamily = Deck.mono, fontSize = 10.sp, letterSpacing = 3.sp,
                         modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
                     )
@@ -231,20 +225,26 @@ private fun DeckCard(modifier: Modifier = Modifier, accent: Color = Deck.edge, c
 private fun HostHeader(profile: ServerProfile, state: ClaudeHostUiState, vm: ClaudeHostViewModel) {
     DeckCard {
         val info = state.info
-        Text(info?.hostname?.ifBlank { null } ?: profile.host, color = Deck.text, fontFamily = Deck.sans,
-            fontWeight = FontWeight.SemiBold, fontSize = 17.sp)
-        Text("${profile.host}:${profile.port}", color = Deck.dim, fontFamily = Deck.mono, fontSize = 12.sp)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            StatusDot(if (info != null) Deck.ok else if (state.error != null) Deck.down else Blueprint.colors.off)
+            Text(
+                "${profile.host}:${profile.port}", style = BlueprintText.name, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f).padding(horizontal = 10.dp),
+            )
+            if (!state.needsPairing) StatusBadge("Paired", Tone.OK) else StatusBadge("Not paired", Tone.BAD)
+        }
         if (info != null) {
             Text(
-                "AGENT ${info.agentVersion} · API v${info.apiVersion}",
-                color = Deck.cyan, fontFamily = Deck.mono, fontSize = 11.sp, letterSpacing = 1.sp,
-                modifier = Modifier.padding(top = 6.dp).testTag("claude-agent-version"),
+                "Agent ${info.agentVersion} · API v${info.apiVersion}",
+                style = BlueprintText.meta,
+                modifier = Modifier.padding(start = 20.dp, top = 4.dp).testTag("claude-agent-version"),
             )
             state.defaults?.let { d ->
                 // Informational: the Claude app sets permission mode, model and effort per session.
                 Text(
                     "New sessions: model ${prettyModels[d.model] ?: d.model} · effort ${d.effort}",
-                    color = Deck.violet, fontFamily = Deck.mono, fontSize = 11.sp,
+                    color = Deck.dim, fontFamily = Deck.mono, fontSize = 12.sp,
+                    modifier = Modifier.padding(start = 20.dp),
                 )
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 10.dp)) {
@@ -271,7 +271,6 @@ private fun HostHeader(profile: ServerProfile, state: ClaudeHostUiState, vm: Cla
 private fun HostHealth(stats: ClaudeStats) {
     val h = stats.host
     DeckCard(Modifier.testTag("host-health")) {
-        Text("HOST HEALTH", color = Deck.cyan, fontFamily = Deck.mono, fontSize = 11.sp, letterSpacing = 3.sp)
         Meter(
             "CPU", h.cpuFraction, "cpu",
             "${ClaudeStatsFormat.percent(h.cpuPercent)} · ${h.cores} cores" +
@@ -346,7 +345,7 @@ private fun FolderDisk(name: String, d: ClaudeFolderDisk) {
 @Composable
 private fun Meter(label: String, fraction: Float, tag: String, detail: String) {
     val color = when (Pressure.of(fraction)) {
-        Pressure.OK -> Deck.ok
+        Pressure.OK -> Blueprint.colors.meter
         Pressure.HIGH -> Deck.wait
         Pressure.CRITICAL -> Deck.down
     }
@@ -354,10 +353,7 @@ private fun Meter(label: String, fraction: Float, tag: String, detail: String) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(label, color = Deck.text, fontFamily = Deck.mono, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.width(48.dp))
-            LinearProgressIndicator(
-                progress = { fraction }, color = color, trackColor = Deck.track,
-                modifier = Modifier.weight(1f).height(8.dp).testTag("meter-$tag"),
-            )
+            SegmentedMeter(fraction, Modifier.weight(1f).testTag("meter-$tag"), color = color)
         }
         Text(detail, color = Deck.dim, fontFamily = Deck.mono, fontSize = 11.sp,
             modifier = Modifier.padding(start = 48.dp, top = 3.dp).testTag("meter-$tag-detail"))
@@ -433,29 +429,25 @@ private fun FolderCard(
     vm: ClaudeHostViewModel,
 ) {
     val color = Deck.of(f.health)
-    val healthText = when (f.health) {
-        ClaudeHealth.ONLINE -> Deck.okText
-        ClaudeHealth.INPUT_REQUIRED -> Deck.waitText
-        ClaudeHealth.OFFLINE -> Deck.downText
-    }
     var feedOpen by remember(f.name) { mutableStateOf(false) }
     val showFeed = feedOpen || f.health == ClaudeHealth.INPUT_REQUIRED
     val uri = LocalUriHandler.current
-    DeckCard(Modifier.testTag("folder-${f.name}"), accent = if (f.health == ClaudeHealth.OFFLINE) Deck.edge else color.copy(alpha = 0.5f)) {
+    DeckCard(Modifier.testTag("folder-${f.name}"), accent = if (f.health == ClaudeHealth.INPUT_REQUIRED) color else Deck.edge) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(12.dp).background(color, RoundedCornerShape(2.dp)))
+            StatusDot(if (f.health == ClaudeHealth.OFFLINE) Blueprint.colors.off else color, Modifier.size(12.dp))
             Text(
                 f.name, color = Deck.text, fontFamily = Deck.sans, fontWeight = FontWeight.SemiBold, fontSize = 17.sp,
                 modifier = Modifier.weight(1f).padding(horizontal = 12.dp),
             )
-            Text(
+            StatusBadge(
                 if (busy) "WORKING" else f.health.label.uppercase(),
-                color = if (busy) Deck.cyan else healthText, fontFamily = Deck.mono, fontSize = 10.sp, letterSpacing = 2.sp,
-                fontWeight = FontWeight.SemiBold,
-                modifier = Modifier
-                    .border(1.dp, if (busy) Deck.cyan else color, RoundedCornerShape(2.dp))
-                    .padding(horizontal = 8.dp, vertical = 5.dp)
-                    .testTag("health-${f.name}"),
+                when {
+                    busy -> Tone.NEUTRAL
+                    f.health == ClaudeHealth.ONLINE -> Tone.OK
+                    f.health == ClaudeHealth.INPUT_REQUIRED -> Tone.WARN
+                    else -> Tone.NEUTRAL
+                },
+                Modifier.testTag("health-${f.name}"),
             )
         }
         Text(f.detail.ifBlank { f.path }, color = Deck.dim, fontFamily = Deck.mono, fontSize = 12.sp,
@@ -473,9 +465,13 @@ private fun FolderCard(
             ) { Text(if (f.linkOpensSession) "OPEN SESSION ↗" else "NEW SESSION +", fontFamily = Deck.mono, fontSize = 12.sp) }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth().padding(top = 12.dp)) {
-            DeckButton("Start", "start-${f.name}", busy, primary = true, Modifier.weight(1f)) { vm.start(f.name) }
-            DeckButton("Restart", "restart-${f.name}", busy, modifier = Modifier.weight(1f)) { vm.restart(f.name) }
-            DeckButton("Stop", "stop-${f.name}", busy, modifier = Modifier.weight(1f)) { vm.stop(f.name) }
+            // Only what makes sense now: a stopped folder can be started, a running one restarted or stopped.
+            if (f.health == ClaudeHealth.OFFLINE) {
+                DeckButton("Start", "start-${f.name}", busy, primary = true, Modifier.weight(2f)) { vm.start(f.name) }
+            } else {
+                DeckButton("Restart", "restart-${f.name}", busy, modifier = Modifier.weight(1f)) { vm.restart(f.name) }
+                DeckButton("Stop", "stop-${f.name}", busy, modifier = Modifier.weight(1f)) { vm.stop(f.name) }
+            }
             DeckButton("Log", "log-${f.name}", busy, modifier = Modifier.weight(1f)) { vm.log(f.name) }
         }
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 6.dp)) {

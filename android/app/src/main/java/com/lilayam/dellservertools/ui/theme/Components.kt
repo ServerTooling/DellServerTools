@@ -2,6 +2,7 @@ package com.lilayam.dellservertools.ui.theme
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.RowScope
@@ -11,7 +12,11 @@ import androidx.compose.material3.ButtonElevation
 import androidx.compose.material3.CardColors
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CardElevation
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.TopAppBarColors
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Shape
@@ -110,4 +115,21 @@ fun Card(
 private fun outlineBorder(enabled: Boolean): BorderStroke {
     val c = MaterialTheme.colorScheme.outline
     return BorderStroke(1.dp, if (enabled) c else c.copy(alpha = 0.38f))
+}
+
+/** The top bar of the screens that don't use [ScreenHeader]: the theme background, a bold title and a thin rule. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun TopAppBar(
+    title: @Composable () -> Unit,
+    modifier: Modifier = Modifier,
+    navigationIcon: @Composable () -> Unit = {},
+    actions: @Composable RowScope.() -> Unit = {},
+    colors: TopAppBarColors = TopAppBarDefaults.topAppBarColors(
+        containerColor = Blueprint.colors.background,
+        titleContentColor = Blueprint.colors.text,
+    ),
+) = Column(modifier) {
+    androidx.compose.material3.TopAppBar(title = title, navigationIcon = navigationIcon, actions = actions, colors = colors)
+    HorizontalDivider(color = Blueprint.colors.line)
 }

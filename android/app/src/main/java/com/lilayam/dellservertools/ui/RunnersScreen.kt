@@ -1,5 +1,23 @@
 package com.lilayam.dellservertools.ui
 
+import com.lilayam.dellservertools.ui.theme.BigCount
+import com.lilayam.dellservertools.ui.theme.Blueprint
+import com.lilayam.dellservertools.ui.theme.BlueprintText
+import com.lilayam.dellservertools.ui.theme.ListCard
+import com.lilayam.dellservertools.ui.theme.ListRow
+import com.lilayam.dellservertools.ui.theme.ScreenHeader
+import com.lilayam.dellservertools.ui.theme.SectionLabel
+import com.lilayam.dellservertools.ui.theme.SegmentedMeter
+import com.lilayam.dellservertools.ui.theme.StatusBadge
+import com.lilayam.dellservertools.ui.theme.Tone
+import androidx.compose.material3.TabRowDefaults
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.text
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.withStyle
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -43,7 +61,7 @@ import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
+import com.lilayam.dellservertools.ui.theme.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -94,22 +112,43 @@ fun RunnersScreen(profile: ServerProfile, vms: AppViewModels) {
     }
 
     Column(Modifier.fillMaxSize()) {
-        TopAppBar(
-            title = {
-                Column {
-                    Text("Runners", maxLines = 1)
-                    val sub = listOfNotNull(state.settings?.hostId, state.status?.version).joinToString(" · ")
-                    if (sub.isNotEmpty()) Text("pve-runners · $sub", style = MaterialTheme.typography.labelSmall)
-                }
+        val sub = listOfNotNull(state.settings?.hostId, state.status?.version).joinToString(" · ")
+        ScreenHeader(
+            title = "Runners",
+            eyebrow = if (sub.isNotEmpty()) "pve-runners · $sub" else "pve-runners",
+            onBack = { vms.servers.back() },
+        ) {
+            IconButton(onClick = { vm.reload() }) { Icon(Icons.Filled.Refresh, "Refresh") }
+        }
+        val c = Blueprint.colors
+        PrimaryTabRow(
+            selectedTabIndex = tab,
+            containerColor = c.background,
+            indicator = {
+                TabRowDefaults.SecondaryIndicator(
+                    Modifier.tabIndicatorOffset(tab, matchContentSize = false),
+                    height = 3.dp,
+                    color = c.accent,
+                )
             },
-            navigationIcon = { IconButton(onClick = { vms.servers.back() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } },
-            actions = { IconButton(onClick = { vm.reload() }) { Icon(Icons.Filled.Refresh, "Refresh") } },
-        )
-        PrimaryTabRow(selectedTabIndex = tab) {
+            divider = { HorizontalDivider(color = c.line) },
+        ) {
             tabs.forEachIndexed { i, title ->
-                Tab(selected = tab == i, onClick = { tab = i }, modifier = Modifier.testTag("runners-tab-$title"), text = {
-                    Text(if (i == 1 && state.anyRunning) "$title •" else title)
-                })
+                Tab(
+                    selected = tab == i,
+                    onClick = { tab = i },
+                    selectedContentColor = c.text,
+                    unselectedContentColor = c.muted,
+                    modifier = Modifier.testTag("runners-tab-$title"),
+                    text = {
+                        Text(
+                            (if (i == 1 && state.anyRunning) "$title •" else title).uppercase(),
+                            fontFamily = Blueprint.mono,
+                            fontWeight = FontWeight.Medium,
+                            letterSpacing = 0.6.sp,
+                        )
+                    },
+                )
             }
         }
         if (state.loading || state.saving) LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -135,10 +174,7 @@ fun RunnersScreen(profile: ServerProfile, vms: AppViewModels) {
     }
 }
 
-private fun LazyListScope.heading(title: String) = item {
-    Text(title, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary,
-        modifier = Modifier.padding(top = 8.dp))
-}
+private fun LazyListScope.heading(title: String) = item { SectionLabel(title) }
 
 @Composable
 private fun OverviewTab(state: RunnersUiState, settings: RunnersSettings) {
@@ -153,59 +189,85 @@ private fun OverviewTab(state: RunnersUiState, settings: RunnersSettings) {
             }
             item {
                 Card(Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text("${status.runners.size} / ${status.max} runners", style = MaterialTheme.typography.titleMedium)
-                        LinearProgressIndicator(
-                            progress = { if (status.max > 0) (status.runners.size.toFloat() / status.max).coerceAtMost(1f) else 0f },
-                            modifier = Modifier.fillMaxWidth(),
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Active runners".uppercase(), style = MaterialTheme.typography.labelMedium, color = Blueprint.colors.muted)
+                        val count = "${status.runners.size} / ${status.max} runners"
+                        BigCount(
+                            "${status.runners.size}", "${status.max}",
+                            Modifier.clearAndSetSemantics { text = AnnotatedString(count) },
                         )
-                        Text("Version ${status.version} · host ${status.host}", style = MaterialTheme.typography.bodySmall)
-                        Text("Container storage: ${status.storage.ifBlank { "–" }}", style = MaterialTheme.typography.bodySmall)
+                        SegmentedMeter(
+                            if (status.max > 0) status.runners.size.toFloat() / status.max else 0f,
+                            Modifier.fillMaxWidth(),
+                        )
+                        Text("Version ${status.version} · host ${status.host}", style = BlueprintText.meta)
+                        Text("Container storage: ${status.storage.ifBlank { "–" }}", style = BlueprintText.meta)
                     }
                 }
             }
             heading("Runners")
             if (status.runners.isEmpty()) {
                 item { Text("No runners right now. They start when a job is queued.", style = MaterialTheme.typography.bodyMedium) }
-            }
-            items(status.runners, key = { it.id }) { r ->
-                Card(Modifier.fillMaxWidth().testTag("runner-${r.id}")) {
-                    Column(Modifier.padding(12.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text("${r.id}", fontFamily = FontFamily.Monospace, modifier = Modifier.padding(end = 8.dp))
-                            Text(r.name, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                            Text(r.status, color = if (r.status == "running") MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+            } else {
+                item {
+                    ListCard {
+                        status.runners.forEachIndexed { i, r ->
+                            ListRow(first = i == 0, modifier = Modifier.testTag("runner-${r.id}")) {
+                                StatusDot(if (r.status == "running") Blueprint.colors.ok else Blueprint.colors.off)
+                                Column(Modifier.weight(1f)) {
+                                    Text(
+                                        buildAnnotatedString {
+                                            withStyle(SpanStyle(fontFamily = Blueprint.mono, color = Blueprint.colors.muted)) { append("${r.id} ") }
+                                            append(r.name)
+                                        },
+                                        style = BlueprintText.name, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text("${r.pool} · ${r.owner} · ${r.age}", style = BlueprintText.meta)
+                                }
+                                StatusBadge(r.status, if (r.status == "running") Tone.OK else Tone.NEUTRAL)
+                            }
                         }
-                        Text("${r.pool} · ${r.owner} · ${r.age}", style = MaterialTheme.typography.bodySmall)
                     }
                 }
             }
             if (status.pending.isNotEmpty()) {
-                item { Text("Next cleanup: ${status.pending.joinToString(", ")}", style = MaterialTheme.typography.bodySmall) }
+                item { Text("Next cleanup: ${status.pending.joinToString(", ")}", style = BlueprintText.meta) }
             }
         }
         heading("Orgs and accounts")
-        if (settings.targets.isEmpty()) item { Text("None yet. Add one under Settings.") }
-        items(settings.targets) { t ->
-            SummaryRow(t.title, t.fields.firstOrNull { it.name.endsWith(".pools") }?.value.orEmpty())
+        if (settings.targets.isEmpty()) {
+            item { Text("None yet. Add one under Settings.") }
+        } else {
+            item {
+                ListCard {
+                    settings.targets.forEachIndexed { i, t ->
+                        SummaryRow(i == 0, t.title, t.fields.firstOrNull { it.name.endsWith(".pools") }?.value.orEmpty())
+                    }
+                }
+            }
         }
         heading("Pools")
-        items(settings.pools) { p ->
-            fun v(key: String) = p.fields.firstOrNull { it.name.endsWith(".$key") }?.value.orEmpty()
-            val warm = v("warm").takeIf { it.isNotBlank() && it != "0" }?.let { " · $it warm" }.orEmpty()
-            SummaryRow(p.title.removePrefix("Pool "), "${v("cores")} cores · ${v("memory_mb")} MB · max ${v("max")}$warm")
+        if (settings.pools.isNotEmpty()) {
+            item {
+                ListCard {
+                    settings.pools.forEachIndexed { i, p ->
+                        fun v(key: String) = p.fields.firstOrNull { it.name.endsWith(".$key") }?.value.orEmpty()
+                        val warm = v("warm").takeIf { it.isNotBlank() && it != "0" }?.let { " · $it warm" }.orEmpty()
+                        SummaryRow(i == 0, p.title.removePrefix("Pool "), "${v("cores")} cores · ${v("memory_mb")} MB · max ${v("max")}$warm")
+                    }
+                }
+            }
         }
     }
 }
 
 @Composable
-private fun SummaryRow(title: String, detail: String) {
-    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(title, modifier = Modifier.weight(1f))
-        Text(detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+private fun SummaryRow(first: Boolean, title: String, detail: String) {
+    ListRow(first) {
+        Text(title, style = BlueprintText.name, modifier = Modifier.weight(1f))
+        Text(detail, style = BlueprintText.meta)
     }
 }
-
 @Composable
 private fun ActionsTab(actions: List<RunnerAction>, vm: RunnersViewModel) {
     var confirm by remember { mutableStateOf<Pair<RunnerAction, Map<String, String>>?>(null) }
