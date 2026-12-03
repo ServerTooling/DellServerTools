@@ -6,10 +6,10 @@ on:
     paths:
       - "android/**"
       - ".github/workflows/android.yml"
+  # No path filter on pull requests: "Unit + integration tests, APK" is a required check, and a workflow that
+  # never starts never reports it, which blocks every PR that doesn't touch the app. The changes job decides
+  # instead, and a skipped job counts as passed.
   pull_request:
-    paths:
-      - "android/**"
-      - ".github/workflows/android.yml"
   workflow_dispatch:
 
 concurrency:
@@ -17,8 +17,34 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  changes:
+    name: Android changes
+    runs-on: ubuntu-latest
+    outputs:
+      android: ${{ steps.diff.outputs.android }}
+    steps:
+      - uses: actions/checkout@v4
+        if: github.event_name == 'pull_request'
+        with:
+          fetch-depth: 0
+      - id: diff
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          if [ "$EVENT" != pull_request ]; then
+            echo android=true >> "$GITHUB_OUTPUT"
+          elif git diff --name-only "$BASE...$HEAD" | grep -qE '^(android/|\.github/workflows/android\.yml$)'; then
+            echo android=true >> "$GITHUB_OUTPUT"
+          else
+            echo android=false >> "$GITHUB_OUTPUT"
+          fi
+
   test-and-build:
     name: Unit + integration tests, APK
+    needs: changes
+    if: needs.changes.outputs.android == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     defaults:
