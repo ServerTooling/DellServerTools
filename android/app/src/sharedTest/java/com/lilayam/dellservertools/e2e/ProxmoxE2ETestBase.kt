@@ -1,6 +1,12 @@
 package com.lilayam.dellservertools.e2e
 
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.hasScrollToNodeAction
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -29,7 +35,10 @@ abstract class ProxmoxE2ETestBase : E2ETest() {
 
     protected fun addServerAndConnect() {
         launch()
-        tap("add-proxmox")
+        // The Add tiles sit last in the home list; a profile left over by an earlier test of the class (Robolectric)
+        // pushes them below the fold, so scroll the list to them and use the tile's click action.
+        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasTestTag("add-proxmox"))
+        compose.onNodeWithTag("add-proxmox").performSemanticsAction(SemanticsActions.OnClick)
         type("field-name", "Lab PVE")
         type("field-host", "127.0.0.1")
         type("field-port", pve.port.toString(), replace = true)
