@@ -27,6 +27,7 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.parse
 from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -34,6 +35,8 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import agent_update  # noqa: E402  (next to this file; -I keeps the script dir off sys.path)
+import chat  # noqa: E402
+import chat_runner  # noqa: E402
 import devices  # noqa: E402
 import stats  # noqa: E402
 
@@ -158,7 +161,10 @@ def log_link(path):
 
 
 def status(name, path):
-    code, _ = rc("check", str(path), timeout=30)
+    if chat.in_app(path):
+        code = 3
+    else:
+        code, _ = rc("check", str(path), timeout=30)
     health = HEALTH.get(code, "down")
     short = str(path).replace(str(Path.home()), "~", 1)
     detail = {"ok": f"Connected · {short}",
@@ -166,8 +172,13 @@ def status(name, path):
     screen = screen_text(path) if health != "down" else ""
     links = LINK.findall(unwrap(screen))
     link = links[-1] if links else (log_link(path) if health != "down" else None)
+    if chat.in_app(path):
+        return {"name": name, "path": str(path), "health": "down", "detail": f"In-app · {short}",
+                "autostart": autostart_on(path), "link": None, "screen": "", "mode": "app",
+                "trusted": chat.trusted(path)}
     return {"name": name, "path": str(path), "health": health, "detail": detail,
-            "autostart": autostart_on(path), "link": link, "screen": screen[-1500:]}
+            "autostart": autostart_on(path), "link": link, "screen": screen[-1500:], "mode": "rc",
+            "trusted": chat.trusted(path)}
 
 
 def claude_defaults():
@@ -181,7 +192,8 @@ def claude_defaults():
 
 def agent_info(user=None):
     return {"agentVersion": agent_update.installed_version(), "apiVersion": API_VERSION,
-            "hostname": socket.gethostname(), "defaults": claude_defaults(), "user": user}
+            "hostname": socket.gethostname(), "defaults": claude_defaults(), "user": user,
+            "features": ["chat"], "capabilities": chat_runner.capabilities()}
 
 
 DISK_SIZES = stats.DiskSizes()
@@ -301,6 +313,101 @@ def run_update():
     return 200, {**r, "output": msg, "restarting": r["updated"]}
 
 
+# ---------------------------------------------------------------------- in-app chats (chat.py)
+
+def set_mode(req):
+    """POST mode: a folder runs Remote Control ("rc") or in-app chats ("app"), never both. Switching keeps the
+    conversation: in-app chats continue the newest conversation, and Remote Control continues it back."""
+    fs = folders()
+    name, mode = req.get("folder"), req.get("mode")
+    if not isinstance(name, str) or name not in fs:
+        return 400, {"error": "unknown folder", "code": "unknown_folder"}
+    path = fs[name]
+    if mode == "app":
+        if not chat.trusted(path):
+            return 409, {"error": "Claude hasn't been trusted in this folder yet. Open Claude there once on the PC "
+                                  "(or start Remote Control and accept the trust question), then switch.",
+                         "code": "not_trusted"}
+        code, out = rc("stop", str(path))
+        chat.set_in_app(path, True)
+        return 200, {"code": 0, "output": "In-app mode: Remote Control is off; chat from this app.",
+                     "status": status(name, path)}
+    if mode == "rc":
+        chat.stop_folder_runners(name)
+        chat.set_in_app(path, False)
+        code, out = rc("start", str(path))
+        return 200, {"code": code, "output": out, "status": status(name, path)}
+    return 400, {"error": "mode must be rc or app", "code": "bad_request"}
+
+
+def chat_start(req):
+    """POST chat/start: the folder's newest chat (or a new one with "new": true), its runner started."""
+    fs = folders()
+    name, new = req.get("folder"), req.get("new", False)
+    if not isinstance(name, str) or name not in fs:
+        return 400, {"error": "unknown folder", "code": "unknown_folder"}
+    if not isinstance(new, bool):
+        return 400, {"error": "new must be true or false", "code": "bad_request"}
+    path = fs[name]
+    if not chat.in_app(path):
+        return 409, {"error": "This folder is in Remote Control mode; switch it to In-app first.",
+                     "code": "not_in_app"}
+    existing = chat.list_chats(name)
+    if existing and not new:
+        meta = chat.read_meta(chat.chat_dir(existing[0]["id"]))
+    else:
+        # The first chat continues the folder's newest conversation (e.g. the Remote Control one);
+        # "new" starts a fresh one.
+        meta = chat.create_chat(name, path, continue_last=not new and not existing)
+    d = chat.chat_dir(meta["id"])
+    chat.ensure_runner(d, ENV)
+    return 200, {"chat": chat.chat_summary(d, chat.read_meta(d))}
+
+
+def chat_post(path, req):
+    sub = path[len("/api/v1/chat/"):]
+    if sub == "start":
+        return chat_start(req)
+    cid = req.get("chat")
+    if sub == "send":
+        return 200, chat.send(cid, req, ENV)
+    if sub == "interrupt":
+        return 200, chat.interrupt(cid)
+    if sub == "permission":
+        return 200, chat.answer_permission(cid, req)
+    if sub == "stop":
+        return 200, chat.stop(cid)
+    if sub == "delete":
+        chat.delete_chat(cid)
+        return 200, {"ok": True}
+    return 404, {"error": "not found", "code": "not_found"}
+
+
+def _int(q, key, default=None):
+    v = (q.get(key) or [None])[0]
+    if v is None:
+        return default
+    return int(v) if re.fullmatch(r"-?\d{1,15}", v) else None
+
+
+def parse_range(header, size):
+    """'bytes=a-b' / 'bytes=a-' / 'bytes=-n' -> (start, end) inclusive, or None for the whole file.
+    Raises ValueError for a range outside the file."""
+    if not header:
+        return None
+    m = re.fullmatch(r"bytes=(\d*)-(\d*)", header.strip())
+    if not m or (not m.group(1) and not m.group(2)):
+        return None
+    if m.group(1):
+        start = int(m.group(1))
+        end = min(int(m.group(2)), size - 1) if m.group(2) else size - 1
+    else:
+        start, end = max(0, size - int(m.group(2))), size - 1
+    if start >= size or start > end:
+        raise ValueError("range not satisfiable")
+    return start, end
+
+
 class PairLimiter:
     """At most `limit` pairing attempts a minute, whatever the code says."""
 
@@ -363,13 +470,13 @@ class Handler(BaseHTTPRequestHandler):
     def _json(self, code, obj):
         self._send(code, json.dumps(obj))
 
-    def _body(self):
+    def _body(self, limit=MAX_BODY):
         """The raw body, or None when it's too big to be one of ours."""
         try:
             n = int(self.headers.get("Content-Length") or "0")
         except ValueError:
             return None
-        if n < 0 or n > MAX_BODY:
+        if n < 0 or n > limit:
             return None
         return self.rfile.read(n) if n else b""
 
@@ -397,6 +504,23 @@ class Handler(BaseHTTPRequestHandler):
         if self._signed("GET", b"") is None:
             return
         user = self.headers.get("Tailscale-User-Name")
+        url = urllib.parse.urlsplit(self.path)
+        q = urllib.parse.parse_qs(url.query)
+        try:
+            if url.path == "/api/v1/chats":
+                folder = (q.get("folder") or [None])[0]
+                return self._json(200, {"chats": chat.list_chats(folder)})
+            if url.path == "/api/v1/chat/events":
+                after, wait = _int(q, "after", 0), _int(q, "wait", 0)
+                pn, pl = _int(q, "pn"), _int(q, "pl")
+                if after is None or wait is None:
+                    return self._json(400, {"error": "after and wait are numbers", "code": "bad_request"})
+                seen = (pn, pl) if pn is not None and pl is not None else None
+                return self._json(200, chat.events((q.get("chat") or [None])[0], after, wait, seen))
+            if url.path == "/api/v1/file":
+                return self._file((q.get("chat") or [None])[0], (q.get("file") or [None])[0])
+        except chat.ChatError as e:
+            return self._json(e.status, {"error": str(e), "code": e.code})
         if self.path == "/api/v1/info":
             return self._json(200, agent_info(user))
         if self.path == "/api/v1/folders":
@@ -412,7 +536,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(403, {"error": "forbidden", "code": "forbidden"})
         if self.headers.get("X-Requested-With") != "claude-rc-web":
             return self._json(400, {"error": "missing header", "code": "missing_header"})
-        body = self._body()
+        upload = urllib.parse.urlsplit(self.path).path == "/api/v1/upload"
+        body = self._body(chat.MAX_CHUNK if upload else MAX_BODY)
         if body is None:
             return self._json(413, {"error": "request too large", "code": "too_large"})
         if self.path == "/api/v1/pair":
@@ -421,6 +546,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(404, {"error": "not found", "code": "not_found"})
         if self._signed("POST", body) is None:
             return
+        if upload:
+            return self._upload(body)
         req = self._parse(body)
         if req is None:
             return self._json(400, {"error": "bad request", "code": "bad_request"})
@@ -430,7 +557,57 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(*create_folder(req))
         if self.path == "/api/v1/update":
             return self._json(*run_update())
+        try:
+            if self.path == "/api/v1/mode":
+                return self._json(*set_mode(req))
+            if self.path.startswith("/api/v1/chat/"):
+                return self._json(*chat_post(self.path, req))
+        except chat.ChatError as e:
+            return self._json(e.status, {"error": str(e), "code": e.code, **_extra(e)})
         return self._json(404, {"error": "not found", "code": "not_found"})
+
+    def _upload(self, body):
+        q = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+        try:
+            r = chat.upload_chunk((q.get("chat") or [None])[0], (q.get("upload") or [None])[0],
+                                  (q.get("name") or [None])[0], _int(q, "offset"), _int(q, "total"), body)
+        except chat.ChatError as e:
+            return self._json(e.status, {"error": str(e), "code": e.code, **_extra(e)})
+        return self._json(200, r)
+
+    def _file(self, chat_id, file_id):
+        path, info = chat.file_path(chat_id, file_id)
+        size = info["size"]
+        try:
+            rng = parse_range(self.headers.get("Range"), size)
+        except ValueError:
+            self.send_response(416)
+            self.send_header("Content-Range", f"bytes */{size}")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        start, end = rng or (0, size - 1)
+        length = max(0, end - start + 1) if size else 0
+        self.send_response(206 if rng else 200)
+        self.send_header("Content-Type", info["mime"])
+        self.send_header("Content-Length", str(length))
+        self.send_header("Accept-Ranges", "bytes")
+        if rng:
+            self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
+        self.send_header("Content-Disposition",
+                         "attachment; filename*=UTF-8''" + urllib.parse.quote(info["name"]))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.end_headers()
+        with open(path, "rb") as f:
+            f.seek(start)
+            left = length
+            while left > 0:
+                data = f.read(min(256 * 1024, left))
+                if not data:
+                    break
+                self.wfile.write(data)
+                left -= len(data)
 
     def _pair(self, body):
         if not self.server.pair_limiter.allow():
@@ -448,6 +625,10 @@ class Handler(BaseHTTPRequestHandler):
                                     "code": "bad_code"})
         self.server.store.add(name, secret_hex)
         return self._json(200, {"device": name, **agent_info(self.headers.get("Tailscale-User-Name"))})
+
+
+def _extra(e):
+    return {"received": e.received} if hasattr(e, "received") else {}
 
 
 FOLDER_RE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9._-]{0,99}")

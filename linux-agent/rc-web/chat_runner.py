@@ -1,0 +1,595 @@
+#!/usr/bin/env python3
+"""One in-app chat: owns a headless Claude Code process (`claude -p`, stream-json in and out) for a folder.
+
+The agent (server.py) starts one runner per chat, in its own systemd user scope, so a chat keeps going while the
+agent restarts or updates. The runner:
+  * appends everything the app shows to events.jsonl (one JSON object per line, numbered by `seq`), which the
+    agent reads to answer long polls; history therefore survives the phone, the agent and the runner going away;
+  * writes the reply being typed right now to partial.json (replaced, never appended);
+  * takes commands on a unix socket (`sock`, mode 600) as one JSON line in, one JSON line out:
+      send {id, text, voice, files}   interrupt   permission {id, allow}   stop   ping
+    and, from chat_mcp.py (the MCP server Claude starts): ask {tool, input}, share {path, caption};
+  * starts Claude when a message arrives and resumes the same conversation (--resume) after Claude or the runner
+    exited; exits by itself after CHAT_IDLE_SECONDS without work.
+
+Nothing from a request reaches a shell: Claude gets the message on stdin as JSON, and every process is started
+with an argv list. Permission mode, model and effort are never set here: the user's Claude settings own them.
+
+Usage: chat_runner.py CHAT_DIR      (CHAT_DIR holds meta.json, written by chat.py)
+"""
+import base64
+import fcntl
+import json
+import mimetypes
+import os
+import shutil
+import signal
+import socket
+import subprocess
+import sys
+import threading
+import time
+import uuid
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+IDLE_SECONDS = int(os.environ.get("CHAT_IDLE_SECONDS", "1200"))
+INTERRUPT_GRACE = float(os.environ.get("CHAT_INTERRUPT_GRACE", "8"))
+MAX_SHARE_BYTES = 200 * 1024 * 1024
+MAX_INLINE_IMAGE = 3_750_000          # the API's per-image limit, before base64
+INLINE_IMAGE_TYPES = {"image/png", "image/jpeg", "image/gif", "image/webp"}
+PARTIAL_EVERY = 0.15
+PREPROCESS_TIMEOUT = 600
+
+# Every user message starts with one of these lines, so Claude follows the mode the user is in *now*: a chat can
+# switch between speaking and typing at any message (the system prompt is fixed when Claude starts).
+VOICE_LINE = ("[Voice mode: the user is driving and hears your reply through text-to-speech. Begin your reply with "
+              "<spoken>one or two short, plain, friendly sentences</spoken>: no code, lists, file paths, URLs or "
+              "markdown inside it. Put any details after </spoken>; they are shown on screen later, not read out. "
+              "Ask before anything long or risky.]")
+TYPED_LINE = "[Typed mode: the user is reading on a phone screen. Answer normally; don't use <spoken> tags.]"
+SYSTEM_PROMPT = ("You are being used from the DellServerTools phone app. When you create or change a file the user "
+                 "should open on the phone (a report, image, log, archive), call the share_file tool with its path. "
+                 "Each user message starts with a [Voice mode …] or [Typed mode …] line: follow the latest one.")
+
+
+def clean_env():
+    env = {**os.environ, "PATH": f"{Path.home()}/.local/bin:/usr/local/bin:/usr/bin:/bin"}
+    for k in list(env):  # don't leak a parent Claude session's settings into this one
+        if k.startswith(("CLAUDE", "ANTHROPIC")) and k not in ("CLAUDE_BIN",):
+            env.pop(k)
+    env.pop("CLAUDE_BIN", None)
+    # A permission question waits for the phone, which can take a while; don't let Claude give up on it.
+    env["MCP_TOOL_TIMEOUT"] = str(24 * 3600 * 1000)
+    return env
+
+
+def claude_bin():
+    return os.environ.get("CLAUDE_BIN") or shutil.which("claude", path=clean_env()["PATH"]) or "claude"
+
+
+def write_atomic(path, text):
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(text)
+    os.replace(tmp, path)
+
+
+def tool_summary(name, inp):
+    """One short line for a tool call: what the app shows collapsed."""
+    if not isinstance(inp, dict):
+        return name
+    for key in ("command", "file_path", "path", "pattern", "url", "query", "description", "prompt"):
+        v = inp.get(key)
+        if isinstance(v, str) and v.strip():
+            v = " ".join(v.split())
+            return f"{name}: {v[:160]}"
+    return name
+
+
+class EventLog:
+    """events.jsonl: append-only, one event per line, `seq` counting from 1."""
+
+    def __init__(self, path):
+        self.path = path
+        self.lock = threading.Lock()
+        self.seq = 0
+        self.user_ids = set()
+        try:
+            with open(path, "rb") as f:
+                for line in f:
+                    try:
+                        e = json.loads(line)
+                    except ValueError:
+                        continue  # a torn last line from a crash: skipped, seq continues after the good ones
+                    self.seq = max(self.seq, int(e.get("seq", 0)))
+                    if e.get("type") == "user" and e.get("id"):
+                        self.user_ids.add(e["id"])
+        except OSError:
+            pass
+        self.f = open(path, "ab")
+        os.chmod(path, 0o600)
+
+    def append(self, type_, **fields):
+        with self.lock:
+            self.seq += 1
+            e = {"seq": self.seq, "t": round(time.time(), 3), "type": type_, **fields}
+            self.f.write((json.dumps(e, ensure_ascii=False) + "\n").encode())
+            self.f.flush()
+            os.fsync(self.f.fileno())
+            if type_ == "user" and fields.get("id"):
+                self.user_ids.add(fields["id"])
+            return e
+
+
+class Ask:
+    def __init__(self, pid):
+        self.id = pid
+        self.done = threading.Event()
+        self.allow = False
+        self.message = ""
+
+
+class Runner:
+    def __init__(self, chat_dir):
+        self.dir = Path(chat_dir)
+        self.meta_path = self.dir / "meta.json"
+        self.meta = json.loads(self.meta_path.read_text())
+        self.folder = Path(self.meta["path"])
+        self.log = EventLog(self.dir / "events.jsonl")
+        self.partial_path = self.dir / "partial.json"
+        self.partial_path.unlink(missing_ok=True)
+        self.sock_path = self.dir / "sock"
+        self.lock = threading.RLock()
+        self.proc = None
+        self.pending = 0            # messages handed to Claude whose turn hasn't ended
+        self.interrupted = False
+        self.asks = {}
+        self.last_activity = time.time()
+        self.queue = []
+        self.queue_cv = threading.Condition(self.lock)
+        self.stopping = False
+        self.partial = {"text": "", "n": 0, "written": 0.0}
+
+    # ------------------------------------------------------------------ meta
+
+    def save_meta(self):
+        write_atomic(self.meta_path, json.dumps(self.meta, indent=1))
+
+    # ------------------------------------------------------------------ Claude
+
+    def mcp_config(self):
+        return json.dumps({"mcpServers": {"claude_rc": {
+            "command": sys.executable, "args": ["-I", str(HERE / "chat_mcp.py"), str(self.sock_path)]}}})
+
+    def argv(self):
+        a = [claude_bin(), "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
+             "--include-partial-messages", "--mcp-config", self.mcp_config(),
+             "--permission-prompt-tool", "mcp__claude_rc__approve",
+             "--allowedTools", "mcp__claude_rc__share_file",
+             "--append-system-prompt", SYSTEM_PROMPT]
+        sid = self.meta["sessionId"]
+        a += ["--resume", sid] if self.meta.get("started") else ["--session-id", sid]
+        return a
+
+    def ensure_claude(self):
+        with self.lock:
+            if self.proc and self.proc.poll() is None:
+                return
+            err = open(self.dir / "claude.stderr", "wb")
+            self.proc = subprocess.Popen(self.argv(), cwd=self.folder, env=clean_env(), stdin=subprocess.PIPE,
+                                         stdout=subprocess.PIPE, stderr=err, start_new_session=True)
+            err.close()
+            self.log.append("status", state="starting")
+            threading.Thread(target=self.read_claude, args=(self.proc,), daemon=True).start()
+
+    def write_claude(self, obj):
+        with self.lock:
+            p = self.proc
+        try:
+            p.stdin.write((json.dumps(obj) + "\n").encode())
+            p.stdin.flush()
+            return True
+        except (OSError, AttributeError, ValueError):
+            return False
+
+    def read_claude(self, proc):
+        for line in proc.stdout:
+            try:
+                msg = json.loads(line)
+            except ValueError:
+                continue
+            try:
+                self.on_claude(msg)
+            except Exception as e:  # one odd message must not stop the chat
+                print(f"chat_runner: skipped a message: {e!r}", file=sys.stderr)
+        proc.wait()
+        self.on_claude_exit(proc)
+
+    def on_claude(self, msg):
+        t = msg.get("type")
+        if t == "system" and msg.get("subtype") == "init":
+            with self.lock:
+                if not self.meta.get("started"):
+                    self.meta["started"] = True
+                    self.save_meta()
+            return
+        if msg.get("parent_tool_use_id"):
+            return  # a subagent's own messages: its Task tool line already shows it
+        if t == "stream_event":
+            ev = msg.get("event") or {}
+            if ev.get("type") == "content_block_start" and (ev.get("content_block") or {}).get("type") == "text":
+                self.set_partial("", new=True)
+            elif ev.get("type") == "content_block_delta" and (ev.get("delta") or {}).get("type") == "text_delta":
+                self.set_partial(self.partial["text"] + ev["delta"].get("text", ""))
+            return
+        if t == "assistant":
+            for block in (msg.get("message") or {}).get("content") or []:
+                if block.get("type") == "text" and block.get("text", "").strip():
+                    self.clear_partial()
+                    self.log.append("assistant", text=block["text"])
+                elif block.get("type") == "tool_use":
+                    name = block.get("name", "tool")
+                    if name.startswith("mcp__claude_rc__"):
+                        continue  # our own share/approve tools show as their own events
+                    self.log.append("tool", id=block.get("id"), name=name,
+                                    summary=tool_summary(name, block.get("input")))
+            return
+        if t == "user":
+            content = (msg.get("message") or {}).get("content")
+            if isinstance(content, list):
+                for block in content:
+                    if block.get("type") == "tool_result":
+                        self.log.append("tool_done", id=block.get("tool_use_id"), error=bool(block.get("is_error")))
+            return
+        if t == "result":
+            self.clear_partial()
+            with self.lock:
+                interrupted = self.interrupted
+                self.pending = max(0, self.pending - 1)
+                if self.pending == 0:
+                    self.interrupted = False
+                self.last_activity = time.time()
+            ok = not msg.get("is_error") and msg.get("subtype") == "success"
+            fields = {"ok": ok and not interrupted, "interrupted": interrupted}
+            if not ok and not interrupted:
+                fields["error"] = str(msg.get("result") or msg.get("subtype") or "error")[:500]
+            self.log.append("turn_end", **fields)
+
+    def on_claude_exit(self, proc):
+        self.clear_partial()
+        with self.lock:
+            if self.proc is not proc:
+                return
+            self.proc = None
+            pending, interrupted = self.pending, self.interrupted
+            self.pending = 0
+            self.interrupted = False
+            self.last_activity = time.time()
+        self.deny_all("Claude stopped.")
+        if pending:
+            if interrupted:
+                self.log.append("turn_end", ok=False, interrupted=True)
+            else:
+                try:
+                    tail = (self.dir / "claude.stderr").read_text(errors="replace").strip()[-400:]
+                except OSError:
+                    tail = ""
+                self.log.append("turn_end", ok=False, interrupted=False,
+                                error=f"Claude stopped unexpectedly (exit {proc.returncode}). {tail}".strip())
+        if not self.stopping:
+            self.log.append("status", state="idle")
+
+    # ------------------------------------------------------------------ partial reply
+
+    def set_partial(self, text, new=False):
+        p = self.partial
+        if new:
+            p["n"] += 1
+        p["text"] = text
+        now = time.time()
+        if new or now - p["written"] >= PARTIAL_EVERY:
+            p["written"] = now
+            write_atomic(self.partial_path, json.dumps({"n": p["n"], "text": text}, ensure_ascii=False))
+
+    def clear_partial(self):
+        self.partial["text"] = ""
+        self.partial_path.unlink(missing_ok=True)
+
+    # ------------------------------------------------------------------ messages
+
+    def send(self, req):
+        mid, text = req.get("id"), req.get("text")
+        files = req.get("files") or []
+        with self.lock:
+            if mid in self.log.user_ids:
+                return {"ok": True, "duplicate": True}
+            if self.stopping:
+                return {"ok": False, "code": "stopping", "error": "the chat is stopping"}
+            e = self.log.append("user", id=mid, text=text, voice=bool(req.get("voice")), files=files)
+            if not self.meta.get("title") and text.strip():
+                self.meta["title"] = " ".join(text.split())[:60]
+                self.save_meta()
+            self.queue.append((text, bool(req.get("voice")), files))
+            self.pending += 1
+            self.last_activity = time.time()
+            self.queue_cv.notify()
+        return {"ok": True, "seq": e["seq"]}
+
+    def worker(self):
+        while True:
+            with self.lock:
+                while not self.queue:
+                    self.queue_cv.wait()
+                text, voice, files = self.queue.pop(0)
+            content = self.build_content(text, voice, files)
+            self.ensure_claude()
+            ok = self.write_claude({"type": "user", "session_id": "", "parent_tool_use_id": None,
+                                    "message": {"role": "user", "content": content}})
+            if not ok:
+                with self.lock:
+                    self.pending = max(0, self.pending - 1)
+                self.log.append("turn_end", ok=False, interrupted=False, error="Couldn't hand the message to Claude.")
+
+    def build_content(self, text, voice, files):
+        lines = [VOICE_LINE if voice else TYPED_LINE, "", text]
+        blocks = []
+        notes = []
+        for f in files:
+            path = self.dir / "files" / f["fileId"] / f["name"]
+            if not path.is_file():
+                continue
+            mime = f.get("mime") or "application/octet-stream"
+            size = path.stat().st_size
+            notes.append(f"- {path} ({mime}, {size} bytes)")
+            if mime in INLINE_IMAGE_TYPES and size <= MAX_INLINE_IMAGE:
+                blocks.append({"type": "image", "source": {"type": "base64", "media_type": mime,
+                                                             "data": base64.b64encode(path.read_bytes()).decode()}})
+            elif mime.startswith(("audio/", "video/")):
+                notes += [f"  {n}" for n in preprocess_media(path, mime)]
+        if notes:
+            lines += ["", "The user attached these files; they are saved on this PC. Open or process them with your "
+                          "tools (as you would a file dropped into the Claude Code CLI):", *notes]
+        return [{"type": "text", "text": "\n".join(lines)}, *blocks]
+
+    # ------------------------------------------------------------------ interrupt, permissions, files
+
+    def interrupt(self):
+        with self.lock:
+            if self.pending == 0 or not self.proc:
+                self.queue.clear()
+                return {"ok": True, "busy": False}
+            self.interrupted = True
+            self.queue.clear()
+            proc = self.proc
+        self.deny_all("The user stopped this from the phone.")
+        self.write_claude({"type": "control_request", "request_id": uuid.uuid4().hex,
+                           "request": {"subtype": "interrupt"}})
+
+        def kill_if_stuck():  # an interrupt Claude doesn't act on ends the process; the next message resumes
+            time.sleep(INTERRUPT_GRACE)
+            with self.lock:
+                stuck = self.proc is proc and self.pending > 0 and self.interrupted
+            if stuck:
+                terminate(proc)
+        threading.Thread(target=kill_if_stuck, daemon=True).start()
+        return {"ok": True, "busy": True}
+
+    def ask(self, req, conn):
+        tool = str(req.get("tool") or "tool")
+        inp = req.get("input") if isinstance(req.get("input"), dict) else {}
+        a = Ask(uuid.uuid4().hex[:16])
+        with self.lock:
+            self.asks[a.id] = a
+        detail = json.dumps(inp, ensure_ascii=False)
+        self.log.append("permission", id=a.id, tool=tool, summary=tool_summary(tool, inp),
+                        detail=detail[:2000])
+        a.done.wait()
+        with self.lock:
+            self.asks.pop(a.id, None)
+            self.last_activity = time.time()
+        return {"ok": True, "allow": a.allow, "message": a.message}
+
+    def answer(self, req):
+        pid, allow = req.get("id"), req.get("allow")
+        with self.lock:
+            a = self.asks.get(pid)
+            if not a or a.done.is_set():
+                return {"ok": False, "code": "already_answered", "error": "already answered or gone"}
+            a.allow = bool(allow)
+            a.message = "" if a.allow else "The user denied this from the phone."
+            a.done.set()
+        self.log.append("permission_answer", id=pid, allow=bool(allow))
+        return {"ok": True}
+
+    def deny_all(self, message):
+        with self.lock:
+            asks = [a for a in self.asks.values() if not a.done.is_set()]
+            for a in asks:
+                a.allow, a.message = False, message
+                a.done.set()
+        for a in asks:
+            self.log.append("permission_answer", id=a.id, allow=False, auto=True)
+
+    def share(self, req):
+        try:
+            src = Path(str(req.get("path") or "")).expanduser()
+            if not src.is_absolute():
+                src = self.folder / src
+            src = src.resolve()
+            if not src.is_file():
+                return {"ok": False, "error": f"not a file: {src}"}
+            size = src.stat().st_size
+            if size > MAX_SHARE_BYTES:
+                return {"ok": False, "error": f"too big to share ({size} bytes; at most {MAX_SHARE_BYTES})"}
+            fid = uuid.uuid4().hex
+            name = safe_name(src.name)
+            dest = self.dir / "files" / fid
+            dest.mkdir(parents=True)
+            shutil.copyfile(src, dest / name)
+        except OSError as e:
+            return {"ok": False, "error": str(e)}
+        mime = mimetypes.guess_type(name)[0] or "application/octet-stream"
+        caption = str(req.get("caption") or "")[:300]
+        self.log.append("file", fileId=fid, name=name, size=size, mime=mime, caption=caption, source=str(src))
+        return {"ok": True, "fileId": fid, "name": name}
+
+    # ------------------------------------------------------------------ socket
+
+    def handle(self, conn):
+        with conn:
+            conn.settimeout(30)
+            try:
+                buf = b""
+                while not buf.endswith(b"\n"):
+                    chunk = conn.recv(65536)
+                    if not chunk:
+                        return
+                    buf += chunk
+                    if len(buf) > 1024 * 1024:
+                        return
+                req = json.loads(buf)
+                conn.settimeout(None)
+                resp = self.dispatch(req, conn)
+            except (OSError, ValueError) as e:
+                resp = {"ok": False, "error": str(e)}
+            try:
+                conn.sendall((json.dumps(resp) + "\n").encode())
+            except OSError:
+                pass
+
+    def dispatch(self, req, conn):
+        op = req.get("op")
+        if op == "ping":
+            with self.lock:
+                return {"ok": True, "busy": self.pending > 0, "claude": bool(self.proc and self.proc.poll() is None),
+                        "asks": len(self.asks), "pid": os.getpid()}
+        if op == "send":
+            return self.send(req)
+        if op == "interrupt":
+            return self.interrupt()
+        if op == "permission":
+            return self.answer(req)
+        if op == "ask":
+            return self.ask(req, conn)
+        if op == "share":
+            return self.share(req)
+        if op == "stop":
+            threading.Thread(target=self.stop, daemon=True).start()
+            return {"ok": True}
+        return {"ok": False, "error": "unknown op"}
+
+    def stop(self, reason="stopped"):
+        with self.lock:
+            if self.stopping:
+                return
+            self.stopping = True
+            proc = self.proc
+        self.deny_all("The chat was stopped.")
+        if proc:
+            terminate(proc)
+            proc.wait()
+        self.log.append("status", state=reason)
+        self.sock_path.unlink(missing_ok=True)
+        os._exit(0)
+
+    def idle_watch(self):
+        while True:
+            time.sleep(min(5, max(1, IDLE_SECONDS / 4)))
+            with self.lock:
+                idle = (self.pending == 0 and not self.asks and not self.queue
+                        and time.time() - self.last_activity > IDLE_SECONDS)
+            if idle:
+                self.stop("asleep")
+
+    def serve(self):
+        self.sock_path.unlink(missing_ok=True)
+        srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        old = os.umask(0o177)
+        try:
+            srv.bind(str(self.sock_path))
+        finally:
+            os.umask(old)
+        srv.listen(16)
+        threading.Thread(target=self.worker, daemon=True).start()
+        threading.Thread(target=self.idle_watch, daemon=True).start()
+        self.log.append("status", state="ready")
+        while True:
+            conn, _ = srv.accept()
+            threading.Thread(target=self.handle, args=(conn,), daemon=True).start()
+
+
+def terminate(proc):
+    try:
+        os.killpg(proc.pid, signal.SIGTERM)
+    except OSError:
+        return
+    for _ in range(50):
+        if proc.poll() is not None:
+            return
+        time.sleep(0.1)
+    try:
+        os.killpg(proc.pid, signal.SIGKILL)
+    except OSError:
+        pass
+
+
+def safe_name(name):
+    keep = "".join(c if c.isalnum() or c in "._- " else "_" for c in name).strip(" .")
+    return (keep or "file")[:120]
+
+
+def capabilities():
+    """What the PC can do with audio and video before Claude sees them (both optional)."""
+    whisper = shutil.which("whisper-cli") or shutil.which("whisper-cpp")
+    model = os.environ.get("WHISPER_MODEL") or ""
+    return {"ffmpeg": bool(shutil.which("ffmpeg")), "whisper": bool(whisper and model and Path(model).is_file())}
+
+
+def preprocess_media(path, mime):
+    """Adds a transcript (whisper.cpp) and a few frames (ffmpeg) next to an audio/video file, when the tools exist.
+    Returns lines telling Claude where they are. Fixed argv lists only; the file name is a path argument."""
+    notes = []
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        return notes
+    base = path.with_name(path.name + ".agent")
+    base.mkdir(exist_ok=True)
+    wav = base / "audio-16k.wav"
+    r = subprocess.run([ffmpeg, "-nostdin", "-y", "-loglevel", "error", "-i", str(path), "-vn", "-ac", "1",
+                        "-ar", "16000", str(wav)], capture_output=True, timeout=PREPROCESS_TIMEOUT)
+    whisper = shutil.which("whisper-cli") or shutil.which("whisper-cpp")
+    model = os.environ.get("WHISPER_MODEL") or ""
+    if r.returncode == 0 and wav.is_file() and whisper and Path(model).is_file():
+        out = base / "transcript"
+        w = subprocess.run([whisper, "-m", model, "-f", str(wav), "-otxt", "-of", str(out), "-np"],
+                           capture_output=True, timeout=PREPROCESS_TIMEOUT)
+        if w.returncode == 0 and Path(str(out) + ".txt").is_file():
+            notes.append(f"Transcript made on this PC (whisper.cpp): {out}.txt")
+    if mime.startswith("video/"):
+        r = subprocess.run([ffmpeg, "-nostdin", "-y", "-loglevel", "error", "-i", str(path), "-vf",
+                            "fps=1/10,scale='min(1280,iw)':-2", "-frames:v", "6", str(base / "frame-%02d.jpg")],
+                           capture_output=True, timeout=PREPROCESS_TIMEOUT)
+        frames = sorted(base.glob("frame-*.jpg"))
+        if frames:
+            notes.append(f"Frames (one every 10 s): {', '.join(str(f) for f in frames)}")
+    return notes
+
+
+def main(argv):
+    if len(argv) != 2:
+        print(__doc__, file=sys.stderr)
+        return 2
+    chat_dir = Path(argv[1])
+    lock = open(chat_dir / "runner.lock", "w")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        return 0  # another runner already owns this chat
+    runner = Runner(chat_dir)
+    signal.signal(signal.SIGTERM, lambda *_: threading.Thread(target=runner.stop, daemon=True).start())
+    runner.serve()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

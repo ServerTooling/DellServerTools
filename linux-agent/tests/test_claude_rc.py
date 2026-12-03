@@ -62,6 +62,14 @@ class ShellTest(unittest.TestCase):
         code, out = self.rc("devices", "revoke", "Nope")
         self.assertNotEqual(0, code)
 
+    def test_start_refuses_a_folder_in_in_app_mode(self):
+        cfg = self.home / ".config" / "claude-rc"
+        cfg.mkdir(parents=True)
+        (cfg / "in-app").write_text(f"{self.project.resolve()}\n")
+        code, out = self.rc("start", str(self.project))
+        self.assertEqual(4, code, out)
+        self.assertIn("in-app mode", out)
+
     def test_unknown_command(self):
         code, out = self.rc("frobnicate")
         self.assertNotEqual(0, code)

@@ -1,0 +1,539 @@
+"""In-app chats for server.py: which folders are in-app, the chats in them, their runners, events and files.
+
+A folder is either in **Remote Control** mode (claude-rc keeps `claude remote-control` running; the Claude apps
+drive it) or **in-app** mode (no Remote Control; this app chats with Claude through chat_runner.py). One at a time:
+the in-app list lives in ~/.config/claude-rc/in-app (one folder path per line), which `claude-rc start` also reads.
+
+Each chat is a folder under ~/.cache/claude-rc/chats/<id>/ (mode 700):
+  meta.json      id, folder, path, sessionId (Claude's conversation), started, title, created
+  events.jsonl   what the app shows, numbered by seq (written only by the runner)
+  partial.json   the reply being typed now
+  sock           the runner's socket (only while it runs)
+  files/<fileId>/<name>    uploads from the phone and files Claude shared
+  uploads/<uploadId>.part  uploads still arriving
+
+Nothing here passes request data to a shell; chat, upload and file ids are checked against fixed patterns.
+"""
+import json
+import mimetypes
+import os
+import re
+import secrets
+import shutil
+import socket
+import subprocess
+import sys
+import threading
+import time
+import uuid
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+CONFIG_DIR = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "claude-rc"
+STATE_DIR = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "claude-rc"
+CHATS = STATE_DIR / "chats"
+IN_APP_FILE = CONFIG_DIR / "in-app"
+
+CHAT_ID = re.compile(r"[0-9a-f]{16}")
+FILE_ID = re.compile(r"[0-9a-f]{32}")
+MSG_ID = re.compile(r"[A-Za-z0-9_-]{8,64}")
+MAX_RUNNING = int(os.environ.get("CHAT_MAX_RUNNING", "4"))
+MAX_TEXT = 100_000
+MAX_FILES_PER_MESSAGE = 10
+MAX_UPLOAD = 200 * 1024 * 1024
+MAX_CHUNK = 4 * 1024 * 1024
+MAX_CHAT_BYTES = 2 * 1024 * 1024 * 1024
+MAX_ALL_CHATS_BYTES = int(os.environ.get("CHAT_MAX_BYTES", str(10 * 1024 * 1024 * 1024)))
+MAX_EVENTS_BYTES = 50 * 1024 * 1024
+MIN_FREE_BYTES = 1024 * 1024 * 1024
+STALE_UPLOAD = 24 * 3600
+EVENTS_PAGE = 500
+MAX_WAIT = 25
+
+
+class ChatError(Exception):
+    def __init__(self, status, code, message):
+        super().__init__(message)
+        self.status, self.code = status, code
+
+
+# ---------------------------------------------------------------------- folder mode
+
+def _read_lines(path):
+    try:
+        return [line for line in path.read_text().split("\n") if line.strip()]
+    except OSError:
+        return []
+
+
+def in_app(path):
+    return str(Path(path).resolve()) in _read_lines(IN_APP_FILE)
+
+
+def set_in_app(path, on):
+    p = str(Path(path).resolve())
+    lines = [line for line in _read_lines(IN_APP_FILE) if line != p]
+    if on:
+        lines.append(p)
+    CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+    tmp = IN_APP_FILE.with_name("in-app.tmp")
+    tmp.write_text("".join(line + "\n" for line in lines))
+    os.replace(tmp, IN_APP_FILE)
+
+
+def trusted(path):
+    """Has the user accepted Claude's folder trust prompt here (or for a parent)? Headless Claude doesn't ask, and
+    would run the folder's hooks and MCP servers, so in-app chats only run where the user already trusts Claude."""
+    try:
+        projects = json.loads((Path.home() / ".claude.json").read_text()).get("projects") or {}
+    except (OSError, ValueError, AttributeError):
+        return False
+    p = Path(path).resolve()
+    for candidate in (p, *p.parents):
+        entry = projects.get(str(candidate))
+        if isinstance(entry, dict) and entry.get("hasTrustDialogAccepted"):
+            return True
+    return False
+
+
+def latest_conversation(path):
+    """The id of the newest Claude conversation in a folder (what `claude --continue` would pick), or None."""
+    slug = re.sub(r"[^A-Za-z0-9]", "-", str(Path(path).resolve()))
+    d = Path.home() / ".claude" / "projects" / slug
+    try:
+        files = [f for f in d.glob("*.jsonl") if f.is_file()]
+    except OSError:
+        return None
+    files.sort(key=lambda f: f.stat().st_mtime, reverse=True)
+    for f in files:
+        try:
+            return str(uuid.UUID(f.stem))
+        except ValueError:
+            continue
+    return None
+
+
+# ---------------------------------------------------------------------- chats
+
+def chat_dir(chat_id):
+    if not isinstance(chat_id, str) or not CHAT_ID.fullmatch(chat_id):
+        raise ChatError(400, "unknown_chat", "unknown chat")
+    d = CHATS / chat_id
+    if not (d / "meta.json").is_file():
+        raise ChatError(404, "unknown_chat", "unknown chat")
+    return d
+
+
+def read_meta(d):
+    return json.loads((d / "meta.json").read_text())
+
+
+def _write_json(path, obj):
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(obj, indent=1))
+    os.replace(tmp, path)
+
+
+def create_chat(folder, path, continue_last=True):
+    CHATS.mkdir(parents=True, exist_ok=True)
+    os.chmod(CHATS, 0o700)
+    chat_id = secrets.token_hex(8)
+    d = CHATS / chat_id
+    d.mkdir(mode=0o700)
+    prev = latest_conversation(path) if continue_last else None
+    meta = {"id": chat_id, "folder": folder, "path": str(path), "sessionId": prev or str(uuid.uuid4()),
+            "started": bool(prev), "continued": bool(prev), "title": "", "created": int(time.time())}
+    _write_json(d / "meta.json", meta)
+    (d / "events.jsonl").touch(mode=0o600)
+    return meta
+
+
+def all_chats():
+    out = []
+    try:
+        dirs = [d for d in CHATS.iterdir() if CHAT_ID.fullmatch(d.name)]
+    except OSError:
+        return out
+    for d in dirs:
+        try:
+            out.append((d, read_meta(d)))
+        except (OSError, ValueError):
+            continue
+    return out
+
+
+def chat_summary(d, meta, ping=True):
+    try:
+        updated = int((d / "events.jsonl").stat().st_mtime)
+    except OSError:
+        updated = meta.get("created", 0)
+    st = runner_state(d) if ping else {"running": False, "busy": False}
+    return {"id": meta["id"], "folder": meta["folder"], "title": meta.get("title") or "",
+            "created": meta.get("created", 0), "updated": updated, "continued": bool(meta.get("continued")),
+            **st}
+
+
+def list_chats(folder=None):
+    chats = [chat_summary(d, m) for d, m in all_chats() if folder is None or m.get("folder") == folder]
+    return sorted(chats, key=lambda c: c["updated"], reverse=True)
+
+
+def delete_chat(chat_id):
+    d = chat_dir(chat_id)
+    stop_runner(d)
+    shutil.rmtree(d, ignore_errors=True)
+
+
+# ---------------------------------------------------------------------- runners
+
+def call(d, req, timeout=10):
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    s.settimeout(timeout)
+    with s:
+        s.connect(str(d / "sock"))
+        s.sendall((json.dumps(req) + "\n").encode())
+        buf = b""
+        while not buf.endswith(b"\n"):
+            chunk = s.recv(65536)
+            if not chunk:
+                break
+            buf += chunk
+    return json.loads(buf or b"{}")
+
+
+def runner_state(d):
+    try:
+        r = call(d, {"op": "ping"}, timeout=2)
+        return {"running": True, "busy": bool(r.get("busy"))}
+    except (OSError, ValueError):
+        return {"running": False, "busy": False}
+
+
+def running_count():
+    return sum(1 for d, _ in all_chats() if runner_state(d)["running"])
+
+
+_spawn_lock = threading.Lock()
+
+
+def runner_argv(d):
+    argv = [sys.executable, "-I", str(HERE / "chat_runner.py"), str(d)]
+    # Its own systemd user scope, like Remote Control sessions: it survives the agent restarting or updating.
+    if os.environ.get("CHAT_NO_SCOPE") != "1" and shutil.which("systemd-run"):
+        ok = subprocess.run(["systemctl", "--user", "show-environment"], capture_output=True).returncode == 0
+        if ok:
+            argv = ["systemd-run", "--user", "--scope", "--quiet", "--collect",
+                    f"--unit=claude-chat-{d.name}-{int(time.time())}", "--", *argv]
+    return argv
+
+
+def ensure_runner(d, env):
+    if runner_state(d)["running"]:
+        return
+    with _spawn_lock:
+        if runner_state(d)["running"]:
+            return
+        if running_count() >= MAX_RUNNING:
+            raise ChatError(429, "too_many_chats",
+                            f"{MAX_RUNNING} chats are already running on this PC; stop one first.")
+        log = open(d / "runner.log", "ab")
+        subprocess.Popen(runner_argv(d), env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=log,
+                         start_new_session=True, cwd=str(d))
+        log.close()
+        for _ in range(100):
+            if runner_state(d)["running"]:
+                return
+            time.sleep(0.1)
+    raise ChatError(503, "runner_failed", "The chat couldn't start on the PC (see runner.log in its chat folder).")
+
+
+def stop_runner(d):
+    try:
+        call(d, {"op": "stop"}, timeout=5)
+    except (OSError, ValueError):
+        return
+    for _ in range(100):
+        if not runner_state(d)["running"]:
+            return
+        time.sleep(0.1)
+
+
+def stop_folder_runners(folder):
+    for d, m in all_chats():
+        if m.get("folder") == folder:
+            stop_runner(d)
+
+
+# ---------------------------------------------------------------------- commands
+
+def send(chat_id, req, env):
+    d = chat_dir(chat_id)
+    mid, text, voice, files = req.get("id"), req.get("text"), req.get("voice", False), req.get("files", [])
+    if not isinstance(mid, str) or not MSG_ID.fullmatch(mid):
+        raise ChatError(400, "bad_request", "id: 8-64 characters of A-Z a-z 0-9 _ -")
+    if not isinstance(text, str) or len(text) > MAX_TEXT:
+        raise ChatError(400, "bad_request", f"text: a string of at most {MAX_TEXT} characters")
+    if not isinstance(voice, bool):
+        raise ChatError(400, "bad_request", "voice must be true or false")
+    if not isinstance(files, list) or len(files) > MAX_FILES_PER_MESSAGE:
+        raise ChatError(400, "bad_request", f"files: a list of at most {MAX_FILES_PER_MESSAGE} file ids")
+    attached = []
+    for fid in files:
+        f = file_info(d, fid)
+        if not f:
+            raise ChatError(400, "unknown_file", "unknown file id (upload it first)")
+        attached.append(f)
+    if not text.strip() and not attached:
+        raise ChatError(400, "bad_request", "empty message")
+    meta = read_meta(d)
+    if not in_app(meta["path"]):
+        raise ChatError(409, "not_in_app", "This folder is in Remote Control mode; switch it to In-app first.")
+    try:
+        if (d / "events.jsonl").stat().st_size > MAX_EVENTS_BYTES:
+            raise ChatError(507, "chat_full", "This chat's history is full; start a new chat.")
+    except OSError:
+        pass
+    ensure_runner(d, env)
+    r = _runner_call(d, {"op": "send", "id": mid, "text": text, "voice": voice, "files": attached})
+    if not r.get("ok"):
+        raise ChatError(409, r.get("code") or "busy", r.get("error") or "the chat is busy; try again")
+    return {"ok": True, "duplicate": bool(r.get("duplicate")), "seq": r.get("seq")}
+
+
+def _runner_call(d, req):
+    try:
+        return call(d, req)
+    except (OSError, ValueError):
+        raise ChatError(503, "runner_failed", "The chat on the PC didn't answer; try again.")
+
+
+def interrupt(chat_id):
+    d = chat_dir(chat_id)
+    if not runner_state(d)["running"]:
+        return {"ok": True, "busy": False}
+    return _runner_call(d, {"op": "interrupt"})
+
+
+def answer_permission(chat_id, req):
+    d = chat_dir(chat_id)
+    pid, allow = req.get("id"), req.get("allow")
+    if not isinstance(pid, str) or not re.fullmatch(r"[0-9a-f]{16}", pid) or not isinstance(allow, bool):
+        raise ChatError(400, "bad_request", "id and allow (true/false) are required")
+    if not runner_state(d)["running"]:
+        raise ChatError(409, "already_answered", "That question is gone (the chat stopped).")
+    r = _runner_call(d, {"op": "permission", "id": pid, "allow": allow})
+    if not r.get("ok"):
+        raise ChatError(409, "already_answered", "That question was already answered.")
+    return {"ok": True}
+
+
+def stop(chat_id):
+    stop_runner(chat_dir(chat_id))
+    return {"ok": True}
+
+
+# ---------------------------------------------------------------------- events
+
+class EventIndex:
+    """Byte offsets of every 64th event per chat, so a long poll never rereads a whole history."""
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.idx = {}   # chat id -> (scanned_bytes, last_seq, [(seq, offset)])
+
+    def offset_before(self, d, after):
+        path = d / "events.jsonl"
+        with self.lock:
+            scanned, last, marks = self.idx.get(d.name, (0, 0, []))
+            try:
+                size = path.stat().st_size
+            except OSError:
+                return 0
+            if size < scanned:
+                scanned, last, marks = 0, 0, []
+            if size > scanned:
+                with open(path, "rb") as f:
+                    f.seek(scanned)
+                    pos = scanned
+                    for line in f:
+                        if not line.endswith(b"\n"):
+                            break
+                        try:
+                            seq = int(json.loads(line).get("seq", 0))
+                        except ValueError:
+                            seq = last
+                        if seq % 64 == 1 or not marks:
+                            marks.append((seq, pos))
+                        last = seq
+                        pos += len(line)
+                    scanned = pos
+                self.idx[d.name] = (scanned, last, marks)
+            best = 0
+            for seq, off in marks:
+                if seq <= after + 1:
+                    best = off
+                else:
+                    break
+            return best
+
+
+INDEX = EventIndex()
+
+
+def read_events(d, after, limit=EVENTS_PAGE):
+    out = []
+    path = d / "events.jsonl"
+    try:
+        with open(path, "rb") as f:
+            f.seek(INDEX.offset_before(d, after))
+            for line in f:
+                if not line.endswith(b"\n"):
+                    break  # being written right now
+                try:
+                    e = json.loads(line)
+                except ValueError:
+                    continue
+                if e.get("seq", 0) > after:
+                    out.append(e)
+                    if len(out) >= limit:
+                        break
+    except OSError:
+        pass
+    return out
+
+
+def read_partial(d):
+    try:
+        return json.loads((d / "partial.json").read_text())
+    except (OSError, ValueError):
+        return None
+
+
+def _stamp(d):
+    out = []
+    for name in ("events.jsonl", "partial.json"):
+        try:
+            st = (d / name).stat()
+            out.append((st.st_size, st.st_mtime_ns))
+        except OSError:
+            out.append(None)
+    return out
+
+
+def events(chat_id, after, wait, partial_seen=None):
+    """Events after `after`; with nothing new, waits up to `wait` s for an event or a change of the partial reply.
+    `partial_seen` is (n, length) of the partial reply the caller already has, or None for none."""
+    d = chat_dir(chat_id)
+    wait = max(0, min(MAX_WAIT, wait))
+    deadline = time.time() + wait
+    stamp = _stamp(d)
+    while True:
+        evs = read_events(d, after)
+        partial = read_partial(d)
+        now_seen = (partial.get("n"), len(partial.get("text") or "")) if partial else None
+        if evs or now_seen != partial_seen or time.time() >= deadline:
+            break
+        while time.time() < deadline and _stamp(d) == stamp:
+            time.sleep(0.1)
+        stamp = _stamp(d)
+    last = evs[-1]["seq"] if evs else after
+    meta = read_meta(d)
+    return {"events": evs, "last": last, "more": len(evs) >= EVENTS_PAGE, "partial": partial,
+            "chat": chat_summary(d, meta)}
+
+
+# ---------------------------------------------------------------------- files
+
+def _dir_bytes(p):
+    total = 0
+    for root, _, files in os.walk(p):
+        for f in files:
+            try:
+                total += os.lstat(os.path.join(root, f)).st_size
+            except OSError:
+                pass
+    return total
+
+
+def safe_name(name):
+    keep = "".join(c if c.isalnum() or c in "._- " else "_" for c in name).strip(" .")
+    return (keep or "file")[:120]
+
+
+def file_info(d, fid):
+    if not isinstance(fid, str) or not FILE_ID.fullmatch(fid):
+        return None
+    fd = d / "files" / fid
+    try:
+        names = [p for p in fd.iterdir() if p.is_file() and not p.is_symlink()]
+    except OSError:
+        return None
+    if len(names) != 1:
+        return None
+    p = names[0]
+    return {"fileId": fid, "name": p.name, "size": p.stat().st_size,
+            "mime": mimetypes.guess_type(p.name)[0] or "application/octet-stream"}
+
+
+def file_path(chat_id, fid):
+    d = chat_dir(chat_id)
+    f = file_info(d, fid)
+    if not f:
+        raise ChatError(404, "unknown_file", "unknown file")
+    return d / "files" / fid / f["name"], f
+
+
+def cleanup_uploads(d):
+    up = d / "uploads"
+    try:
+        for p in up.iterdir():
+            if time.time() - p.stat().st_mtime > STALE_UPLOAD:
+                p.unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
+def upload_chunk(chat_id, upload_id, name, offset, total, data):
+    """Appends one chunk. The phone picks upload_id (32 hex) and sends chunks in order; a chunk at the wrong
+    offset gets 409 with `received`, so a retry after a lost answer resumes instead of duplicating bytes."""
+    d = chat_dir(chat_id)
+    if not isinstance(upload_id, str) or not FILE_ID.fullmatch(upload_id):
+        raise ChatError(400, "bad_request", "upload: 32 lowercase hex characters")
+    if not isinstance(name, str) or not name.strip() or len(name) > 255:
+        raise ChatError(400, "bad_request", "name is required")
+    if not (isinstance(total, int) and 0 < total <= MAX_UPLOAD):
+        raise ChatError(413, "too_large", f"files can be at most {MAX_UPLOAD // (1024 * 1024)} MB")
+    if not (isinstance(offset, int) and 0 <= offset < total) or len(data) == 0 or offset + len(data) > total:
+        raise ChatError(400, "bad_request", "offset/total don't fit this chunk")
+    done = file_info(d, upload_id)
+    if done:
+        return {"received": done["size"], "done": True, "file": done}
+    up = d / "uploads"
+    up.mkdir(exist_ok=True)
+    part = up / f"{upload_id}.part"
+    have = part.stat().st_size if part.exists() else 0
+    if offset != have:
+        raise _wrong_offset(have)
+    if offset == 0:
+        cleanup_uploads(d)
+        if _dir_bytes(d) + total > MAX_CHAT_BYTES:
+            raise ChatError(507, "disk_full", "This chat holds too many files; delete it or start a new chat.")
+        if _dir_bytes(CHATS) + total > MAX_ALL_CHATS_BYTES:
+            raise ChatError(507, "disk_full", "Chats on this PC hold too many files; delete some chats.")
+        if shutil.disk_usage(d).free - total < MIN_FREE_BYTES:
+            raise ChatError(507, "disk_full", "The PC's disk is almost full.")
+    with open(part, "ab") as f:
+        f.write(data)
+    have += len(data)
+    if have < total:
+        return {"received": have, "done": False}
+    fd = d / "files" / upload_id
+    fd.mkdir(parents=True, exist_ok=True)
+    os.replace(part, fd / safe_name(name))
+    return {"received": have, "done": True, "file": file_info(d, upload_id)}
+
+
+def _wrong_offset(have):
+    e = ChatError(409, "wrong_offset", f"expected offset {have}")
+    e.received = have
+    return e

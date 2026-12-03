@@ -13,7 +13,7 @@ Traffic is encrypted by Tailscale (WireGuard). Every request passes these checks
    `Tailscale-User-Login` header that `tailscale serve` adds must match this machine's Tailscale
    owner (or a login in `RC_WEB_ALLOW`, comma-separated), case-insensitively. Otherwise **403**.
 2. **POSTs** need `X-Requested-With: claude-rc-web`, otherwise **400** `missing_header`, and a body
-   of at most 4096 bytes, otherwise **413** `too_large`.
+   of at most 4096 bytes (`POST /api/v1/upload`: 4 MiB), otherwise **413** `too_large`.
 3. **Signature.** Every `/api/v1/` request except `POST /api/v1/pair` must be signed by a paired
    device (below), otherwise **401** (or **429** `busy`).
 
@@ -104,7 +104,9 @@ One per subfolder of `~/repos` (or each `RC_WEB_ROOTS` entry), hidden folders ex
   "detail": "Connected · ~/repos/myproject",
   "autostart": true,
   "link": "https://claude.ai/code/session_…",
-  "screen": "…last 1500 characters of its terminal…"
+  "screen": "…last 1500 characters of its terminal…",
+  "mode": "rc",
+  "trusted": true
 }
 ```
 
@@ -115,6 +117,10 @@ One per subfolder of `~/repos` (or each `RC_WEB_ROOTS` entry), hidden folders ex
   conversation; once every conversation in the folder has ended or been archived it is the folder's Remote Control
   link (`https://claude.ai/code?environment=…`), which starts a new one.
 - `screen`: what's on its terminal now (empty when `down`).
+- `mode` (agent 1.2.0+): `rc` (Remote Control) or `app` (in-app chats, below; then `health` is `down`, `link`
+  `null`). A missing `mode` means `rc`.
+- `trusted` (1.2.0+): the user accepted Claude's folder trust question here (`hasTrustDialogAccepted` in
+  `~/.claude.json`, for the folder or a parent). In-app mode needs it.
 
 ### Defaults
 
@@ -127,9 +133,14 @@ the app never sets permission mode, model or effort.
 ### `GET /api/v1/info`
 
 ```json
-{"agentVersion": "1.0.0", "apiVersion": 1, "hostname": "mypc",
- "defaults": {"model": "Claude's default", "effort": "default"}, "user": "Me"}
+{"agentVersion": "1.2.0", "apiVersion": 1, "hostname": "mypc",
+ "defaults": {"model": "Claude's default", "effort": "default"}, "user": "Me",
+ "features": ["chat"], "capabilities": {"ffmpeg": true, "whisper": false}}
 ```
+
+`features` (1.2.0+) lists optional parts of the API; a client hides in-app chat unless it holds `chat`.
+`capabilities`: what the PC adds to audio/video attachments (`ffmpeg`: frames and 16 kHz audio; `whisper`:
+a transcript, when `whisper-cli`/`whisper-cpp` and `WHISPER_MODEL` exist).
 
 `agentVersion` is `dev` when run from a checkout without a valid `VERSION`. `user` is the
 `Tailscale-User-Name` header (may be `null`). A client should refuse an `apiVersion` it doesn't know.
@@ -244,6 +255,122 @@ seconds after answering. Remote Control sessions keep running.
 
 `updated: false` when already on the newest. **502** `update_failed` when it can't download or
 verify (nothing changes); **409** `busy` while another update runs.
+
+## In-app chats (agent 1.2.0+, feature `chat`)
+
+A folder runs either Remote Control (`mode: rc`, the Claude apps drive it) or in-app chats (`mode: app`: this
+app chats with Claude Code directly), never both. In-app, the agent runs a headless Claude Code
+(`claude -p`, stream-json) per chat in its own process (`rc-web/chat_runner.py`, in a systemd user scope), so a
+chat keeps going while the agent restarts or updates, and its history lives on the PC
+(`~/.cache/claude-rc/chats/<id>/`). Claude's permission questions come to the app (Allow once / Deny); permission
+mode, model and effort stay whatever the user's Claude settings say.
+
+### `POST /api/v1/mode`
+
+```json
+{"folder": "myproject", "mode": "app"}
+```
+
+- `app`: stops Remote Control (`claude-rc start` then refuses this folder with exit code 4) and marks the folder
+  in-app. Needs `trusted`, otherwise **409** `not_trusted`.
+- `rc`: stops the folder's chats, unmarks it, and starts Remote Control, which continues the newest conversation
+  (the in-app one), so switching keeps the conversation.
+
+Response **200**: `{"code": <claude-rc exit code>, "output": "…", "status": <folder status>}`. **400**
+`unknown_folder` / `bad_request`.
+
+### `GET /api/v1/chats?folder=myproject`
+
+`{"chats": [<chat>…]}`, newest first (all folders without `folder`). A chat:
+
+```json
+{"id": "0123456789abcdef", "folder": "myproject", "title": "first words of the first message",
+ "created": 1700000000, "updated": 1700000100, "continued": true, "running": true, "busy": false}
+```
+
+`continued`: it carries on a conversation that existed before (e.g. the Remote Control one). `running`: its
+runner is up (it sleeps after 20 idle minutes and wakes with the next message, same conversation). `busy`:
+Claude is working on a turn.
+
+### `POST /api/v1/chat/start`
+
+`{"folder": "myproject", "new": false}` → **200** `{"chat": <chat>}` with its runner started. Without `new`, the
+folder's newest chat; the very first chat in a folder continues the folder's newest Claude conversation.
+`"new": true` always starts a new conversation. **409** `not_in_app`; **429** `too_many_chats` (4 running).
+
+### `POST /api/v1/chat/send`
+
+```json
+{"chat": "0123456789abcdef", "id": "<client message id>", "text": "Hi, hello, can you hear me?",
+ "voice": true, "files": ["<fileId>"]}
+```
+
+- `id`: 8–64 of `[A-Za-z0-9_-]`, made by the phone once per message. Sending the same `id` again (a retry after
+  a lost answer) is a no-op answered `{"ok": true, "duplicate": true}`.
+- `voice`: the user is speaking (driving). The agent starts the message for Claude with a mode line asking for
+  `<spoken>one or two short plain sentences</spoken>` first, details after; `false` asks for a normal typed
+  answer. It's per message, so a chat can switch between speaking and typing at any time.
+- `files`: up to 10 uploaded file ids. Images (PNG, JPEG, GIF, WebP up to 3.75 MB) go to Claude inline; every
+  file is also named by its path on the PC, so Claude opens or processes it with its tools like a file dropped
+  into the CLI. With ffmpeg / whisper.cpp on the PC, audio and video also get frames and a transcript.
+- `text` at most 100 000 characters; empty only with files.
+
+**200** `{"ok": true, "duplicate": false, "seq": 12}`. Messages sent while Claude works are queued in order.
+**400** `bad_request` / `unknown_file`, **409** `not_in_app`, **429** `too_many_chats`, **503** `runner_failed`,
+**507** `chat_full` (50 MB of history: start a new chat).
+
+### `GET /api/v1/chat/events?chat=<id>&after=<seq>&wait=<s>[&pn=<n>&pl=<len>]`
+
+The chat's events with `seq` > `after` (at most 500; `more: true` when there are more). With nothing new it
+waits up to `wait` seconds (0–25) for an event, or for the reply being typed to change (`pn`/`pl`: the `n` and
+text length of the `partial` the caller already shows).
+
+```json
+{"events": [<event>…], "last": 14, "more": false,
+ "partial": {"n": 3, "text": "Claude's reply so far"}, "chat": <chat>}
+```
+
+Every event has `seq`, `t` (Unix time, fractional) and `type`:
+
+| `type` | Fields | Means |
+| --- | --- | --- |
+| `user` | `id`, `text`, `voice`, `files` [{`fileId`, `name`, `size`, `mime`}] | a message the agent accepted |
+| `assistant` | `text` | a finished block of Claude's reply (may hold `<spoken>…</spoken>`) |
+| `tool` | `id`, `name`, `summary` | Claude used a tool (`summary`: one line, e.g. `Bash: npm test`) |
+| `tool_done` | `id`, `error` | that tool finished |
+| `permission` | `id`, `tool`, `summary`, `detail` | Claude asks to use a tool; answer with `chat/permission` |
+| `permission_answer` | `id`, `allow`, `auto`? | answered (`auto`: denied because the turn was stopped) |
+| `file` | `fileId`, `name`, `size`, `mime`, `caption` | Claude shared a file; download with `GET /api/v1/file` |
+| `turn_end` | `ok`, `interrupted`, `error`? | Claude finished (or was stopped, or failed) |
+| `status` | `state`: `ready`, `starting`, `idle`, `asleep`, `stopped` | the runner or Claude started or stopped |
+
+Unknown types and fields: ignore. History is kept until the chat is deleted.
+
+### `POST /api/v1/chat/interrupt`, `/stop`, `/delete`
+
+`{"chat": "<id>"}`. `interrupt` stops the current turn (and queued messages; open permission questions are
+denied); Claude keeps the conversation. `stop` ends the runner (the next message starts it again). `delete`
+removes the chat and its files from the PC. **200** `{"ok": true}`.
+
+### `POST /api/v1/chat/permission`
+
+`{"chat": "<id>", "id": "<permission id>", "allow": true}`: Allow once (`true`) or Deny. The first answer wins
+(from any phone); later ones get **409** `already_answered`.
+
+### `POST /api/v1/upload?chat=<id>&upload=<uploadId>&name=<name>&offset=<n>&total=<bytes>`
+
+The raw bytes of one chunk (`Content-Type: application/octet-stream`, at most 4 MiB, signed like any body).
+`upload` is 32 lowercase hex characters the phone picks per file; it becomes the `fileId`. Chunks go in order:
+**200** `{"received": <bytes so far>, "done": false}`, and for the last one
+`{"received": …, "done": true, "file": {"fileId", "name", "size", "mime"}}`. A chunk at an offset other than
+`received` gets **409** `wrong_offset` with `received`, so a phone resumes after a lost answer without
+duplicating bytes; a finished upload answers `done` again. Files up to 200 MB; **413** `too_large`,
+**507** `disk_full` (2 GB per chat, 10 GB for all chats, or under 1 GB free on the disk).
+
+### `GET /api/v1/file?chat=<id>&file=<fileId>`
+
+The file's bytes, with its `Content-Type` and `Content-Disposition`. Honours `Range: bytes=…` (**206**, or
+**416** outside the file). **404** `unknown_file`.
 
 ## No web page
 

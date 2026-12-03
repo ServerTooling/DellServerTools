@@ -41,6 +41,11 @@ os.environ.update({
     "XDG_CACHE_HOME": str(HOME / ".cache"),
     "XDG_CONFIG_HOME": str(HOME / ".config"),
     "XDG_DATA_HOME": str(HOME / ".local" / "share"),
+    # In-app chats run the scripted stand-in for Claude, without systemd scopes.
+    "CLAUDE_BIN": str(AGENT / "tests" / "fake_claude.py"),
+    "FAKE_CLAUDE_LOG": str(TMP / "fake-claude.log"),
+    "CHAT_NO_SCOPE": "1",
+    "CHAT_INTERRUPT_GRACE": "3",
 })
 sys.path.insert(0, str(AGENT / "rc-web"))
 
@@ -90,8 +95,8 @@ class Running:
                 return e.code, _decode(e.read())
 
     def signed(self, method, path, body=None, device="Pixel-test", secret=None, ts=None, nonce=None, headers=None,
-               sign_path=None):
-        data = json.dumps(body).encode() if body is not None else b""
+               sign_path=None, raw=None):
+        data = raw if raw is not None else (json.dumps(body).encode() if body is not None else b"")
         ts = str(int(time.time()) if ts is None else ts)
         nonce = nonce or secrets.token_hex(16)
         sig = devices.signature(secret, method, sign_path or path, ts, nonce, data)

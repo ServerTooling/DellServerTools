@@ -1,0 +1,203 @@
+#!/usr/bin/env python3
+"""Stands in for `claude -p --input-format stream-json --output-format stream-json` in tests and CI.
+
+It speaks the same stream-json lines Claude Code does (system init, stream_event deltas, assistant, user
+tool_result, result), starts the MCP server from --mcp-config like Claude does, and answers with scripted replies,
+so every part of the agent and the app can be tested end to end without an Anthropic account.
+
+What it does with a user message (the text after the agent's mode line):
+  * FAKE_CLAUDE_REPLIES (JSON file {"substring": "reply"}): the first matching reply, else
+  * "permission"  asks approve for Bash `ls`, then says whether it was allowed;
+  * "share"       writes report.txt in the folder and calls share_file;
+  * "slow"        streams for ~10 s, stopping early on an interrupt control_request;
+  * "crash"       exits in the middle of the turn;
+  * otherwise: in voice mode "<spoken>Yes, I can hear you.</spoken> You said: …", typed "You said: …".
+Every argv and stdin message goes to FAKE_CLAUDE_LOG (JSON lines), when set.
+"""
+import json
+import os
+import subprocess
+import sys
+import threading
+import time
+import uuid
+
+LOG = os.environ.get("FAKE_CLAUDE_LOG")
+out_lock = threading.Lock()
+interrupt = threading.Event()
+
+
+def log(kind, data):
+    if LOG:
+        with open(LOG, "a") as f:
+            f.write(json.dumps({"kind": kind, "data": data, "pid": os.getpid()}) + "\n")
+
+
+def emit(obj):
+    with out_lock:
+        sys.stdout.write(json.dumps(obj) + "\n")
+        sys.stdout.flush()
+
+
+def arg(name):
+    a = sys.argv
+    return a[a.index(name) + 1] if name in a else None
+
+
+class Mcp:
+    def __init__(self, config):
+        server = next(iter(json.loads(config)["mcpServers"].values()))
+        self.p = subprocess.Popen([server["command"], *server.get("args", [])], stdin=subprocess.PIPE,
+                                  stdout=subprocess.PIPE, text=True)
+        self.n = 0
+        self.call("initialize", {"protocolVersion": "2025-06-18", "capabilities": {},
+                                 "clientInfo": {"name": "fake-claude", "version": "0"}})
+        self.p.stdin.write(json.dumps({"jsonrpc": "2.0", "method": "notifications/initialized"}) + "\n")
+        self.p.stdin.flush()
+
+    def call(self, method, params):
+        self.n += 1
+        self.p.stdin.write(json.dumps({"jsonrpc": "2.0", "id": self.n, "method": method, "params": params}) + "\n")
+        self.p.stdin.flush()
+        while True:
+            resp = json.loads(self.p.stdout.readline())
+            if resp.get("id") == self.n:
+                return resp
+
+    def tool(self, name, args):
+        r = self.call("tools/call", {"name": name, "arguments": args})["result"]
+        return r["content"][0]["text"]
+
+
+def user_text(content):
+    if isinstance(content, str):
+        return content, 0
+    texts = [b.get("text", "") for b in content if b.get("type") == "text"]
+    images = sum(1 for b in content if b.get("type") == "image")
+    return "\n".join(texts), images
+
+
+def reply_text(say, sid):
+    msg_id = "msg_" + uuid.uuid4().hex[:12]
+    emit({"type": "stream_event", "session_id": sid, "parent_tool_use_id": None,
+          "event": {"type": "message_start", "message": {"id": msg_id}}})
+    emit({"type": "stream_event", "session_id": sid, "parent_tool_use_id": None,
+          "event": {"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}}})
+    for word in say.split(" "):
+        emit({"type": "stream_event", "session_id": sid, "parent_tool_use_id": None,
+              "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": word + " "}}})
+    emit({"type": "assistant", "session_id": sid, "parent_tool_use_id": None,
+          "message": {"id": msg_id, "role": "assistant", "content": [{"type": "text", "text": say}]}})
+
+
+def tool_use(name, inp, sid, result="ok", error=False):
+    tid = "toolu_" + uuid.uuid4().hex[:12]
+    emit({"type": "assistant", "session_id": sid, "parent_tool_use_id": None,
+          "message": {"id": "msg_" + tid, "role": "assistant",
+                      "content": [{"type": "tool_use", "id": tid, "name": name, "input": inp}]}})
+    emit({"type": "user", "session_id": sid, "parent_tool_use_id": None,
+          "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": tid, "content": result,
+                                                    "is_error": error}]}})
+
+
+def result(sid, ok=True, text=""):
+    emit({"type": "result", "subtype": "success" if ok else "error_during_execution", "is_error": not ok,
+          "result": text, "session_id": sid})
+
+
+def main():
+    log("argv", sys.argv[1:])
+    sid = arg("--session-id") or arg("--resume") or str(uuid.uuid4())
+    mcp_config = arg("--mcp-config")
+    replies = {}
+    if os.environ.get("FAKE_CLAUDE_REPLIES"):
+        with open(os.environ["FAKE_CLAUDE_REPLIES"]) as f:
+            replies = json.load(f)
+    mcp = None
+    queue = []
+    cv = threading.Condition()
+
+    def read_stdin():
+        for line in sys.stdin:
+            msg = json.loads(line)
+            log("stdin", msg)
+            if msg.get("type") == "control_request":
+                if msg["request"].get("subtype") == "interrupt":
+                    interrupt.set()
+                emit({"type": "control_response",
+                      "response": {"subtype": "success", "request_id": msg.get("request_id")}})
+                continue
+            with cv:
+                queue.append(msg)
+                cv.notify()
+        with cv:
+            queue.append(None)
+            cv.notify()
+
+    threading.Thread(target=read_stdin, daemon=True).start()
+    first = True
+    while True:
+        with cv:
+            while not queue:
+                cv.wait()
+            msg = queue.pop(0)
+        if msg is None:
+            return 0
+        if first:
+            emit({"type": "system", "subtype": "init", "session_id": sid, "cwd": os.getcwd(), "tools": []})
+            first = False
+        interrupt.clear()
+        text, images = user_text(msg["message"]["content"])
+        voice = text.startswith("[Voice mode")
+        said = text.split("\n\n", 1)[1] if "\n\n" in text else text
+        said_first = said.split("\n")[0]
+        match = next((r for k, r in replies.items() if k.lower() in said.lower()), None)
+        if match is not None:
+            reply_text(match, sid)
+            result(sid, True, match)
+        elif "permission" in said_first.lower():
+            mcp = mcp or Mcp(mcp_config)
+            answer = json.loads(mcp.tool("approve", {"tool_name": "Bash", "input": {"command": "ls"},
+                                                     "tool_use_id": "toolu_x"}))
+            if answer["behavior"] == "allow":
+                tool_use("Bash", {"command": "ls"}, sid, "README.md")
+                say = "Allowed, I ran ls."
+            else:
+                say = "Denied, I did not run it."
+            reply_text(("<spoken>%s</spoken> Details follow." % say) if voice else say, sid)
+            result(sid, True, say)
+        elif "share" in said_first.lower():
+            mcp = mcp or Mcp(mcp_config)
+            with open("report.txt", "w") as f:
+                f.write("fake report\n")
+            out = mcp.tool("share_file", {"path": "report.txt", "caption": "The report"})
+            reply_text(out, sid)
+            result(sid, True, out)
+        elif "slow" in said_first.lower():
+            emit({"type": "stream_event", "session_id": sid, "parent_tool_use_id": None,
+                  "event": {"type": "content_block_start", "index": 0, "content_block": {"type": "text"}}})
+            for i in range(100):
+                if interrupt.wait(0.1):
+                    break
+                emit({"type": "stream_event", "session_id": sid, "parent_tool_use_id": None,
+                      "event": {"type": "content_block_delta", "index": 0,
+                                "delta": {"type": "text_delta", "text": f"part{i} "}}})
+            if interrupt.is_set():
+                result(sid, False, "interrupted")
+            else:
+                reply_text("Done slowly.", sid)
+                result(sid, True, "Done slowly.")
+        elif "crash" in said_first.lower():
+            emit({"type": "stream_event", "session_id": sid, "parent_tool_use_id": None,
+                  "event": {"type": "content_block_start", "index": 0, "content_block": {"type": "text"}}})
+            sys.stdout.flush()
+            os._exit(3)
+        else:
+            extra = f" ({images} image{'s' if images != 1 else ''})" if images else ""
+            say = f"You said: {said_first}{extra}"
+            reply_text(f"<spoken>Yes, I can hear you.</spoken> {say}" if voice else say, sid)
+            result(sid, True, say)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
