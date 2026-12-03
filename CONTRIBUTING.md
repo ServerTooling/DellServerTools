@@ -135,6 +135,7 @@ root to scan everything), but not names, so read your diff and your commit
 messages before pushing.
 
 ## Security
+
 - Credentials in the app are optional and, when saved, encrypted with the
   Android Keystore. Don't add code that logs them or weakens that.
 - The iDRAC6 needs legacy TLS/SSH algorithms; those are enabled **only** for
