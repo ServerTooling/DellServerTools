@@ -45,7 +45,10 @@ SKIP_ROLES=go,helm templates/build.sh ubuntu-latest /tmp/out    # local image bu
   `cache.max_gb`, clearing); only folders with no running runner of that owner are emptied.
 - `internal/logship`: optional log shipping to Grafana Loki (the service journal plus `gh-runner` in each
   running runner), read with journal cursors; anything token-like is masked before it leaves the host.
-- `internal/update`: self-update (ed25519-signed SHA256SUMS, atomic swap, health-checked rollback).
+- `internal/update`: self-update (signed SHA256SUMS, atomic swap, health-checked rollback). Releases and images
+  are signed with the Android app's RSA release key by `scripts/sign-release.sh`; builds embed its public half
+  from `packaging/update-key.pub` (ed25519 keys are still accepted). That key also signs the app, so a leak
+  of it affects both; never commit key material, only the public file.
 - `internal/config`: YAML with validation and forward migration (`version`); also moves configs naming
   the old `ServerTooling/proxmox-github-runners` repo to `ServerTooling/DellServerTools`.
 

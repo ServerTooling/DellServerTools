@@ -236,7 +236,9 @@ GitHub's API rate limit runs out, the tag list comes from git (`<repo>.git/info/
 ### Moving from proxmox-github-runners
 
 Hosts installed from `ServerTooling/proxmox-github-runners` pick up a last release there, built from
-this code. On start it rewrites `update.repo` and `images.repo` in `/etc/pve-runners/config.yaml` from
+this code and signed with that repository's old ed25519 key, which their binaries trust. That binary
+carries the Android app's public key (`packaging/update-key.pub`), so from then on hosts only accept
+releases and images signed with the app's key. On start it rewrites `update.repo` and `images.repo` in `/etc/pve-runners/config.yaml` from
 the old repository to `ServerTooling/DellServerTools` (keeping `config.yaml.bak`) and updates from here
 from then on. Templates and cached images made from the old `template-…` releases keep being used and
 pruned as before; the next weekly image build replaces them. A pool pinned to an old
@@ -247,17 +249,19 @@ pruned as before; the next weekly image build replaces them. A pool pinned to an
 The workflows live at the repository root: `.github/workflows/pve-runners.yml` (tests, on changes
 under `pve-runners/`), `pve-runners-release.yml` and `pve-runners-templates.yml`. Every push to `main`
 that touches `pve-runners/` publishes `pve-runners-build-<n>`; a `pve-runners-v<x.y.z>` tag publishes a
-stable release. None is ever marked "latest" (that is the Android app's). One repository secret is
-required, `UPDATE_SIGNING_KEY`, an ed25519 private key in PEM; it must be the same key the hosts'
-binaries were built with:
+stable release. None is ever marked "latest" (that is the Android app's).
 
-```sh
-openssl genpkey -algorithm ed25519 -out signing.pem   # paste the file's contents into the secret
-```
+Releases and images are signed with the **Android app's release key**: the `ANDROID_KEYSTORE_BASE64`,
+`ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` and `ANDROID_KEY_PASSWORD` secrets the app's release
+workflow already uses, so pve-runners needs no secret of its own. `scripts/sign-release.sh` exports the key
+from the keystore into a private temp folder, signs `SHA256SUMS` (RSA PKCS#1 v1.5 over SHA-256, written
+base64 to `SHA256SUMS.sig`) and removes the key files. Builds embed the public half from
+`packaging/update-key.pub`; signing refuses when the keystore's public key differs from that file, so a
+swapped secret can't silently change what hosts trust. Hosts accept that RSA key or an ed25519 key.
 
-Keep `signing.pem` offline or delete it after adding the secret. Rotating the key requires
-reinstalling hosts with `install.sh`, because hosts trust the key their running binary was built
-with.
+The same key signs app updates and pve-runners updates and images, so a leak of it affects both.
+Rotating it requires reinstalling hosts with `install.sh` (they trust the key their running binary
+was built with) as well as reinstalling the app.
 
 Before anything is published, `scripts/privacy-scan.sh` checks the source and the release files for
 private IP addresses, home hostnames, emails and credentials. This repository is public; use

@@ -74,7 +74,7 @@ type Manager struct {
 	Repo      string // owner/name publishing the images
 	APIBase   string
 	HTTP      *http.Client
-	PublicKey string // base64 DER ed25519, the same key that signs tool updates
+	PublicKey string // base64 DER (ed25519 or RSA), the same key that signs tool updates
 	GOARCH    string
 
 	Host         *pve.Host

@@ -1,14 +1,16 @@
 // Package update keeps the installed binary current with this repo's releases.
 //
 // Flow: find the newest release on the configured channel, download the binary for this arch plus
-// SHA256SUMS and its ed25519 signature, verify both against the public key compiled into the running
+// SHA256SUMS and its signature (ed25519, or RSA as signed with the Android app's key), verify both against the public key compiled into the running
 // binary, swap the binary atomically (keeping the old one as .prev), and restart. A verifier started
 // from the old binary checks that the new one reported healthy in time and rolls back if not.
 package update
 
 import (
 	"context"
+	"crypto"
 	"crypto/ed25519"
+	"crypto/rsa"
 	"crypto/sha256"
 	"crypto/x509"
 	"encoding/base64"
@@ -93,8 +95,12 @@ type Updater struct {
 	Now       func() time.Time
 }
 
-// ParsePublicKey decodes the base64 DER (SPKI) ed25519 key produced by `openssl pkey -pubout -outform DER`.
-func ParsePublicKey(b64 string) (ed25519.PublicKey, error) {
+// MinRSABits is the smallest RSA update key accepted; shorter keys are forgeable in practice.
+const MinRSABits = 2048
+
+// ParsePublicKey decodes a base64 DER (SPKI) key as `openssl pkey -pubout -outform DER` writes it:
+// ed25519, or RSA of at least MinRSABits (the Android app's release key, which signs releases now).
+func ParsePublicKey(b64 string) (crypto.PublicKey, error) {
 	if b64 == "" {
 		return nil, errors.New("this build has no update signing key; self-update is disabled")
 	}
@@ -106,11 +112,16 @@ func ParsePublicKey(b64 string) (ed25519.PublicKey, error) {
 	if err != nil {
 		return nil, fmt.Errorf("update key: %w", err)
 	}
-	ek, ok := k.(ed25519.PublicKey)
-	if !ok {
-		return nil, errors.New("update key is not ed25519")
+	switch k := k.(type) {
+	case ed25519.PublicKey:
+		return k, nil
+	case *rsa.PublicKey:
+		if k.N.BitLen() < MinRSABits {
+			return nil, fmt.Errorf("update key: RSA key of %d bits is shorter than %d", k.N.BitLen(), MinRSABits)
+		}
+		return k, nil
 	}
-	return ek, nil
+	return nil, errors.New("update key is neither ed25519 nor RSA")
 }
 
 func (u *Updater) get(ctx context.Context, url string, limit int64) ([]byte, error) {
@@ -337,14 +348,27 @@ func (u *Updater) Download(ctx context.Context, r *Release) ([]byte, error) {
 	return bin, nil
 }
 
-// VerifySums checks the base64 ed25519 signature over a SHA256SUMS file. Tool updates and template
-// images share the key, so a host trusts exactly what this repo's CI signed.
-func VerifySums(key ed25519.PublicKey, sums, sig []byte) error {
+// VerifySums checks the base64 signature over a SHA256SUMS file: ed25519, or RSA PKCS#1 v1.5 over
+// SHA-256 (what `openssl dgst -sha256 -sign` writes). Tool updates and template images share the key,
+// so a host trusts exactly what this repo's CI signed.
+func VerifySums(key crypto.PublicKey, sums, sig []byte) error {
+	bad := errors.New("SHA256SUMS signature does not verify")
 	b, err := base64.StdEncoding.DecodeString(strings.TrimSpace(string(sig)))
-	if err != nil || !ed25519.Verify(key, sums, b) {
-		return errors.New("SHA256SUMS signature does not verify")
+	if err != nil {
+		return bad
 	}
-	return nil
+	switch k := key.(type) {
+	case ed25519.PublicKey:
+		if ed25519.Verify(k, sums, b) {
+			return nil
+		}
+	case *rsa.PublicKey:
+		h := sha256.Sum256(sums)
+		if rsa.VerifyPKCS1v15(k, crypto.SHA256, h[:], b) == nil {
+			return nil
+		}
+	}
+	return bad
 }
 
 // SumFor returns the hex SHA-256 listed for name in a SHA256SUMS file, or "".

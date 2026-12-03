@@ -2,8 +2,12 @@ package update
 
 import (
 	"context"
+	"crypto"
+	"crypto/ecdsa"
 	"crypto/ed25519"
+	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/rsa"
 	"crypto/sha256"
 	"crypto/x509"
 	"encoding/base64"
@@ -21,8 +25,7 @@ import (
 
 type fixture struct {
 	srv     *httptest.Server
-	priv    ed25519.PrivateKey
-	pubB64  string
+	key     testKey
 	files   map[string][]byte
 	rels    []Release
 	limited bool   // the API answers 403, as when GitHub's rate limit runs out
@@ -33,9 +36,7 @@ type fixture struct {
 
 func newFixture(t *testing.T) *fixture {
 	t.Helper()
-	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
-	der, _ := x509.MarshalPKIXPublicKey(pub)
-	f := &fixture{priv: priv, pubB64: base64.StdEncoding.EncodeToString(der), files: map[string][]byte{}}
+	f := &fixture{key: ed25519Key(t), files: map[string][]byte{}}
 	f.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/example/repo.git/info/refs" && r.URL.Query().Get("service") == "git-upload-pack" {
 			_, _ = w.Write([]byte(f.refs))
@@ -64,7 +65,7 @@ func newFixture(t *testing.T) *fixture {
 	bin := filepath.Join(dir, "pve-runners")
 	_ = os.WriteFile(bin, []byte("old-binary"), 0o755)
 	f.updater = &Updater{Repo: "example/repo", APIBase: f.srv.URL, WebBase: f.srv.URL, HTTP: f.srv.Client(), Channel: "edge",
-		Version: "pve-runners-build-1", GOARCH: "amd64", PublicKey: f.pubB64, BinPath: bin, StateDir: filepath.Join(dir, "state"),
+		Version: "pve-runners-build-1", GOARCH: "amd64", PublicKey: f.key.pub, BinPath: bin, StateDir: filepath.Join(dir, "state"),
 		Now: func() time.Time { return time.Unix(1700000000, 0) },
 		Exec: func(_ context.Context, name string, args ...string) error {
 			f.cmds = append(f.cmds, name+" "+strings.Join(args, " "))
@@ -73,11 +74,48 @@ func newFixture(t *testing.T) *fixture {
 	return f
 }
 
+// testKey is a signing key as a release workflow would use it, with its public half as hosts embed it.
+type testKey struct {
+	pub  string // base64 DER SPKI
+	sign func([]byte) []byte
+}
+
+func ed25519Key(t *testing.T) testKey {
+	t.Helper()
+	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
+	der, _ := x509.MarshalPKIXPublicKey(pub)
+	return testKey{base64.StdEncoding.EncodeToString(der), func(b []byte) []byte { return ed25519.Sign(priv, b) }}
+}
+
+// rsaKey signs like `openssl dgst -sha256 -sign`: PKCS#1 v1.5 over SHA-256.
+func rsaKey(t *testing.T, bits int) testKey {
+	t.Helper()
+	k, err := rsa.GenerateKey(rand.Reader, bits)
+	if err != nil {
+		t.Fatal(err)
+	}
+	der, _ := x509.MarshalPKIXPublicKey(&k.PublicKey)
+	return testKey{base64.StdEncoding.EncodeToString(der), func(b []byte) []byte {
+		h := sha256.Sum256(b)
+		sig, err := rsa.SignPKCS1v15(rand.Reader, k, crypto.SHA256, h[:])
+		if err != nil {
+			t.Fatal(err)
+		}
+		return sig
+	}}
+}
+
+// useKey signs later releases with k and makes the updater trust k.
+func (f *fixture) useKey(k testKey) {
+	f.key = k
+	f.updater.PublicKey = k.pub
+}
+
 // publish adds a release with a correctly signed binary (or a tampered one).
 func (f *fixture) publish(tag string, at int64, bin string, tamper bool) {
 	sum := sha256.Sum256([]byte(bin))
 	sums := fmt.Sprintf("%s  pve-runners-linux-amd64\n", hex.EncodeToString(sum[:]))
-	sig := ed25519.Sign(f.priv, []byte(sums))
+	sig := f.key.sign([]byte(sums))
 	served := bin
 	if tamper {
 		served = bin + "evil"
@@ -206,13 +244,91 @@ func TestDownloadRejectsTamperingAndWrongKey(t *testing.T) {
 		t.Fatalf("tampered binary: %v", err)
 	}
 	other := newFixture(t)
-	f.updater.PublicKey = other.pubB64
+	f.updater.PublicKey = other.key.pub
 	if _, err := f.updater.Download(ctx, r); err == nil || !strings.Contains(err.Error(), "signature") {
 		t.Fatalf("wrong key: %v", err)
 	}
 	f.updater.PublicKey = ""
 	if _, err := f.updater.Download(ctx, r); err == nil {
 		t.Fatal("no key must refuse")
+	}
+}
+
+func TestRSASignedUpdateVerifiesAndInstalls(t *testing.T) {
+	f := newFixture(t)
+	f.useKey(rsaKey(t, 2048))
+	f.publish("pve-runners-build-2", 100, "new-binary", false)
+	ctx := context.Background()
+	r, _ := f.updater.Latest(ctx)
+	bin, err := f.updater.Download(ctx, r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.updater.Install(ctx, r.Tag, bin); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(f.updater.BinPath); string(b) != "new-binary" {
+		t.Fatal("binary not swapped")
+	}
+}
+
+func TestRSADownloadRefusesTamperingWrongKeyAndKeyTypeMix(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	f.useKey(rsaKey(t, 2048))
+	f.publish("pve-runners-build-2", 100, "good", true)
+	r, _ := f.updater.Latest(ctx)
+	if _, err := f.updater.Download(ctx, r); err == nil || !strings.Contains(err.Error(), "checksum mismatch") {
+		t.Fatalf("tampered binary: %v", err)
+	}
+
+	f = newFixture(t)
+	f.useKey(rsaKey(t, 2048))
+	f.publish("pve-runners-build-2", 100, "good", false)
+	r, _ = f.updater.Latest(ctx)
+	for name, pub := range map[string]string{
+		"wrong RSA key":                     rsaKey(t, 2048).pub,
+		"RSA signature against ed25519 key": ed25519Key(t).pub,
+	} {
+		f.updater.PublicKey = pub
+		if _, err := f.updater.Download(ctx, r); err == nil || !strings.Contains(err.Error(), "signature") {
+			t.Fatalf("%s: %v", name, err)
+		}
+	}
+
+	// And the other way round: an ed25519-signed release against an RSA key.
+	g := newFixture(t)
+	g.publish("pve-runners-build-2", 100, "good", false)
+	g.updater.PublicKey = rsaKey(t, 2048).pub
+	r, _ = g.updater.Latest(ctx)
+	if _, err := g.updater.Download(ctx, r); err == nil || !strings.Contains(err.Error(), "signature") {
+		t.Fatalf("ed25519 signature against RSA key: %v", err)
+	}
+}
+
+func TestParsePublicKey(t *testing.T) {
+	if k, err := ParsePublicKey(ed25519Key(t).pub); err != nil {
+		t.Fatalf("ed25519: %v", err)
+	} else if _, ok := k.(ed25519.PublicKey); !ok {
+		t.Fatalf("ed25519 parsed as %T", k)
+	}
+	if k, err := ParsePublicKey(" " + rsaKey(t, 2048).pub + "\n"); err != nil {
+		t.Fatalf("RSA: %v", err)
+	} else if _, ok := k.(*rsa.PublicKey); !ok {
+		t.Fatalf("RSA parsed as %T", k)
+	}
+	ec, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	ecDER, _ := x509.MarshalPKIXPublicKey(&ec.PublicKey)
+	for name, tc := range map[string]struct{ in, want string }{
+		"empty":         {"", "no update signing key"},
+		"not base64":    {"%%%", "update key"},
+		"not a key":     {base64.StdEncoding.EncodeToString([]byte("nope")), "update key"},
+		"short RSA key": {rsaKey(t, 1024).pub, "shorter than 2048"},
+		"ECDSA key":     {base64.StdEncoding.EncodeToString(ecDER), "neither ed25519 nor RSA"},
+	} {
+		if _, err := ParsePublicKey(tc.in); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: %v, want %q", name, err, tc.want)
+		}
 	}
 }
 
@@ -266,5 +382,20 @@ func TestInstallConfirmAndRollback(t *testing.T) {
 	u.Version = "pve-runners-build-1"
 	if r, _ := u.Latest(ctx); r != nil {
 		t.Fatalf("a rolled-back build must be skipped, got %+v", r)
+	}
+}
+
+// The committed release key is what every build embeds; it must stay a key hosts accept.
+func TestCommittedReleaseKeyParses(t *testing.T) {
+	b, err := os.ReadFile("../../packaging/update-key.pub")
+	if err != nil {
+		t.Fatal(err)
+	}
+	k, err := ParsePublicKey(string(b))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := k.(*rsa.PublicKey); !ok {
+		t.Fatalf("committed key is %T, want the app's RSA key", k)
 	}
 }

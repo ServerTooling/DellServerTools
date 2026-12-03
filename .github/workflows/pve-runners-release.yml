@@ -4,8 +4,9 @@ name: pve-runners release
 # installed hosts pick up on the edge channel. Pushing a pve-runners-v<x.y.z> tag publishes a stable
 # release. Neither is ever marked "latest": that is the Android app's release (release.yml), which
 # its in-app updater finds through releases/latest. Hosts list the releases and keep only
-# pve-runners-* tags, and verify the signature on SHA256SUMS before installing, so the signing key
-# secret is required.
+# pve-runners-* tags, and verify the signature on SHA256SUMS before installing. It is signed with the
+# Android app's release key (the keystore secrets release.yml uses); builds embed its public half from
+# pve-runners/packaging/update-key.pub, and signing refuses if the keystore doesn't match that file.
 on:
   push:
     branches: [main]
@@ -33,7 +34,10 @@ jobs:
       run:
         working-directory: pve-runners
     env:
-      UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+      ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+      ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+      ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+      ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
       GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
@@ -47,12 +51,10 @@ jobs:
         run: scripts/privacy-scan.sh
 
       - name: Check signing key
+        # Before any build: the keystore's public key must be the committed one hosts will trust.
         run: |
-          if [ -z "$UPDATE_SIGNING_KEY" ]; then
-            echo "::error::Repository secret UPDATE_SIGNING_KEY is missing; see pve-runners/README.md > Releases. Nothing was published."
-            exit 1
-          fi
-          echo "PUBKEY=$(go run ./tools/sign pubkey)" >> "$GITHUB_ENV"
+          scripts/sign-release.sh check
+          echo "PUBKEY=$(tr -d ' \n' < packaging/update-key.pub)" >> "$GITHUB_ENV"
 
       - name: Release tag
         run: |
@@ -93,7 +95,11 @@ jobs:
           done
           cp install.sh dist/
           (cd dist && sha256sum pve-runners-linux-amd64 pve-runners-linux-arm64 install.sh > SHA256SUMS)
-          go run ./tools/sign sign dist/SHA256SUMS
+          scripts/sign-release.sh dist/SHA256SUMS
+
+      - name: Remove signing key files
+        if: always()
+        run: rm -rf "$RUNNER_TEMP"/pve-runners-sign.*
 
       - name: Privacy scan (release files)
         run: scripts/privacy-scan.sh dist

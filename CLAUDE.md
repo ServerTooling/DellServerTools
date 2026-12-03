@@ -22,7 +22,7 @@ Run from `android/` (needs JDK 17 and Android SDK platform 35; `./gradlew` boots
 ./gradlew testDebugUnitTest --tests 'com.lilayam.dellservertools.core.proxmox.LxcRequestTest'   # single test class
 ```
 
-There is no lint task configured. Every push to `main` that touches `android/` (and every `v*` tag) is published as a signed GitHub release by `.github/workflows/release.yml`, which the in-app updater (`core/update/AppUpdate`, `ui/UpdateViewModel`) installs from via `releases/latest`; signing comes from `RELEASE_*` env vars/secrets, never a committed keystore. Only that workflow may mark a release "latest": other components publish under their own tag prefix (`linux-agent-v*`; `pve-runners-build-*`, `pve-runners-v*`, `pve-runners-template-*`) with `--latest=false`, and their updaters never read `releases/latest`.
+There is no lint task configured. Every push to `main` that touches `android/` (and every `v*` tag) is published as a signed GitHub release by `.github/workflows/release.yml`, which the in-app updater (`core/update/AppUpdate`, `ui/UpdateViewModel`) installs from via `releases/latest`; signing comes from `RELEASE_*` env vars/secrets, never a committed keystore. Only that workflow may mark a release "latest": other components publish under their own tag prefix (`linux-agent-v*`; `pve-runners-build-*`, `pve-runners-v*`, `pve-runners-template-*`) with `--latest=false`, and their updaters never read `releases/latest`. pve-runners releases and images are signed with the same app keystore (`pve-runners/scripts/sign-release.sh`, public half in `pve-runners/packaging/update-key.pub`), so that key's safety covers both.
 
 ## Architecture
 

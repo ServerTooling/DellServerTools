@@ -3,7 +3,7 @@ name: pve-runners templates
 # Builds the LXC runner template images in pve-runners/templates/ and publishes each as a
 # pve-runners-template-<name>-<yyyymmdd>-<run> release (never "latest": that is the Android app's). Pull requests only build and smoke-test; main, the weekly
 # rebuild (security updates, new tool versions) and manual runs publish. Hosts verify the signed
-# SHA256SUMS with the same key as tool updates before using an image.
+# SHA256SUMS with the same key as tool updates (the Android app's release key) before using an image.
 on:
   pull_request:
     paths:
@@ -54,7 +54,10 @@ jobs:
       run:
         working-directory: pve-runners
     env:
-      UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+      ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+      ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+      ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+      ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
       GH_TOKEN: ${{ github.token }}
       # Only main publishes (a manual run from another branch just builds and smoke-tests).
       PUBLISH: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
@@ -100,13 +103,14 @@ jobs:
 
       - name: Sign
         if: env.PUBLISH == 'true'
+        # The Android app's release key, checked against packaging/update-key.pub (scripts/sign-release.sh).
         run: |
-          if [ -z "$UPDATE_SIGNING_KEY" ]; then
-            echo "::error::Repository secret UPDATE_SIGNING_KEY is missing; nothing was published."
-            exit 1
-          fi
           (cd dist && sha256sum * > SHA256SUMS)
-          go run ./tools/sign sign dist/SHA256SUMS
+          scripts/sign-release.sh dist/SHA256SUMS
+
+      - name: Remove signing key files
+        if: always() && env.PUBLISH == 'true'
+        run: rm -rf "$RUNNER_TEMP"/pve-runners-sign.*
 
       - name: Privacy scan (image metadata)
         run: scripts/privacy-scan.sh dist/*.json

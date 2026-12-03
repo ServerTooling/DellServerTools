@@ -2,8 +2,10 @@ package images
 
 import (
 	"context"
+	"crypto"
 	"crypto/ed25519"
 	"crypto/rand"
+	"crypto/rsa"
 	"crypto/sha256"
 	"crypto/x509"
 	"encoding/base64"
@@ -30,7 +32,7 @@ const now = 1790000000
 
 type fixture struct {
 	srv       *httptest.Server
-	priv      ed25519.PrivateKey
+	sign      func([]byte) []byte
 	files     map[string][]byte
 	rels      []update.Release
 	offline   bool
@@ -43,7 +45,7 @@ func newFixture(t *testing.T, guests ...pve.Guest) *fixture {
 	t.Helper()
 	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
 	der, _ := x509.MarshalPKIXPublicKey(pub)
-	f := &fixture{priv: priv, files: map[string][]byte{}, pve: pvetest.New(guests...)}
+	f := &fixture{sign: func(b []byte) []byte { return ed25519.Sign(priv, b) }, files: map[string][]byte{}, pve: pvetest.New(guests...)}
 	f.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if f.offline {
 			http.Error(w, "down", http.StatusBadGateway)
@@ -94,7 +96,7 @@ func (f *fixture) publish(tag, name string, at int64, tamper bool) {
 	}
 	f.files[base+asset] = []byte(archive)
 	f.files[base+update.SumsAsset] = []byte(sums)
-	f.files[base+update.SigAsset] = []byte(base64.StdEncoding.EncodeToString(ed25519.Sign(f.priv, []byte(sums))))
+	f.files[base+update.SigAsset] = []byte(base64.StdEncoding.EncodeToString(f.sign([]byte(sums))))
 	var assets []update.Asset
 	for _, n := range []string{asset, update.SumsAsset, update.SigAsset} {
 		assets = append(assets, update.Asset{Name: n, URL: f.srv.URL + base + n})
@@ -171,7 +173,7 @@ func TestEnsureRefusesUnverifiedImages(t *testing.T) {
 	f = newFixture(t)
 	f.publish("pve-runners-template-ubuntu-latest-20261008-2", "ubuntu-latest", now, false)
 	_, other, _ := ed25519.GenerateKey(rand.Reader)
-	f.priv = other
+	f.sign = func(b []byte) []byte { return ed25519.Sign(other, b) }
 	f.rels = nil
 	f.publish("pve-runners-template-ubuntu-latest-20261008-2", "ubuntu-latest", now, false) // signed with the wrong key
 	if _, err := f.m.Ensure(context.Background(), ParseRef("ubuntu-latest")); err == nil || !strings.Contains(err.Error(), "signature") {
@@ -182,6 +184,26 @@ func TestEnsureRefusesUnverifiedImages(t *testing.T) {
 	}
 	if files, _ := os.ReadDir(f.m.CacheDir); len(files) != 0 {
 		t.Fatalf("unverified download left in cache: %v", files)
+	}
+}
+
+// Images are signed with the Android app's RSA release key now; the host verifies them with it.
+func TestEnsureVerifiesRSASignedImages(t *testing.T) {
+	f := newFixture(t)
+	k, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	der, _ := x509.MarshalPKIXPublicKey(&k.PublicKey)
+	f.m.PublicKey = base64.StdEncoding.EncodeToString(der)
+	f.sign = func(b []byte) []byte {
+		h := sha256.Sum256(b)
+		sig, _ := rsa.SignPKCS1v15(rand.Reader, k, crypto.SHA256, h[:])
+		return sig
+	}
+	f.publish("pve-runners-template-ubuntu-latest-20261008-2", "ubuntu-latest", now, false)
+	if id, err := f.m.Ensure(context.Background(), ParseRef("ubuntu-latest")); err != nil || id != 8900 {
+		t.Fatalf("RSA-signed image: %d %v", id, err)
 	}
 }
 

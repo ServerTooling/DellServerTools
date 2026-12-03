@@ -287,7 +287,7 @@ curl -fsSL https://github.com/ServerTooling/proxmox-github-runners/releases/late
 
 **Publishing (CI, `.github/workflows/pve-runners.yml`):**
 1. On push to `main` touching `pve-runners/**`: `go vet`, `go test ./...`, build linux/amd64 + arm64 with the commit SHA and build number baked in (`-ldflags -X main.version=...`).
-2. Write `SHA256SUMS` and sign it with an ed25519 key held as an Actions secret in a `release` environment that only `main` can use.
+2. Write `SHA256SUMS` and sign it. (Since the move into DellServerTools: with the Android app's release key; see README > Releases.)
 3. Create a release `build-<n>` (marked latest) with the binaries, `install.sh`, `SHA256SUMS`, its signature and `latest.json`. Old builds stay as releases, which gives a version history and lets `pve-runners update --to build-<n>` pin or roll back.
 Only builds that passed tests on `main` are ever published, so a broken PR or branch can't reach the host.
 

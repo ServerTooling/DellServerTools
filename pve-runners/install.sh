@@ -46,7 +46,7 @@ echo "Downloading pve-runners $TAG ($ARCH)..."
 curl -fsSL -o "$TMP/pve-runners-linux-$ARCH" "$BASE/pve-runners-linux-$ARCH"
 curl -fsSL -o "$TMP/SHA256SUMS" "$BASE/SHA256SUMS"
 # The first install trusts GitHub's TLS for SHA256SUMS; every later self-update also verifies the
-# ed25519 signature with the key compiled into the binary.
+# signature with the key compiled into the binary.
 (cd "$TMP" && grep " pve-runners-linux-$ARCH\$" SHA256SUMS | sha256sum -c -) || { echo "Checksum mismatch." >&2; exit 1; }
 
 install -m 0755 "$TMP/pve-runners-linux-$ARCH" /usr/local/bin/pve-runners

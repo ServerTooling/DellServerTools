@@ -217,7 +217,9 @@ reads `releases/latest`.
   that changes `pve-runners/` publishes `pve-runners-build-<n>` (the edge channel); a `pve-runners-v<x.y.z>` tag
   publishes a stable release; [pve-runners-templates.yml](.github/workflows/pve-runners-templates.yml) publishes
   runner images as `pve-runners-template-<name>-<date>-<run>`. None is marked latest. Hosts update themselves from
-  the signed releases; publishing needs the `UPDATE_SIGNING_KEY` secret (see [its README](pve-runners/README.md#releases-maintainers)).
+  the signed releases. They are signed with the app's release key (the keystore secrets below), so pve-runners
+  needs no secret of its own; a leak of that key would let someone sign both app updates and pve-runners
+  updates and images (see [its README](pve-runners/README.md#releases-maintainers)).
   Its tests run on changes to `pve-runners/` ([pve-runners.yml](.github/workflows/pve-runners.yml)).
 - A new component follows the same pattern: its own tag prefix, path-filtered CI, `--latest=false`.
 
