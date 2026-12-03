@@ -338,7 +338,7 @@ private fun FolderCard(f: ClaudeFolder, busy: Boolean, output: String?, vm: Clau
                 onClick = { uri.openUri(f.link) },
                 colors = ButtonDefaults.buttonColors(containerColor = Deck.ok, contentColor = Deck.void),
                 modifier = Modifier.padding(start = 24.dp, top = 10.dp).testTag("open-${f.name}"),
-            ) { Text("OPEN SESSION ↗", fontFamily = Deck.mono, fontSize = 12.sp) }
+            ) { Text(if (f.linkOpensSession) "OPEN SESSION ↗" else "NEW SESSION +", fontFamily = Deck.mono, fontSize = 12.sp) }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth().padding(top = 12.dp)) {
             DeckButton("Start", "start-${f.name}", busy, primary = true, Modifier.weight(1f)) { vm.start(f.name) }

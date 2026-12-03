@@ -48,7 +48,12 @@ class FakeClaudeHost : Closeable {
     @Volatile
     private var oldVersion: String? = null
 
-    private data class Folder(var health: String, var autostart: Boolean, var screen: String)
+    private data class Folder(var health: String, var autostart: Boolean, var screen: String, var sessionEnded: Boolean = false)
+
+    /** The folder's conversation was archived: Remote Control keeps running and offers its environment link. */
+    fun endSession(name: String) {
+        folders.getValue(name).sessionEnded = true
+    }
 
     private val folders = linkedMapOf(
         "myproject" to Folder("down", false, ""),
@@ -152,7 +157,11 @@ class FakeClaudeHost : Closeable {
         }
         return JSONObject().put("name", name).put("path", "/home/me/repos/$name").put("health", f.health)
             .put("detail", detail).put("autostart", f.autostart)
-            .put("link", if (f.health == "ok") "https://claude.ai/code/session_$name" else JSONObject.NULL)
+            .put("link", when {
+                f.health != "ok" -> JSONObject.NULL
+                f.sessionEnded -> "https://claude.ai/code?environment=env_$name"
+                else -> "https://claude.ai/code/session_$name"
+            })
             .put("screen", f.screen)
     }
 

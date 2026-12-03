@@ -111,7 +111,9 @@ One per subfolder of `~/repos` (or each `RC_WEB_ROOTS` entry), hidden folders ex
 - `health`: `ok` (running, connected: the app shows **Online**), `waiting` (asking a question:
   **Input req**), `down` (anything else: **Offline**). Unknown values: treat as `down`.
 - `link`: the session's claude.ai link (from the screen, or the session's log when Claude printed it as a terminal
-  hyperlink), else `null`. Show it only when `ok`.
+  hyperlink), else `null`. Show it only when `ok`. A `https://claude.ai/code/session_…` link opens the running
+  conversation; once every conversation in the folder has ended or been archived it is the folder's Remote Control
+  link (`https://claude.ai/code?environment=…`), which starts a new one.
 - `screen`: what's on its terminal now (empty when `down`).
 
 ### Defaults
