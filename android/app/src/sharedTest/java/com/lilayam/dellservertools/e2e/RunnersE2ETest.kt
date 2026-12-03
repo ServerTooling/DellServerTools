@@ -34,8 +34,10 @@ class RunnersE2ETest : ProxmoxE2ETestBase() {
 
         // Overview: the status, its warnings and the configured org and pool.
         waitForText("1 / 4 runners")
-        waitForText("gh-pve1-default-9000")
         compose.onNodeWithText("Warning: runner network has no isolation").assertExists()
+        // The runner list sits below the count card, past the bottom of a small screen.
+        compose.onNodeWithTag("runners-overview").performScrollToNode(hasText("gh-pve1-default-9000"))
+        waitForText("gh-pve1-default-9000")
         compose.onNodeWithTag("runners-overview").performScrollToNode(hasText("Org example-org"))
 
         // Actions: arguments are sent, a confirm is asked, and the output follows the run.

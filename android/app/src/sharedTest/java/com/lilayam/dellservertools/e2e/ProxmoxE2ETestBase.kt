@@ -1,7 +1,12 @@
 package com.lilayam.dellservertools.e2e
 
-import androidx.compose.ui.test.onAllNodesWithText
-import androidx.compose.ui.test.onLast
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.hasScrollToNodeAction
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -29,7 +34,10 @@ abstract class ProxmoxE2ETestBase : E2ETest() {
 
     protected fun addServerAndConnect() {
         launch()
-        tap("add-proxmox")
+        // The Add tiles sit last in the home list; a profile left over by an earlier test of the class (Robolectric)
+        // pushes them below the fold, so scroll the list to them and use the tile's click action.
+        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasTestTag("add-proxmox"))
+        compose.onNodeWithTag("add-proxmox").performSemanticsAction(SemanticsActions.OnClick)
         type("field-name", "Lab PVE")
         type("field-host", "127.0.0.1")
         type("field-port", pve.port.toString(), replace = true)
@@ -40,8 +48,14 @@ abstract class ProxmoxE2ETestBase : E2ETest() {
         tap("save")
 
         waitForText("Lab PVE")
-        // The newest entry: on Robolectric a profile saved by an earlier test of the class can outlive its cleanup.
-        compose.onAllNodesWithText("Lab PVE").onLast().performClick()
+        // On Robolectric a profile saved by an earlier test of the class can outlive its cleanup, and its server is
+        // gone, so the card to open is the one whose port answers. Left-over cards can push it below the fold of the
+        // lazy list, so scroll to it once its probe is done, and use its click action.
+        val ours = hasText("Lab PVE") and hasText("Online")
+        compose.waitUntil(20_000) {
+            runCatching { compose.onNode(hasScrollToNodeAction()).performScrollToNode(ours) }.isSuccess
+        }
+        compose.onNode(ours).performSemanticsAction(SemanticsActions.OnClick)
 
         // First connection: the self-signed certificate must be approved, showing its fingerprint.
         waitForText("Trust this server?")

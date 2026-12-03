@@ -134,7 +134,8 @@ class GuestActionsE2ETest : ProxmoxE2ETestBase() {
         pve.taskRunning = true
         addServerAndConnect()
         waitForText("100 · web-01")
-        compose.onNodeWithContentDescription("Tasks").performClick()
+        compose.onNodeWithContentDescription("More").performClick()
+        compose.onNodeWithText("Tasks").performClick()
         waitForText("qmstart 100")
         compose.onNodeWithText("qmstart 100").performClick()
         waitUntil { compose.onAllNodesWithTag("task-stop").fetchSemanticsNodes().isNotEmpty() }

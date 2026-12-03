@@ -21,6 +21,7 @@ class ProxmoxOverviewE2ETest : ProxmoxE2ETestBase() {
     fun overviewShowsNodesGuestsAndStorage() {
         addServerAndConnect()
         waitForText("100 · web-01")
+        compose.onNodeWithTag("pve-stats").assertExists()
         scrollListTo("200 · gh-runner-1")
         // A runner's job tags are spelled out, with a link to the run; the other tags stay as tags.
         compose.onNodeWithText("#gh-runner  #owner-example-org  #runnerid-41").assertExists()

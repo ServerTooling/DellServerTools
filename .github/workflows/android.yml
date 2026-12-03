@@ -132,10 +132,31 @@ jobs:
           api-level: 31
           arch: x86_64
           target: google_apis
+          # A current phone size and density, so screenshots and E2E runs match what people see.
+          profile: pixel_6
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
           working-directory: android
-          script: ./gradlew --no-daemon connectedDebugAndroidTest
+          # Screenshots first: the connected test task uninstalls the app when it ends.
+          script: |
+            ./scripts/emulator-screenshots.sh
+            ./gradlew --no-daemon connectedDebugAndroidTest
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screenshots
+          path: android/app/build/outputs/screenshots/
+          retention-days: 7
+
+      # The same PNGs as base64 in the log, for tools that can read job logs but not artifact storage.
+      - name: Screenshots as base64
+        if: always()
+        run: |
+          for f in android/app/build/outputs/screenshots/screenshots/*.png; do
+            [ -f "$f" ] || continue
+            echo "=== BEGIN $(basename "$f")"; base64 -w 100 "$f"; echo "=== END"
+          done
 
       - uses: actions/upload-artifact@v4
         if: always()

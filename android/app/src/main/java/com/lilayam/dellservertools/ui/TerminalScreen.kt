@@ -1,5 +1,6 @@
 package com.lilayam.dellservertools.ui
 
+import com.lilayam.dellservertools.ui.theme.Blueprint
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -51,12 +52,12 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
+import com.lilayam.dellservertools.ui.theme.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
+import com.lilayam.dellservertools.ui.theme.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -155,9 +156,9 @@ fun TerminalScreen(profile: ServerProfile, vms: AppViewModels, initialCommand: S
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         StatusDot(
                             when (state.status) {
-                                ConnectionStatus.CONNECTED -> Color(0xFF2E7D32)
-                                ConnectionStatus.CONNECTING -> Color(0xFFF9A825)
-                                ConnectionStatus.DISCONNECTED -> Color(0xFFC62828)
+                                ConnectionStatus.CONNECTED -> Blueprint.colors.ok
+                                ConnectionStatus.CONNECTING -> Blueprint.colors.warn
+                                ConnectionStatus.DISCONNECTED -> Blueprint.colors.bad
                             },
                         )
                         Spacer(Modifier.width(6.dp))

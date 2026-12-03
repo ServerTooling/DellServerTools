@@ -18,6 +18,7 @@ class StorageDetailE2ETest : ProxmoxE2ETestBase() {
         waitForText("100 · web-01")
 
         // From the node: the node's disks, then a ZFS storage with pool health and its volumes.
+        scrollListTo("pve") // the node sits below the guests
         compose.onAllNodesWithText("pve").onFirst().performClick()
         waitForText("Node pve")
         waitForText("Xeon")

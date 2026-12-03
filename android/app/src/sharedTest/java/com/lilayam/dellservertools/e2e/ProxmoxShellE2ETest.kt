@@ -22,6 +22,7 @@ class ProxmoxShellE2ETest : ProxmoxE2ETestBase() {
     fun nodeShellOpensAndTakesInput() {
         addServerAndConnect()
         waitForText("100 · web-01")
+        scrollListTo("pve") // the node sits below the guests
         waitForText("pve")
         compose.onNodeWithText("pve").performClick()
         waitForText("Node pve")

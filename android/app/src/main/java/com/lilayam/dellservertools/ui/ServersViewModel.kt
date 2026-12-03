@@ -5,6 +5,7 @@ import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.lilayam.dellservertools.core.JnlpParser
+import com.lilayam.dellservertools.core.Reachability
 import com.lilayam.dellservertools.core.ServerProfile
 import com.lilayam.dellservertools.core.ServerType
 import com.lilayam.dellservertools.core.claude.ClaudeApiException
@@ -87,6 +88,8 @@ data class ServersUiState(
     val passwordRequest: PasswordRequest? = null,
     val message: String? = null,
     val pairing: PairingState = PairingState(),
+    /** Profile id to whether its port answered at the last check; missing while a check runs. */
+    val reachable: Map<String, Boolean> = emptyMap(),
 ) {
     val screen: Screen get() = backStack.last()
 }
@@ -101,6 +104,16 @@ class ServersViewModel(application: Application) : AndroidViewModel(application)
 
     private val _state = MutableStateFlow(ServersUiState(profiles = profileStore.load()))
     val state: StateFlow<ServersUiState> = _state.asStateFlow()
+
+    /** Checks every saved server's port in parallel, for the home screen's ONLINE/OFFLINE badges. */
+    fun checkReachable() {
+        _state.value.profiles.forEach { p ->
+            viewModelScope.launch {
+                val up = withContext(Dispatchers.IO) { Reachability.isReachable(p.host, p.port) }
+                _state.update { it.copy(reachable = it.reachable + (p.id to up)) }
+            }
+        }
+    }
 
     fun profile(id: String): ServerProfile? = _state.value.profiles.firstOrNull { it.id == id }
 

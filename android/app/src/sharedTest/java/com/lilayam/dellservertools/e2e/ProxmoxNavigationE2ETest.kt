@@ -24,13 +24,15 @@ class ProxmoxNavigationE2ETest : ProxmoxE2ETestBase() {
         addServerAndConnect()
         waitForText("100 · web-01")
 
-        compose.onNodeWithContentDescription("Tasks").performClick()
+        compose.onNodeWithContentDescription("More").performClick()
+        compose.onNodeWithText("Tasks").performClick()
         waitForText("qmstart 100")
         compose.onNodeWithText("qmstart 100").performClick()
         waitForText("TASK OK")
         compose.onNodeWithContentDescription("Back").performClick()
         compose.onNodeWithContentDescription("Back").performClick()
 
+        scrollListTo("pve") // the node sits below the guests
         waitForText("pve")
         compose.onNodeWithText("pve").performClick()
         waitForText("Node pve")

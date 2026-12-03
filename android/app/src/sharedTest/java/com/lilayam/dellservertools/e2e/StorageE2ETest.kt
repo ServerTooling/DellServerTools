@@ -102,6 +102,7 @@ class StorageE2ETest : ProxmoxE2ETestBase() {
     fun addsADirectoryStorageFromTheNode() {
         addServerAndConnect()
         waitForText("100 · web-01")
+        scrollListTo("pve") // the node sits below the guests
         compose.onNodeWithText("pve").performClick()
         waitForText("Node pve")
         // The storage section only appears once the node's status has loaded.

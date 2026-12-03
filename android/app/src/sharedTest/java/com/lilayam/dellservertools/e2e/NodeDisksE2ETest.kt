@@ -43,6 +43,7 @@ class NodeDisksE2ETest : ProxmoxE2ETestBase() {
     private fun openSystemTab(tab: String) {
         addServerAndConnect()
         waitForText("100 · web-01")
+        scrollListTo("pve") // the node sits below the guests
         waitForText("pve")
         compose.onNodeWithText("pve").performClick()
         waitForText("Node pve")

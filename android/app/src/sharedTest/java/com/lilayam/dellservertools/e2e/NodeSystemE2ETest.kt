@@ -41,6 +41,7 @@ class NodeSystemE2ETest : ProxmoxE2ETestBase() {
     private fun openSystem() {
         addServerAndConnect()
         waitForText("100 · web-01")
+        scrollListTo("pve") // the node sits below the guests
         waitForText("pve")
         compose.onNodeWithText("pve").performClick()
         waitForText("Node pve")

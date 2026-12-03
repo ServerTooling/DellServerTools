@@ -1,5 +1,6 @@
 package com.lilayam.dellservertools.ui
 
+import com.lilayam.dellservertools.ui.theme.Blueprint
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -26,7 +27,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
+import com.lilayam.dellservertools.ui.theme.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -86,9 +87,9 @@ fun ProxmoxShellScreen(screen: Screen.ProxmoxShell, vms: AppViewModels) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         StatusDot(
                             when {
-                                state.connected -> Color(0xFF2E7D32)
-                                state.status.startsWith("Connecting") -> Color(0xFFF9A825)
-                                else -> Color(0xFFC62828)
+                                state.connected -> Blueprint.colors.ok
+                                state.status.startsWith("Connecting") -> Blueprint.colors.warn
+                                else -> Blueprint.colors.bad
                             },
                         )
                         Spacer(Modifier.width(6.dp))

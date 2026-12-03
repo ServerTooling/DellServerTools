@@ -54,7 +54,7 @@ class ClaudeHostE2ETest : E2ETest() {
 
     private fun addAndPair() {
         launch()
-        waitForText("Add Linux PC (Claude)")
+        waitForText("Linux PC (Claude)")
         tap("add-linux-claude")
         waitForText("Pairing code")
         type("field-name", "Workstation")
@@ -72,6 +72,8 @@ class ClaudeHostE2ETest : E2ETest() {
         // The home screen's card (the form also shows "Workstation", in its name field).
         waitForText("Linux · Claude · 127.0.0.1:${agent.port}")
         assertEquals(1, agent.devices.size)
+        // The home card checks that the agent's port answers.
+        waitForText("Online")
     }
 
     @Test
@@ -79,7 +81,7 @@ class ClaudeHostE2ETest : E2ETest() {
         addAndPair()
         compose.onNodeWithText("Workstation").performClick()
 
-        waitForText("AGENT 1.0.0 · API v1")
+        waitForText("Agent 1.0.0 · API v1")
         compose.onNodeWithText("New sessions: model Sonnet 5.5 · effort high").assertExists()
 
         // Host health: meters, uptime and headroom (waiting-one runs, at 2 GiB; 80 % of 24 GiB free fits 9 more).
@@ -159,7 +161,7 @@ class ClaudeHostE2ETest : E2ETest() {
         waitUntil { agent.updates == 1 }
         waitForText("Now running agent 1.1.0.", timeoutMs = 30_000)
         assertEquals(0, agent.staleInfoAfterUpdate)
-        waitForText("AGENT 1.1.0 · API v1")
+        waitForText("Agent 1.1.0 · API v1")
         // The result shows under the button, not only in a snackbar.
         compose.onNodeWithTag("claude-folders").performScrollToNode(hasTestTag("claude-check-update"))
         compose.onNodeWithTag("claude-check-update").performClick()
@@ -176,7 +178,7 @@ class ClaudeHostE2ETest : E2ETest() {
         launch()
         waitForText("Workstation")
         compose.onNodeWithText("Workstation").performClick()
-        waitForText("AGENT 1.0.0 · API v1")
+        waitForText("Agent 1.0.0 · API v1")
 
         // `claude-rc devices revoke` on the PC.
         // An agent older than 1.1.0 has no stats: the card goes away instead of showing an error.
@@ -196,6 +198,6 @@ class ClaudeHostE2ETest : E2ETest() {
         tap("save")
         waitUntil { agent.devices.size == 1 }
         // Back on the deck, working again with the new secret.
-        waitForText("AGENT 1.0.0 · API v1")
+        waitForText("Agent 1.0.0 · API v1")
     }
 }

@@ -3,11 +3,14 @@ package com.lilayam.dellservertools.e2e
 import android.content.Context
 import android.content.Intent
 import android.view.ViewGroup
+import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.isRoot
+import androidx.compose.ui.test.printToString
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -88,8 +91,14 @@ abstract class E2ETest {
     }
 
     protected fun waitForText(text: String, substring: Boolean = false, timeoutMs: Long = 20_000) {
-        compose.waitUntil(timeoutMs) {
-            compose.onAllNodesWithText(text, substring = substring).fetchSemanticsNodes().isNotEmpty()
+        try {
+            compose.waitUntil(timeoutMs) {
+                compose.onAllNodesWithText(text, substring = substring).fetchSemanticsNodes().isNotEmpty()
+            }
+        } catch (e: ComposeTimeoutException) {
+            // What was on screen instead, so a CI failure can be read without rerunning it.
+            val screen = runCatching { compose.onAllNodes(isRoot()).printToString(maxDepth = Int.MAX_VALUE) }.getOrElse { "($it)" }
+            throw AssertionError("\"$text\" never appeared. Screen:\n$screen", e)
         }
     }
 
