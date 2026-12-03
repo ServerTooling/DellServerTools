@@ -50,7 +50,8 @@ abstract class ProxmoxE2ETestBase : E2ETest() {
 
         waitForText("Lab PVE")
         // The newest entry: on Robolectric a profile saved by an earlier test of the class can outlive its cleanup.
-        compose.onAllNodesWithText("Lab PVE").onLast().performClick()
+        // Through its click action: with the left-over card above it, its middle can sit below a small screen.
+        compose.onAllNodesWithText("Lab PVE").onLast().performSemanticsAction(SemanticsActions.OnClick)
 
         // First connection: the self-signed certificate must be approved, showing its fingerprint.
         waitForText("Trust this server?")
