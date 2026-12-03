@@ -6,8 +6,10 @@
 
 ## Checklist
 
-- [ ] `./gradlew testDebugUnitTest assembleDebug` passes locally.
+- [ ] The tests of each component I changed pass locally (see CONTRIBUTING.md).
 - [ ] New/changed behaviour has unit, integration, and/or E2E tests.
-- [ ] No secrets, real IPs/hostnames, or `.jnlp` files added (use `192.0.2.x` and placeholders).
+- [ ] No personal data in the code, tests, docs, commit messages or this description: no real IPs, hostnames,
+      emails, names, private org/repo names, secrets or `.jnlp` files (use `192.0.2.x`, `example-org` and
+      placeholders). This repository is public.
 - [ ] Commit messages explain the change; this description says what and why.
 - [ ] Linked to the relevant issue where one exists (e.g. `Closes #123`).

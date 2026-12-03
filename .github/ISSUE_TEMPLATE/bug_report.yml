@@ -5,8 +5,10 @@ body:
   - type: markdown
     attributes:
       value: |
-        Thanks for taking the time to report a bug. Please don't include real IPs,
-        hostnames, passwords, API tokens or `viewer.jnlp` files — use placeholders.
+        Thanks for taking the time to report a bug. This repository is public: please don't
+        include real IPs, hostnames, email addresses, names of private orgs or repositories,
+        passwords, API tokens or `viewer.jnlp` files. Use placeholders such as `192.0.2.10`
+        and `example-org/example-repo`, and check logs before pasting them.
   - type: input
     id: app-version
     attributes:

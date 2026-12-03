@@ -11,6 +11,31 @@ A monorepo, one folder per component, each with its own release stream:
 - `pve-runners/`: the Proxmox GitHub runners service (Go, its own module; run `go test ./...` from that folder). It has its own `CLAUDE.md` with its rules (public-repo privacy scan, private repos only, runners off the LAN). The app's GitHub runners screens talk to its web API.
 - `pc-console/`: a separate Windows PowerShell launcher for Dell's legacy Java iDRAC6 console, unrelated to the Gradle build.
 
+## Public repository: no personal data
+
+This repository is **public and open source** (Apache-2.0). Everything in it, including its full git history,
+is readable by anyone and gets copied, cached and indexed. That applies to every contributor, people and AI agents
+alike: never put personal or identifying data in **anything that reaches GitHub**: code, tests, fixtures, docs,
+screenshots, logs, commit messages, branch and tag names, PR and issue text, review comments and release notes.
+
+Never include:
+
+- real IP addresses (LAN, Tailscale `100.x`, public), hostnames, domains, tailnet or MagicDNS names, MAC addresses
+  or serial numbers;
+- people's names, usernames, logins or email addresses (commit authorship by the GitHub noreply address is fine);
+- names of private organizations, repositories, projects or customers, including ones a runner or the app is used
+  with;
+- local paths that contain a username, server or storage names from a real setup;
+- passwords, API tokens, pairing codes, private keys, `viewer.jnlp` files.
+
+Use placeholders instead: `192.0.2.x` (also `198.51.100.x`, `203.0.113.x`), `pve.example.org`, `mypc`,
+`example-org/example-repo`, `owner@example.com`, `~/repos/myproject`. Describe a real incident in general terms
+("a private repository's job", "the LAN subnet"). Real details can go in a private chat with the owner, never in the
+repository. Before pushing, run `pve-runners/scripts/privacy-scan.sh` (from the repo root it scans every file; its
+hits in `android/` and `linux-agent/` today are known false positives such as `git@github.com` and
+`10.0.0.0/8`, so read each new hit). If you find personal data already in git history, don't rewrite history:
+tell the owner privately.
+
 ## Commands
 
 Run from `android/` (needs JDK 17 and Android SDK platform 35; `./gradlew` bootstraps Gradle 8.10.2):
@@ -44,5 +69,6 @@ There is no lint task configured. Every push to `main` that touches `android/` (
 ## Conventions
 
 - Kotlin official style, 4-space indent, ~120 cols; comments explain why, not what. No new dependencies without justification.
-- Never commit real IPs/hostnames/passwords/tokens or `viewer.jnlp` files (git-ignored; they hold one-time tokens). Use `192.0.2.x` and placeholders in docs and tests.
+- No personal data anywhere, commit messages and PR text included (see "Public repository" above). `viewer.jnlp`
+  files are git-ignored; they hold one-time tokens.
 - Don't log credentials or weaken Keystore storage.

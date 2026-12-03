@@ -90,7 +90,7 @@ class PasteScriptE2ETest : ProxmoxE2ETestBase() {
         waitForTerminal("root@pve:~#")
 
         tap("paste-script")
-        type("script-path", "/root/spoved-setup.sh", replace = true)
+        type("script-path", "/root/setup.sh", replace = true)
         // A phone paste may carry CRLF; tabs must survive.
         type("script-body", "#!/bin/bash\r\n\techo ready\r\n")
         type("script-args", "300")
@@ -98,18 +98,18 @@ class PasteScriptE2ETest : ProxmoxE2ETestBase() {
 
         waitUntil { execs.isNotEmpty() }
         val (command, stdin) = execs.single()
-        assertEquals("cat > '/root/spoved-setup.sh' && chmod 700 '/root/spoved-setup.sh'", command)
+        assertEquals("cat > '/root/setup.sh' && chmod 700 '/root/setup.sh'", command)
         assertEquals("#!/bin/bash\n\techo ready\n", String(stdin))
-        waitForTerminal("ran /root/spoved-setup.sh with 300")
+        waitForTerminal("ran /root/setup.sh with 300")
 
         compose.onNodeWithTag("terminal-output").performTouchInput { longClick() }
         waitForText("Select text")
-        compose.onNodeWithTag("select-text").assertTextContains("ran /root/spoved-setup.sh with 300", substring = true)
+        compose.onNodeWithTag("select-text").assertTextContains("ran /root/setup.sh with 300", substring = true)
 
         compose.onNodeWithTag("select-copy-all").performClick()
         val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
         val copied = clipboard.primaryClip!!.getItemAt(0).text.toString()
-        assertTrue(copied, copied.contains("bash '/root/spoved-setup.sh' 300\nran /root/spoved-setup.sh with 300"))
+        assertTrue(copied, copied.contains("bash '/root/setup.sh' 300\nran /root/setup.sh with 300"))
     }
 
     /**
