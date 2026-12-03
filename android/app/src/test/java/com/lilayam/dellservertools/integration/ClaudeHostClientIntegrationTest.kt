@@ -10,6 +10,7 @@ import org.json.JSONObject
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
@@ -102,6 +103,21 @@ class ClaudeHostClientIntegrationTest {
         assertEquals("bad_repo", bad.code)
         val exists = assertThrows<ClaudeApiException> { c.newFolder("myproject") }
         assertEquals(409, exists.httpStatus)
+    }
+
+    @Test
+    fun `host health and each running session's use, and none from an older agent`() {
+        val c = paired()
+        val stats = c.stats()!!
+        assertEquals(16, stats.host.cores)
+        assertEquals(12.5, stats.host.cpuPercent)
+        assertEquals(90_061L, stats.host.uptimeSeconds)
+        assertEquals(listOf("waiting-one"), stats.sessions.map { it.name })  // myproject is down
+        assertEquals(7_500L, stats.session("waiting-one")!!.ageSeconds)
+
+        agent.hasStats = false
+        assertNull(c.stats())
+        assertTrue(agent.refused.isEmpty())
     }
 
     @Test

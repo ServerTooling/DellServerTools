@@ -3,6 +3,7 @@ package com.lilayam.dellservertools.e2e
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.onNodeWithTag
@@ -80,6 +81,25 @@ class ClaudeHostE2ETest : E2ETest() {
 
         waitForText("AGENT 1.0.0 · API v1")
         compose.onNodeWithText("New sessions: model Sonnet 5.5 · effort high").assertExists()
+
+        // Host health: meters, uptime and headroom (waiting-one runs, at 2 GiB; 80 % of 24 GiB free fits 9 more).
+        waitForTag("host-health")
+        compose.onNodeWithTag("meter-cpu-detail").assertTextEquals("12% · 16 cores · load 0.52 0.40 0.31")
+        compose.onNodeWithTag("meter-ram-detail").assertTextEquals("8.0 GB of 32 GB · 24 GB free")
+        compose.onNodeWithTag("meter-disk-detail").assertTextEquals("256 GB of 1.0 TB · 768 GB free · ~/repos")
+        compose.onNodeWithTag("host-uptime").assertTextContains("PC up 1d 1h", substring = true)
+        compose.onNodeWithTag("host-headroom").assertTextEquals("1 running · room for ~9 more at 2.0 GB each (by RAM)")
+        compose.onNodeWithTag("host-folders").assertTextEquals("Folders 10 GB · worktrees 7.5 GB in 6")
+
+        // Folder disk use; tapping it lists the worktrees, biggest first, the stale one last.
+        showInDeck("disk-myproject")
+        compose.onNodeWithTag("disk-myproject").assertTextEquals("Disk 10 GB · 6 worktrees 7.5 GB · 1 prunable · clean up?  ▸")
+        showInDeck("disk-waiting-one")
+        compose.onNodeWithTag("disk-waiting-one").assertTextEquals("Disk 512 MB")
+        tapInDeck("disk-myproject")
+        waitForTag("worktrees-myproject")
+        compose.onNodeWithText("fix-1 · 1.5 GB · .claude/worktrees/agent-1").assertExists()
+        compose.onNodeWithText("fix-6 · gone · .claude/worktrees/agent-6").assertExists()
         showInDeck("folder-myproject")
         compose.onNodeWithTag("health-myproject").assertExists()
         waitForText("OFFLINE")
@@ -97,6 +117,9 @@ class ClaudeHostE2ETest : E2ETest() {
         compose.onNodeWithTag("claude-refresh").performClick()
         waitForText("NEW SESSION +")
         compose.onNodeWithTag("open-myproject").assertTextEquals("NEW SESSION +")
+        // The refresh also read what the now-running session uses, and its age.
+        waitForTag("stats-myproject")
+        compose.onNodeWithTag("stats-myproject").assertTextEquals("CPU 0.3% · RAM 2.0 GB · 42 procs · up 2h 5m")
 
         // Auto start on reboot.
         compose.onNodeWithTag("autostart-myproject").assertIsOff()
@@ -156,6 +179,12 @@ class ClaudeHostE2ETest : E2ETest() {
         waitForText("AGENT 1.0.0 · API v1")
 
         // `claude-rc devices revoke` on the PC.
+        // An agent older than 1.1.0 has no stats: the card goes away instead of showing an error.
+        agent.hasStats = false
+        compose.onNodeWithTag("claude-refresh").performClick()
+        waitUntil { compose.onAllNodes(hasTestTag("host-health")).fetchSemanticsNodes().isEmpty() }
+        compose.onNodeWithTag("claude-error").assertDoesNotExist()
+
         agent.devices.clear()
         compose.onNodeWithTag("claude-refresh").performClick()
         waitForText("This PC doesn't know this phone any more", substring = true)

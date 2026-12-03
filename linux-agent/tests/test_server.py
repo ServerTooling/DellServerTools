@@ -59,6 +59,18 @@ class AgentTest(unittest.TestCase):
         self.assertTrue(body["hostname"])
         self.assertEqual({"model": "claude-sonnet-5-5", "effort": "high"}, body["defaults"])
 
+    def test_stats_need_a_signature_and_report_host_health(self):
+        self.assertEqual(401, self.agent.request("GET", "/api/v1/stats")[0])
+        code, body = self.agent.signed("GET", "/api/v1/stats", secret=SECRET)
+        self.assertEqual(200, code)
+        host = body["host"]
+        for key in ("cpuPercent", "cores", "load", "memTotalBytes", "memAvailableBytes", "swapTotalBytes",
+                    "swapFreeBytes", "diskTotalBytes", "diskFreeBytes", "uptimeSeconds", "bootTime"):
+            self.assertIn(key, host)
+        self.assertEqual("~/repos", host["diskPath"])
+        self.assertIsInstance(body["sessions"], list)
+        self.assertIsInstance(body["folders"], list)  # sizes arrive once the background walk has run
+
     def test_unknown_device_wrong_secret_skew_and_replay_are_refused(self):
         code, body = self.agent.signed("GET", "/api/v1/info", device="Stranger", secret=SECRET)
         self.assertEqual((401, "unknown_device"), (code, body["code"]))

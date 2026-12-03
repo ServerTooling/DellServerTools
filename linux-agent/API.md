@@ -139,6 +139,38 @@ the app never sets permission mode, model or effort.
 `{"folders": [<folder status>…], "user": "Me", "defaults": <defaults>}`. Takes a few seconds with
 many folders (each is checked).
 
+### `GET /api/v1/stats`
+
+Host health and what each running session uses, sampled over half a second (the call takes that long).
+Agent 1.1.0+; an older agent answers 404, so a client should hide its host-health view then.
+
+```json
+{"host": {"cpuPercent": 3.2, "cores": 32, "load": [0.52, 0.40, 0.31],
+          "memTotalBytes": 46963892224, "memAvailableBytes": 37369253888,
+          "swapTotalBytes": 8589930496, "swapFreeBytes": 8589594624,
+          "diskPath": "~/repos", "diskTotalBytes": 982240026624, "diskFreeBytes": 883029450752,
+          "uptimeSeconds": 46657, "bootTime": 1700000000},
+ "sessions": [{"name": "myproject", "cpuPercent": 0.3, "memoryBytes": 1462419456, "cacheBytes": 3308204032,
+               "processes": 42, "startedAt": 1700000500, "ageSeconds": 46389}],
+ "folders": [{"name": "myproject", "sizeBytes": 10726864896, "worktreesBytes": 9287483392, "measuredAt": 1700046600,
+              "worktrees": [{"path": ".claude/worktrees/agent-a627", "branch": "fix-186", "sizeBytes": 1326682112,
+                             "prunable": false}]}],
+ "sampledAt": 1700046657}
+```
+
+- `host.cpuPercent`: all cores busy = 100. `null` when it can't be read (likewise `uptimeSeconds`, `bootTime`).
+- `host.memAvailableBytes`: what new programs can still get (free plus reclaimable cache), not just "free".
+- `host.disk*`: the filesystem holding the project folders.
+- `sessions`: folders whose Remote Control is running in its systemd scope (one per `claude-rc start`), by
+  folder `name`. `cpuPercent` is its share of the whole host, so it adds up with `host.cpuPercent`.
+  `memoryBytes` is what the session holds (anonymous + kernel memory); `cacheBytes` is file cache it touched,
+  which the kernel gives back under pressure. `ageSeconds`: since that session (re)started.
+- `folders`: disk use of every folder, running or not, measured in the background at most every 5 minutes
+  (`measuredAt`); a folder has no entry until its first measurement. `sizeBytes` is the folder plus any
+  worktrees outside it (nothing counted twice). `worktrees` are the repository's linked git worktrees (not the
+  folder itself): `path` relative to the folder when inside it (e.g. Claude's `.claude/worktrees/…`), else
+  `~/…`; `branch` is `null` when detached; `prunable` means git lists it but its directory is gone (size 0).
+
 ### `POST /api/v1/action`
 
 ```json
