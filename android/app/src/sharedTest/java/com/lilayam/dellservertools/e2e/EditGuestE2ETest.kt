@@ -25,6 +25,8 @@ class EditGuestE2ETest : ProxmoxE2ETestBase() {
         compose.onNodeWithContentDescription("Edit").performClick()
         waitForText("Edit CT 200")
         waitUntil { compose.onAllNodesWithTag("edit-submit").fetchSemanticsNodes().isNotEmpty() }
+        // The form is built from the loaded config, not the empty one a just-opened guest starts with.
+        waitUntil { compose.onAllNodesWithTag("edit-grow-rootfs").fetchSemanticsNodes().isNotEmpty() }
     }
 
     @Test

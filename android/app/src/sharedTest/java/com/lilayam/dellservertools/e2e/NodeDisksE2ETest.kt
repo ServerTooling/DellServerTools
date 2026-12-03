@@ -80,7 +80,7 @@ class NodeDisksE2ETest : ProxmoxE2ETestBase() {
         scrollTabTo("disk-sdc")
         tapEnabled("disk-sdc")
         waitForText("SMART: PASSED")
-        tap("disk-wipe")
+        tapEnabled("disk-wipe")
         type("wipe-confirm", "sdc")
         tap("wipe-go")
         waitUntil { pve.lastCall("PUT", "/nodes/pve/disks/wipedisk") != null }

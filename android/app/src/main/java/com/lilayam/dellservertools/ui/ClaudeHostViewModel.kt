@@ -164,13 +164,32 @@ class ClaudeHostViewModel : ViewModel() {
             result.onSuccess { r ->
                 _state.update { it.copy(updating = r.updated, updateStatus = r.output, update = null) }
                 if (r.updated) {
-                    // The agent restarts a couple of seconds after answering; read its new version once it's back.
-                    // (Waited off the main thread: real time, not the UI clock.)
-                    withContext(Dispatchers.IO) { delay(RESTART_WAIT_MS) }
-                    _state.update { it.copy(updating = false) }
+                    // The agent restarts a couple of seconds after answering, sometimes more: keep asking until the
+                    // new version answers, so the header doesn't show the old one. (Waited off the main thread:
+                    // real time, not the UI clock.)
+                    val back = withContext(Dispatchers.IO) { waitForVersion(c, r.to) }
+                    if (c !== client) return@launch
+                    _state.update {
+                        it.copy(
+                            updating = false,
+                            updateStatus = if (back) "Now running agent ${r.to}."
+                            else "Updated to ${r.to}, but the agent hasn't answered yet. Refresh in a moment.",
+                        )
+                    }
                     reload()
                 }
             }.onFailure { e -> _state.update { it.copy(updating = false, updateStatus = "Update failed: ${describe(e)}") } }
+        }
+    }
+
+    /** True once the agent answers as [version]; false if it hasn't within [RESTART_TIMEOUT_MS]. */
+    private suspend fun waitForVersion(c: ClaudeHostClient, version: String): Boolean {
+        delay(RESTART_FIRST_WAIT_MS)
+        val deadline = System.currentTimeMillis() + RESTART_TIMEOUT_MS
+        while (true) {
+            if (runCatching { c.info().agentVersion }.getOrNull() == version) return true
+            if (System.currentTimeMillis() >= deadline) return false
+            delay(RESTART_POLL_MS)
         }
     }
 
@@ -202,6 +221,8 @@ class ClaudeHostViewModel : ViewModel() {
     }
 
     private companion object {
-        const val RESTART_WAIT_MS = 5_000L
+        const val RESTART_FIRST_WAIT_MS = 3_000L
+        const val RESTART_POLL_MS = 2_000L
+        const val RESTART_TIMEOUT_MS = 60_000L
     }
 }

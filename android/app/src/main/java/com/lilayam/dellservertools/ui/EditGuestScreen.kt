@@ -67,7 +67,9 @@ fun EditGuestScreen(profile: ServerProfile, screen: Screen.EditGuest, vms: AppVi
     ForwardMessages(state.message, vms) { vm.clearMessage() }
 
     val detail = state.guest?.takeIf { it.vmid == screen.vmid && it.node == screen.node }
-    val config = detail?.config?.toMap()
+    // A guest that was just opened has no status yet and an empty config: that isn't "no settings",
+    // so wait for the real config instead of showing a blank form.
+    val config = detail?.takeIf { it.status != null }?.config?.toMap()
     val opts = state.createOptions?.takeIf { it.node == screen.node && !it.loading }
 
     var edit by remember(screen.vmid) { mutableStateOf<GuestEdit?>(null) }

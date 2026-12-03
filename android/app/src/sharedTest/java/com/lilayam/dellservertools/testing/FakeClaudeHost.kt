@@ -41,6 +41,13 @@ class FakeClaudeHost : Closeable {
     @Volatile
     var updates = 0
 
+    /** After an update, this many /info calls still answer as the old version (a slow restart). */
+    @Volatile
+    var staleInfoAfterUpdate = 0
+
+    @Volatile
+    private var oldVersion: String? = null
+
     private data class Folder(var health: String, var autostart: Boolean, var screen: String)
 
     private val folders = linkedMapOf(
@@ -75,7 +82,9 @@ class FakeClaudeHost : Closeable {
         }
         val req = if (body.isEmpty()) JSONObject() else JSONObject(String(body))
         return when {
-            path == "/api/v1/info" -> json(200, info())
+            path == "/api/v1/info" -> json(200, info().also { o ->
+                oldVersion?.let { if (staleInfoAfterUpdate > 0) { staleInfoAfterUpdate--; o.put("agentVersion", it) } }
+            })
             path == "/api/v1/folders" -> json(200, JSONObject().put("folders", JSONArray(folders.keys.map(::status)))
                 .put("user", "Me").put("defaults", defaults()))
             path == "/api/v1/action" && r.method == "POST" -> action(req)
@@ -85,6 +94,7 @@ class FakeClaudeHost : Closeable {
                     .put("available", version != "1.1.0"))
             path == "/api/v1/update" && r.method == "POST" -> {
                 val from = version
+                oldVersion = from
                 version = "1.1.0"
                 updates++
                 json(200, JSONObject().put("from", from).put("to", version).put("updated", from != version)
