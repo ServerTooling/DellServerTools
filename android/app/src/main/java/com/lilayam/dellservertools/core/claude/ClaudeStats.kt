@@ -44,8 +44,45 @@ data class ClaudeSessionStats(
     val ageSeconds: Long?,
 )
 
-data class ClaudeStats(val host: ClaudeHostStats, val sessions: List<ClaudeSessionStats>, val sampledAt: Long) {
+/** A linked git worktree of a folder's repository (Claude's `.claude/worktrees/…` ones, for instance). */
+data class ClaudeWorktree(
+    /** Relative to the folder when inside it, else `~/…`. */
+    val path: String,
+    /** Null when detached. */
+    val branch: String?,
+    val sizeBytes: Long,
+    /** Git still lists it but its directory is gone: `git worktree prune` clears it. */
+    val prunable: Boolean,
+)
+
+/** How much disk a folder takes, with its worktrees; measured by the agent every few minutes. */
+data class ClaudeFolderDisk(
+    val name: String,
+    /** The folder plus any worktrees outside it. */
+    val sizeBytes: Long,
+    val worktreesBytes: Long,
+    val worktrees: List<ClaudeWorktree>,
+    val measuredAt: Long?,
+) {
+    /** Many or big worktrees, or stale ones: worth a look before they pile up further. */
+    val needsCleanup: Boolean
+        get() = worktrees.size >= CLEANUP_COUNT || worktreesBytes >= CLEANUP_BYTES || worktrees.any { it.prunable }
+
+    companion object {
+        const val CLEANUP_COUNT = 5
+        const val CLEANUP_BYTES = 5L shl 30
+    }
+}
+
+data class ClaudeStats(
+    val host: ClaudeHostStats,
+    val sessions: List<ClaudeSessionStats>,
+    val sampledAt: Long,
+    val folders: List<ClaudeFolderDisk> = emptyList(),
+) {
     fun session(name: String): ClaudeSessionStats? = sessions.firstOrNull { it.name == name }
+
+    fun disk(name: String): ClaudeFolderDisk? = folders.firstOrNull { it.name == name }
 
     /**
      * Roughly how many more sessions fit in memory if each uses what the running ones do on average,
@@ -113,6 +150,19 @@ object ClaudeStatsFormat {
         else -> "${p.toInt()}%"
     }
 
+    /** "Disk 10 GB · 7 worktrees 8.7 GB", for a folder card. */
+    fun disk(d: ClaudeFolderDisk): String = buildList {
+        add("Disk ${bytes(d.sizeBytes)}")
+        if (d.worktrees.isNotEmpty()) {
+            add("${d.worktrees.size} worktree${if (d.worktrees.size == 1) "" else "s"} ${bytes(d.worktreesBytes)}")
+        }
+        d.worktrees.count { it.prunable }.takeIf { it > 0 }?.let { add("$it prunable") }
+    }.joinToString(" · ")
+
+    /** "fix-186 · 1.2 GB · .claude/worktrees/agent-a627", one line per worktree. */
+    fun worktree(w: ClaudeWorktree): String =
+        listOf(w.branch ?: "(detached)", if (w.prunable) "gone" else bytes(w.sizeBytes), w.path).joinToString(" · ")
+
     /** "CPU 0.3% · RAM 1.4 GB · 42 procs · up 12h 53m", for a folder card. */
     fun session(s: ClaudeSessionStats): String = buildList {
         add("CPU ${percent(s.cpuPercent)}")
@@ -153,10 +203,27 @@ object ClaudeStatsJson {
                 ageSeconds = s.nullableLong("ageSeconds"),
             )
         }
-        return ClaudeStats(host, sessions, o.optLong("sampledAt"))
+        val f = o.optJSONArray("folders")
+        val folders = if (f == null) emptyList() else (0 until f.length()).map { i ->
+            val d = f.getJSONObject(i)
+            val w = d.optJSONArray("worktrees")
+            ClaudeFolderDisk(
+                name = d.optString("name"),
+                sizeBytes = d.optLong("sizeBytes"),
+                worktreesBytes = d.optLong("worktreesBytes"),
+                worktrees = if (w == null) emptyList() else (0 until w.length()).map { j ->
+                    val t = w.getJSONObject(j)
+                    ClaudeWorktree(t.optString("path"), t.nullableString("branch"), t.optLong("sizeBytes"), t.optBoolean("prunable"))
+                },
+                measuredAt = d.nullableLong("measuredAt"),
+            )
+        }
+        return ClaudeStats(host, sessions, o.optLong("sampledAt"), folders)
     }
 
     private fun JSONObject.nullableDouble(key: String): Double? = if (isNull(key)) null else optDouble(key).takeUnless { it.isNaN() }
 
     private fun JSONObject.nullableLong(key: String): Long? = if (isNull(key)) null else optLong(key)
+
+    private fun JSONObject.nullableString(key: String): String? = if (isNull(key)) null else optString(key)
 }

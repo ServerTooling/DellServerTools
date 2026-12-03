@@ -1,4 +1,6 @@
 """Host health and per-session resource use, read from a fake /proc and cgroup tree."""
+import os
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -113,6 +115,69 @@ class CollectTest(unittest.TestCase):
         self.assertIsNone(out["host"]["uptimeSeconds"])
         self.assertEqual(0, out["host"]["memTotalBytes"])
         self.assertEqual([], out["sessions"])
+
+
+class DiskTest(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp())
+        self.repo = self.root / "repos" / "myproject"
+        (self.repo / "src").mkdir(parents=True)
+        (self.repo / "src" / "a.bin").write_bytes(b"x" * 100_000)
+
+    def test_dir_size_counts_blocks_once_and_never_follows_links(self):
+        base = stats.dir_size(self.repo)
+        self.assertGreaterEqual(base, 100_000)
+        os.link(self.repo / "src" / "a.bin", self.repo / "src" / "hard.bin")  # same file twice
+        (self.repo / "outside").symlink_to(self.root)                          # a loop if followed
+        self.assertEqual(base, stats.dir_size(self.repo))
+        self.assertEqual(0, stats.dir_size(self.root / "missing"))
+
+    def porcelain(self, text, code=0):
+        return lambda *a, **k: subprocess.CompletedProcess(a, code, stdout=text, stderr="")
+
+    def test_worktrees_from_git_porcelain(self):
+        out = stats.worktrees(self.repo, run=self.porcelain(
+            f"worktree {self.repo}\nHEAD 1\nbranch refs/heads/main\n\n"
+            f"worktree {self.repo}/.claude/worktrees/agent-1\nHEAD 2\nbranch refs/heads/fix-186\n\n"
+            f"worktree /elsewhere/gone\nHEAD 3\ndetached\nprunable gitdir file points to non-existent location\n\n"))
+        self.assertEqual([
+            {"path": f"{self.repo}/.claude/worktrees/agent-1", "branch": "fix-186", "prunable": False},
+            {"path": "/elsewhere/gone", "branch": None, "prunable": True},
+        ], out)
+        self.assertEqual([], stats.worktrees(self.repo, run=self.porcelain("", code=128)))  # not a git repo
+
+    def test_folder_size_includes_inside_worktrees_once_and_adds_outside_ones(self):
+        inside = self.repo / ".claude" / "worktrees" / "agent-1"
+        inside.mkdir(parents=True)
+        (inside / "big.bin").write_bytes(b"y" * 200_000)
+        outside = self.root / "wt-feature"
+        outside.mkdir()
+        (outside / "big.bin").write_bytes(b"z" * 300_000)
+        run = self.porcelain(f"worktree {self.repo}\nbranch refs/heads/main\n\n"
+                             f"worktree {inside}\nbranch refs/heads/fix-186\n\n"
+                             f"worktree {outside}\nbranch refs/heads/feature\n\n")
+        d = stats.folder_disk(self.repo, home=self.root, run=run)
+        w_in, w_out = stats.dir_size(inside), stats.dir_size(outside)
+        self.assertEqual(stats.dir_size(self.repo) + w_out, d["sizeBytes"])
+        self.assertEqual(w_in + w_out, d["worktreesBytes"])
+        self.assertEqual([".claude/worktrees/agent-1", "~/wt-feature"], [w["path"] for w in d["worktrees"]])
+        self.assertEqual(["fix-186", "feature"], [w["branch"] for w in d["worktrees"]])
+
+    def test_sizes_are_cached_and_remeasured_when_stale(self):
+        now = [1000.0]
+        calls = []
+        sizes = stats.DiskSizes(measure=lambda p: calls.append(p) or {"sizeBytes": 5, "worktreesBytes": 0, "worktrees": []},
+                                ttl=300, clock=lambda: now[0], background=False)
+        folders = {"myproject": self.repo, "other": self.root}
+        got = sizes.get(folders)
+        self.assertEqual({"myproject", "other"}, set(got))
+        self.assertEqual({"sizeBytes": 5, "worktreesBytes": 0, "worktrees": [], "measuredAt": 1000}, got["myproject"])
+        sizes.get(folders)
+        self.assertEqual(2, len(calls))            # cached: not measured again
+        self.assertEqual({"other"}, set(sizes.get({"other": self.root})))
+        now[0] += 300
+        sizes.get(folders)
+        self.assertEqual(4, len(calls))            # stale: measured again
 
 
 if __name__ == "__main__":

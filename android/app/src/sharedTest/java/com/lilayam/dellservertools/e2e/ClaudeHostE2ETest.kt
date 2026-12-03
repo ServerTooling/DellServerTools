@@ -89,6 +89,17 @@ class ClaudeHostE2ETest : E2ETest() {
         compose.onNodeWithTag("meter-disk-detail").assertTextEquals("256 GB of 1.0 TB · 768 GB free · ~/repos")
         compose.onNodeWithTag("host-uptime").assertTextContains("PC up 1d 1h", substring = true)
         compose.onNodeWithTag("host-headroom").assertTextEquals("1 running · room for ~9 more at 2.0 GB each (by RAM)")
+        compose.onNodeWithTag("host-folders").assertTextEquals("Folders 10 GB · worktrees 7.5 GB in 6")
+
+        // Folder disk use; tapping it lists the worktrees, biggest first, the stale one last.
+        showInDeck("disk-myproject")
+        compose.onNodeWithTag("disk-myproject").assertTextEquals("Disk 10 GB · 6 worktrees 7.5 GB · 1 prunable · clean up?  ▸")
+        showInDeck("disk-waiting-one")
+        compose.onNodeWithTag("disk-waiting-one").assertTextEquals("Disk 512 MB")
+        tapInDeck("disk-myproject")
+        waitForTag("worktrees-myproject")
+        compose.onNodeWithText("fix-1 · 1.5 GB · .claude/worktrees/agent-1").assertExists()
+        compose.onNodeWithText("fix-6 · gone · .claude/worktrees/agent-6").assertExists()
         showInDeck("folder-myproject")
         compose.onNodeWithTag("health-myproject").assertExists()
         waitForText("OFFLINE")

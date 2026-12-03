@@ -184,11 +184,17 @@ def agent_info(user=None):
             "hostname": socket.gethostname(), "defaults": claude_defaults(), "user": user}
 
 
+DISK_SIZES = stats.DiskSizes()
+
+
 def host_stats():
     """Host health and each running session's resource use (API.md, GET /api/v1/stats)."""
     disk = next((r for r in ROOTS if r.is_dir()), Path.home())
-    out = stats.collect({name: session_name(path) for name, path in folders().items()}, disk_path=disk)
+    fs = folders()
+    out = stats.collect({name: session_name(path) for name, path in fs.items()}, disk_path=disk)
     out["host"]["diskPath"] = str(disk).replace(str(Path.home()), "~", 1)
+    sizes = DISK_SIZES.get(fs)
+    out["folders"] = [{"name": name, **sizes[name]} for name in fs if name in sizes]
     return out
 
 

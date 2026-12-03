@@ -162,7 +162,19 @@ class FakeClaudeHost : Closeable {
             JSONObject().put("name", name).put("cpuPercent", 0.3).put("memoryBytes", 2 * gib).put("cacheBytes", gib)
                 .put("processes", 42).put("startedAt", 1_700_082_561L).put("ageSeconds", 7_500)
         }
-        return JSONObject().put("host", host).put("sessions", JSONArray(sessions)).put("sampledAt", 1_700_090_061L)
+        // myproject has six 1.5 GiB Claude worktrees (enough to suggest a cleanup), one of them stale.
+        val trees = (1..6).map { i ->
+            JSONObject().put("path", ".claude/worktrees/agent-$i").put("branch", "fix-$i")
+                .put("sizeBytes", if (i == 6) 0 else 3 * gib / 2).put("prunable", i == 6)
+        }
+        val disk = JSONArray(listOf(
+            JSONObject().put("name", "myproject").put("sizeBytes", 10 * gib).put("worktreesBytes", 15 * gib / 2)
+                .put("worktrees", JSONArray(trees)).put("measuredAt", 1_700_090_000L),
+            JSONObject().put("name", "waiting-one").put("sizeBytes", 512L shl 20).put("worktreesBytes", 0)
+                .put("worktrees", JSONArray()).put("measuredAt", 1_700_090_000L),
+        ))
+        return JSONObject().put("host", host).put("sessions", JSONArray(sessions)).put("folders", disk)
+            .put("sampledAt", 1_700_090_061L)
     }
 
     private fun info() = JSONObject().put("agentVersion", version).put("apiVersion", 1).put("hostname", "mypc")

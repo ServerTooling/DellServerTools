@@ -2,7 +2,9 @@ package com.lilayam.dellservertools.core.claude
 
 import org.json.JSONObject
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 /** The agent's GET /api/v1/stats as linux-agent/API.md documents it, and how the Deck shows it. */
@@ -25,8 +27,19 @@ class ClaudeStatsTest {
                       "uptimeSeconds": 46657, "bootTime": 1700000000},
              "sessions": [{"name": "myproject", "cpuPercent": null, "memoryBytes": 1462419456, "cacheBytes": 3308204032,
                            "processes": 42, "startedAt": 1700000500, "ageSeconds": 46389}],
+             "folders": [{"name": "myproject", "sizeBytes": 10737418240, "worktreesBytes": 1073741824, "measuredAt": 1700046600,
+                          "worktrees": [{"path": ".claude/worktrees/agent-1", "branch": "fix-186", "sizeBytes": 1073741824, "prunable": false},
+                                        {"path": "~/wt-old", "branch": null, "sizeBytes": 0, "prunable": true}]}],
              "sampledAt": 1700046657}
         """.trimIndent()))
+        val d = s.disk("myproject")!!
+        assertEquals(10 * gib, d.sizeBytes)
+        assertEquals(listOf("fix-186", null), d.worktrees.map { it.branch })
+        assertEquals(listOf(false, true), d.worktrees.map { it.prunable })
+        assertEquals("Disk 10 GB · 2 worktrees 1.0 GB · 1 prunable", ClaudeStatsFormat.disk(d))
+        assertEquals("fix-186 · 1.0 GB · .claude/worktrees/agent-1", ClaudeStatsFormat.worktree(d.worktrees[0]))
+        assertEquals("(detached) · gone · ~/wt-old", ClaudeStatsFormat.worktree(d.worktrees[1]))
+        assertNull(s.disk("other"))
         assertEquals(3.2, s.host.cpuPercent)
         assertEquals(listOf(0.52, 0.40, 0.31), s.host.load)
         assertEquals(46963892224 - 37369253888, s.host.memUsedBytes)
@@ -62,6 +75,19 @@ class ClaudeStatsTest {
         assertEquals(Pressure.CRITICAL, Pressure.of(0.9f))
         assertEquals(0.25f, stats(24 * gib).host.memFraction)
         assertEquals(0.75f, stats(24 * gib).host.diskFraction)
+    }
+
+    @Test
+    fun `worktrees are flagged for cleanup when many, big or stale`() {
+        fun disk(count: Int, each: Long, prunable: Boolean = false) = ClaudeFolderDisk(
+            "a", 0, count * each, List(count) { ClaudeWorktree("w$it", "b$it", each, prunable && it == 0) }, 0,
+        )
+        assertFalse(disk(4, gib).needsCleanup)
+        assertTrue(disk(5, 1).needsCleanup)            // many
+        assertTrue(disk(2, 3 * gib).needsCleanup)      // big: 6 GiB
+        assertTrue(disk(1, 1, prunable = true).needsCleanup)
+        assertEquals("Disk 0 B", ClaudeStatsFormat.disk(ClaudeFolderDisk("a", 0, 0, emptyList(), null)))
+        assertEquals("Disk 1.0 GB · 1 worktree 1.0 GB", ClaudeStatsFormat.disk(ClaudeFolderDisk("a", gib, gib, listOf(ClaudeWorktree("w", "b", gib, false)), null)))
     }
 
     @Test

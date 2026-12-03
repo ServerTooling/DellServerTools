@@ -67,11 +67,13 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.lilayam.dellservertools.core.ServerProfile
 import com.lilayam.dellservertools.core.claude.ClaudeFolder
+import com.lilayam.dellservertools.core.claude.ClaudeFolderDisk
 import com.lilayam.dellservertools.core.claude.ClaudeHealth
 import com.lilayam.dellservertools.core.claude.ClaudeKey
 import com.lilayam.dellservertools.core.claude.ClaudeSessionStats
@@ -194,7 +196,7 @@ fun ClaudeHostScreen(profile: ServerProfile, vms: AppViewModels) {
                     item { Text("No folders in ~/repos yet. Clone one above.", color = Deck.dim, fontFamily = Deck.mono) }
                 }
                 items(state.folders, key = { it.name }) { f ->
-                    FolderCard(f, f.name in state.busy, state.output[f.name], state.stats?.session(f.name), vm)
+                    FolderCard(f, f.name in state.busy, state.output[f.name], state.stats?.session(f.name), state.stats?.disk(f.name), vm)
                 }
                 item {
                     Text(
@@ -289,6 +291,15 @@ private fun HostHealth(stats: ClaudeStats) {
             Text("PC up ${ClaudeStatsFormat.duration(up)}$since", color = Deck.dim, fontFamily = Deck.mono, fontSize = 12.sp,
                 modifier = Modifier.padding(top = 10.dp).testTag("host-uptime"))
         }
+        if (stats.folders.isNotEmpty()) {
+            val trees = stats.folders.sumOf { it.worktrees.size }
+            Text(
+                "Folders ${ClaudeStatsFormat.bytes(stats.folders.sumOf { it.sizeBytes })}" +
+                    (if (trees > 0) " · worktrees ${ClaudeStatsFormat.bytes(stats.folders.sumOf { it.worktreesBytes })} in $trees" else ""),
+                color = if (stats.folders.any { it.needsCleanup }) Deck.wait else Deck.dim, fontFamily = Deck.mono, fontSize = 12.sp,
+                modifier = Modifier.padding(top = 4.dp).testTag("host-folders"),
+            )
+        }
         val running = stats.sessions.size
         val headroom = stats.headroom
         val average = stats.averageSessionMemory
@@ -300,6 +311,30 @@ private fun HostHealth(stats: ClaudeStats) {
             color = if (headroom != null && headroom < 2) Deck.wait else Deck.violet, fontFamily = Deck.mono, fontSize = 12.sp,
             modifier = Modifier.padding(top = 4.dp).testTag("host-headroom"),
         )
+    }
+}
+
+/** The folder's disk use; tapping it lists the worktrees, and many or big ones are flagged for cleanup. */
+@Composable
+private fun FolderDisk(name: String, d: ClaudeFolderDisk) {
+    var open by remember(name) { mutableStateOf(false) }
+    val color = if (d.needsCleanup) Deck.wait else Deck.dim
+    val text = ClaudeStatsFormat.disk(d) + (if (d.needsCleanup) " · clean up?" else "") +
+        (if (d.worktrees.isNotEmpty()) (if (open) "  ▾" else "  ▸") else "")
+    Text(
+        text, color = color, fontFamily = Deck.mono, fontSize = 11.sp,
+        modifier = Modifier
+            .padding(start = 24.dp, top = 4.dp)
+            .then(if (d.worktrees.isNotEmpty()) Modifier.clickable { open = !open } else Modifier)
+            .testTag("disk-$name"),
+    )
+    if (open) {
+        Column(Modifier.padding(start = 36.dp, top = 2.dp).testTag("worktrees-$name")) {
+            d.worktrees.sortedByDescending { it.sizeBytes }.forEach { w ->
+                Text(ClaudeStatsFormat.worktree(w), color = if (w.prunable) Deck.wait else Deck.dim, fontFamily = Deck.mono,
+                    fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
     }
 }
 
@@ -384,7 +419,14 @@ private fun NewNode(state: ClaudeHostUiState, vm: ClaudeHostViewModel) {
 }
 
 @Composable
-private fun FolderCard(f: ClaudeFolder, busy: Boolean, output: String?, usage: ClaudeSessionStats?, vm: ClaudeHostViewModel) {
+private fun FolderCard(
+    f: ClaudeFolder,
+    busy: Boolean,
+    output: String?,
+    usage: ClaudeSessionStats?,
+    disk: ClaudeFolderDisk?,
+    vm: ClaudeHostViewModel,
+) {
     val color = Deck.of(f.health)
     var feedOpen by remember(f.name) { mutableStateOf(false) }
     val showFeed = feedOpen || f.health == ClaudeHealth.INPUT_REQUIRED
@@ -412,6 +454,7 @@ private fun FolderCard(f: ClaudeFolder, busy: Boolean, output: String?, usage: C
             Text(ClaudeStatsFormat.session(usage), color = Deck.violet, fontFamily = Deck.mono, fontSize = 11.sp,
                 modifier = Modifier.padding(start = 24.dp, top = 4.dp).testTag("stats-${f.name}"))
         }
+        disk?.let { FolderDisk(f.name, it) }
         if (f.health == ClaudeHealth.ONLINE && f.link != null) {
             Button(
                 onClick = { uri.openUri(f.link) },

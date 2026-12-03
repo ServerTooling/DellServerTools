@@ -11,10 +11,14 @@ Session CPU is a share of the whole host (all cores), so it adds up with the hos
 import os
 import re
 import shutil
+import stat as statmod
+import subprocess
+import threading
 import time
 from pathlib import Path
 
 SAMPLE_SECONDS = 0.5
+DISK_TTL = 300           # folder sizes are re-measured at most every 5 minutes, in the background
 
 
 def _read(path):
@@ -165,3 +169,113 @@ def collect(sessions, proc="/proc", cgroup_root="/sys/fs/cgroup", disk_path=None
             "uptimeSeconds": int(up) if up is not None else None,
             "bootTime": int(now - up) if up is not None else None}
     return {"host": host, "sessions": out_sessions, "sampledAt": int(now)}
+
+
+def dir_size(path, seen=None):
+    """Bytes `path` takes on disk (allocated blocks), without following links or leaving its
+    filesystem, counting hard-linked files once."""
+    seen = set() if seen is None else seen
+    total = 0
+    try:
+        root_dev = os.lstat(path).st_dev
+    except OSError:
+        return 0
+    stack = [str(path)]
+    while stack:
+        d = stack.pop()
+        try:
+            it = os.scandir(d)
+        except OSError:
+            continue
+        with it:
+            for e in it:
+                try:
+                    st = e.stat(follow_symlinks=False)
+                except OSError:
+                    continue
+                if (st.st_dev, st.st_ino) in seen:
+                    continue
+                seen.add((st.st_dev, st.st_ino))
+                total += getattr(st, "st_blocks", 0) * 512
+                if statmod.S_ISDIR(st.st_mode) and st.st_dev == root_dev:
+                    stack.append(e.path)
+    return total
+
+
+def worktrees(path, run=subprocess.run):
+    """The repository's linked worktrees (not the main one): [{"path", "branch", "prunable"}]."""
+    try:
+        r = run(["git", "-C", str(path), "worktree", "list", "--porcelain"], capture_output=True, text=True, timeout=15)
+    except (OSError, subprocess.SubprocessError):
+        return []
+    if r.returncode != 0:
+        return []
+    out, cur = [], None
+    for line in r.stdout.splitlines() + [""]:
+        if line.startswith("worktree "):
+            cur = {"path": line[len("worktree "):], "branch": None, "prunable": False}
+        elif cur is not None and line.startswith("branch "):
+            cur["branch"] = line[len("branch "):].removeprefix("refs/heads/")
+        elif cur is not None and line == "detached":
+            cur["branch"] = None
+        elif cur is not None and line.startswith("prunable"):
+            cur["prunable"] = True
+        elif line == "" and cur is not None:
+            out.append(cur)
+            cur = None
+    return out[1:]  # the first entry is the main worktree, the folder itself
+
+
+def folder_disk(path, home=None, run=subprocess.run):
+    """How much a folder takes, and each of its worktrees (inside the folder, e.g. .claude/worktrees/,
+    or elsewhere). `sizeBytes` is the folder plus worktrees outside it, so nothing is counted twice."""
+    home = str(home or Path.home())
+    path = Path(path)
+    size = dir_size(path)
+    trees = []
+    for w in worktrees(path, run):
+        wp = Path(w["path"])
+        w_size = 0 if w["prunable"] else dir_size(wp)
+        inside = str(wp).startswith(str(path) + os.sep)
+        if not inside:
+            size += w_size
+        shown = os.path.relpath(wp, path) if inside else str(wp).replace(home, "~", 1)
+        trees.append({"path": shown, "branch": w["branch"], "sizeBytes": w_size, "prunable": w["prunable"]})
+    return {"sizeBytes": size, "worktreesBytes": sum(t["sizeBytes"] for t in trees), "worktrees": trees}
+
+
+class DiskSizes:
+    """Folder sizes, measured in a background thread at most every DISK_TTL seconds, so a stats call
+    never waits for a walk of the disk. Until the first walk finishes a folder has no entry."""
+
+    def __init__(self, measure=folder_disk, ttl=DISK_TTL, clock=time.time, background=True):
+        self.measure, self.ttl, self.clock, self.background = measure, ttl, clock, background
+        self._lock = threading.Lock()
+        self._sizes, self._measured, self._running = {}, None, False
+
+    def get(self, folders):
+        """{folder name: {..., "measuredAt"}} for the given {name: path}; starts a refresh when stale."""
+        with self._lock:
+            stale = self._measured is None or self.clock() - self._measured >= self.ttl
+            start = stale and not self._running
+            if start:
+                self._running = True
+        if start:
+            if self.background:
+                threading.Thread(target=self._refresh, args=(dict(folders),), daemon=True).start()
+            else:
+                self._refresh(dict(folders))
+        with self._lock:
+            return {n: v for n, v in self._sizes.items() if n in folders}
+
+    def _refresh(self, folders):
+        sizes = {}
+        try:
+            for name, path in folders.items():
+                try:
+                    sizes[name] = {**self.measure(path), "measuredAt": int(self.clock())}
+                except Exception:  # an unreadable folder shouldn't stop the others
+                    continue
+        finally:
+            with self._lock:
+                self._sizes, self._measured, self._running = sizes, self.clock(), False
