@@ -1,7 +1,6 @@
 package com.lilayam.dellservertools.ui
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,8 +21,6 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -39,6 +36,10 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.graphics.Color
+import com.lilayam.dellservertools.ui.theme.AppTheme
+import com.lilayam.dellservertools.ui.theme.Blueprint
+import com.lilayam.dellservertools.ui.theme.blueprintGrid
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
 /** Shared view models, created by the activity. */
@@ -54,8 +55,7 @@ class AppViewModels(
 
 @Composable
 fun DellServerToolsApp(vms: AppViewModels, onExit: () -> Unit) {
-    val colors = if (isSystemInDarkTheme()) darkColorScheme() else lightColorScheme()
-    MaterialTheme(colorScheme = colors) {
+    AppTheme {
         val state by vms.servers.state.collectAsStateWithLifecycle()
         val snackbar = remember { SnackbarHostState() }
 
@@ -82,6 +82,9 @@ fun DellServerToolsApp(vms: AppViewModels, onExit: () -> Unit) {
             // Edge to edge: keep snackbars above the phone's navigation bar.
             snackbarHost = { SnackbarHost(snackbar, Modifier.navigationBarsPadding()) },
             contentWindowInsets = WindowInsets(0, 0, 0, 0),
+            // The grid paper is drawn once behind every screen; screens keep transparent backgrounds.
+            containerColor = Color.Transparent,
+            modifier = Modifier.blueprintGrid(Blueprint.colors),
         ) { padding ->
             Box(
                 Modifier

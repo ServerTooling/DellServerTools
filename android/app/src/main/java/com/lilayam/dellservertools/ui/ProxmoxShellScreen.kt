@@ -1,5 +1,6 @@
 package com.lilayam.dellservertools.ui
 
+import com.lilayam.dellservertools.ui.theme.Blueprint
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -86,9 +87,9 @@ fun ProxmoxShellScreen(screen: Screen.ProxmoxShell, vms: AppViewModels) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         StatusDot(
                             when {
-                                state.connected -> Color(0xFF2E7D32)
-                                state.status.startsWith("Connecting") -> Color(0xFFF9A825)
-                                else -> Color(0xFFC62828)
+                                state.connected -> Blueprint.colors.ok
+                                state.status.startsWith("Connecting") -> Blueprint.colors.warn
+                                else -> Blueprint.colors.bad
                             },
                         )
                         Spacer(Modifier.width(6.dp))

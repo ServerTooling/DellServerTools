@@ -33,17 +33,18 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Terminal
-import androidx.compose.material3.Card
+import com.lilayam.dellservertools.ui.theme.Blueprint
+import com.lilayam.dellservertools.ui.theme.Card
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledTonalButton
+import com.lilayam.dellservertools.ui.theme.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
+import com.lilayam.dellservertools.ui.theme.OutlinedButton
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -51,6 +52,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -90,15 +92,20 @@ import java.util.Date
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-internal val Green = Color(0xFF2E7D32)
-internal val Amber = Color(0xFFF9A825)
-internal val Red = Color(0xFFC62828)
-private val Grey = Color(0xFF9E9E9E)
+// State colours come from the theme, so they read well in light and dark.
+internal val Green: Color @Composable @ReadOnlyComposable get() = Blueprint.colors.ok
+internal val Amber: Color @Composable @ReadOnlyComposable get() = Blueprint.colors.warn
+internal val Red: Color @Composable @ReadOnlyComposable get() = Blueprint.colors.bad
+private val Grey: Color @Composable @ReadOnlyComposable get() = Blueprint.colors.off
 
+@Composable
+@ReadOnlyComposable
 private fun statusColor(status: String): Color = when (status) {
     "running", "online", "available", "OK" -> Green
     "paused", "suspended", "prelaunch" -> Amber
-    "stopped", "offline", "unknown" -> Red
+    // A stopped guest is a normal state, not an alarm.
+    "stopped" -> Grey
+    "offline", "unknown" -> Red
     else -> Grey
 }
 
@@ -435,6 +442,8 @@ private fun DiskRow(disk: PhysicalDisk) {
     }
 }
 
+@Composable
+@ReadOnlyComposable
 private fun diskHealthColor(health: String): Color = when (health.uppercase()) {
     "PASSED", "OK" -> Green
     "", "UNKNOWN" -> Grey
