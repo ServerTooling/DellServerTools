@@ -74,6 +74,8 @@ class ScreenshotTest : ProxmoxE2ETestBase() {
         tap("save")
         waitForText("Linux · Claude · 127.0.0.1:${agent.port}")
         waitUntil { compose.onAllNodesWithText("Online").fetchSemanticsNodes().size >= 2 }
+        // The "Paired with…" snackbar would cover the bottom of this shot and the next.
+        waitUntil(15_000) { compose.onAllNodesWithText("Paired with", substring = true).fetchSemanticsNodes().isEmpty() }
         shot("1-home")
 
         compose.onAllNodesWithText("mypc").onLast().performClick()

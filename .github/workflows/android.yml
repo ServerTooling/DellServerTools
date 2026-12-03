@@ -132,6 +132,8 @@ jobs:
           api-level: 31
           arch: x86_64
           target: google_apis
+          # A current phone size and density, so screenshots and E2E runs match what people see.
+          profile: pixel_6
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
           working-directory: android

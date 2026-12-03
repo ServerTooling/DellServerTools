@@ -24,7 +24,8 @@ class ProxmoxNavigationE2ETest : ProxmoxE2ETestBase() {
         addServerAndConnect()
         waitForText("100 · web-01")
 
-        compose.onNodeWithContentDescription("Tasks").performClick()
+        compose.onNodeWithContentDescription("More").performClick()
+        compose.onNodeWithText("Tasks").performClick()
         waitForText("qmstart 100")
         compose.onNodeWithText("qmstart 100").performClick()
         waitForText("TASK OK")

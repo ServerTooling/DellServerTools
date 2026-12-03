@@ -16,6 +16,7 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -40,6 +41,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Terminal
@@ -151,19 +153,38 @@ fun ProxmoxHomeScreen(profile: ServerProfile, vms: AppViewModels) {
             eyebrow = state.version?.let { "Proxmox VE $it" } ?: "Proxmox VE",
             onBack = { vms.servers.back() },
         ) {
-            IconButton(onClick = { openWebUi(profile, vms) }, enabled = state.connected) {
-                Icon(Icons.Filled.Public, "Full web interface")
-            }
+            IconButton(onClick = { vms.servers.openShell(profile) }) { Icon(Icons.Filled.Terminal, "SSH shell") }
             IconButton(
                 onClick = { showCreate = true },
                 enabled = state.connected,
             ) { Icon(Icons.Filled.Add, "Create container or VM") }
-            IconButton(onClick = { vms.servers.openShell(profile) }) { Icon(Icons.Filled.Terminal, "SSH shell") }
-            IconButton(onClick = { vms.servers.navigate(Screen.Tasks(profile.id)) }, enabled = state.connected) {
-                Icon(Icons.AutoMirrored.Filled.List, "Tasks")
-            }
             IconButton(onClick = { if (state.connected) vm.refreshResources() else vm.retry() }) {
                 Icon(Icons.Filled.Refresh, "Refresh")
+            }
+            // Three icons as in the design leave the title room; the rest go in a menu.
+            Box {
+                var menu by remember { mutableStateOf(false) }
+                IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, "More") }
+                androidx.compose.material3.DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                    androidx.compose.material3.DropdownMenuItem(
+                        text = { Text("Tasks") },
+                        leadingIcon = { Icon(Icons.AutoMirrored.Filled.List, null) },
+                        enabled = state.connected,
+                        onClick = {
+                            menu = false
+                            vms.servers.navigate(Screen.Tasks(profile.id))
+                        },
+                    )
+                    androidx.compose.material3.DropdownMenuItem(
+                        text = { Text("Full web interface") },
+                        leadingIcon = { Icon(Icons.Filled.Public, null) },
+                        enabled = state.connected,
+                        onClick = {
+                            menu = false
+                            openWebUi(profile, vms)
+                        },
+                    )
+                }
             }
         }
         BusyBar(state.busy)
