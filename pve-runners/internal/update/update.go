@@ -32,6 +32,8 @@ const (
 	SigAsset  = "SHA256SUMS.sig"
 	// HealthTimeout is how long a freshly installed binary has to confirm it is healthy.
 	HealthTimeout = 90 * time.Second
+	// verifyUnit is the transient systemd unit that runs `update verify` after the health window.
+	verifyUnit = "pve-runners-update-verify"
 )
 
 func BinaryAsset(goarch string) string { return "pve-runners-linux-" + goarch }
@@ -398,6 +400,11 @@ func (u *Updater) Install(ctx context.Context, tag string, bin []byte) error {
 	if err != nil {
 		return err
 	}
+	// The verifier of the previous update stays loaded for the whole health window even after that
+	// update confirmed. Left alone, it blocks the new verifier's unit name and then fires on the new
+	// update's pending file, rolling it back as unhealthy and skipping its tag. Pending() is false here,
+	// so that verifier has nothing left to check.
+	_ = u.Exec(ctx, "systemctl", "stop", verifyUnit+".timer")
 	prev := u.BinPath + ".prev"
 	if err := writeAtomic(prev, cur, 0o755); err != nil {
 		return err
@@ -409,8 +416,13 @@ func (u *Updater) Install(ctx context.Context, tag string, bin []byte) error {
 	if err := writeAtomic(u.BinPath, bin, 0o755); err != nil {
 		return err
 	}
-	if err := u.Exec(ctx, "systemd-run", "--unit=pve-runners-update-verify", "--collect",
-		fmt.Sprintf("--on-active=%d", int(HealthTimeout.Seconds())), prev, "update", "verify"); err != nil {
+	if err := u.Exec(ctx, "systemd-run", "--unit="+verifyUnit, "--collect",
+		fmt.Sprintf("--on-active=%d", int(HealthTimeout.Seconds())), prev, "update", "verify", tag); err != nil {
+		// Without a verifier nothing would roll back a bad binary, so put the running one back.
+		if rerr := writeAtomic(u.BinPath, cur, 0o755); rerr != nil {
+			return fmt.Errorf("schedule update verifier: %w; restore binary: %v", err, rerr)
+		}
+		_ = os.Remove(u.pendingFile())
 		return fmt.Errorf("schedule update verifier: %w", err)
 	}
 	return u.Exec(ctx, "systemctl", "--no-block", "restart", "pve-runners.service")
@@ -441,7 +453,9 @@ func (u *Updater) Confirm(version string) error {
 
 // Verify runs from the previous binary after the health window. If the new binary never confirmed,
 // it is replaced by .prev, its tag is skipped from now on, and the service restarts on the old build.
-func (u *Updater) Verify(ctx context.Context) (rolledBack string, err error) {
+// tag is the update the verifier was scheduled for; a pending file for another update is left alone
+// (verifiers scheduled by older builds pass no tag).
+func (u *Updater) Verify(ctx context.Context, tag string) (rolledBack string, err error) {
 	b, err := os.ReadFile(u.pendingFile())
 	if errors.Is(err, os.ErrNotExist) {
 		return "", nil
@@ -452,6 +466,9 @@ func (u *Updater) Verify(ctx context.Context) (rolledBack string, err error) {
 	var p pending
 	if err := json.Unmarshal(b, &p); err != nil {
 		return "", err
+	}
+	if tag != "" && p.To != tag {
+		return "", nil
 	}
 	prev, err := os.ReadFile(u.BinPath + ".prev")
 	if err != nil {

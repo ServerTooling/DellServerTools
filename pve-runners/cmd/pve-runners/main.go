@@ -180,7 +180,11 @@ func run(args []string) error {
 		if len(rest) > 0 && rest[0] == "verify" {
 			// Started by systemd-run from the previous binary after an update.
 			u := updater(nil)
-			tag, err := u.Verify(ctx)
+			var forTag string
+			if len(rest) > 1 {
+				forTag = rest[1]
+			}
+			tag, err := u.Verify(ctx, forTag)
 			if tag != "" {
 				notifier(nil).Send(ctx, notify.UpdateRollback, fmt.Sprintf("%s did not come up healthy; rolled back", tag))
 			}
