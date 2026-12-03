@@ -14,10 +14,7 @@ import androidx.compose.material3.TabRowDefaults
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.text
 import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.withStyle
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -215,13 +212,10 @@ private fun OverviewTab(state: RunnersUiState, settings: RunnersSettings) {
                             ListRow(first = i == 0, modifier = Modifier.testTag("runner-${r.id}")) {
                                 StatusDot(if (r.status == "running") Blueprint.colors.ok else Blueprint.colors.off)
                                 Column(Modifier.weight(1f)) {
-                                    Text(
-                                        buildAnnotatedString {
-                                            withStyle(SpanStyle(fontFamily = Blueprint.mono, color = Blueprint.colors.muted)) { append("${r.id} ") }
-                                            append(r.name)
-                                        },
-                                        style = BlueprintText.name, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                                    )
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Text("${r.id}", style = BlueprintText.meta, modifier = Modifier.padding(end = 8.dp))
+                                        Text(r.name, style = BlueprintText.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }
                                     Text("${r.pool} · ${r.owner} · ${r.age}", style = BlueprintText.meta)
                                 }
                                 StatusBadge(r.status, if (r.status == "running") Tone.OK else Tone.NEUTRAL)

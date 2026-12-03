@@ -32,6 +32,7 @@ class ProxmoxNavigationE2ETest : ProxmoxE2ETestBase() {
         compose.onNodeWithContentDescription("Back").performClick()
         compose.onNodeWithContentDescription("Back").performClick()
 
+        scrollListTo("pve") // the node sits below the guests
         waitForText("pve")
         compose.onNodeWithText("pve").performClick()
         waitForText("Node pve")

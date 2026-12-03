@@ -22,6 +22,7 @@ class GraphsE2ETest : ProxmoxE2ETestBase() {
     fun showsNodeGraphsForAnotherTimeSpan() {
         addServerAndConnect()
         waitForText("100 · web-01")
+        scrollListTo("pve") // the node sits below the guests
         compose.onNodeWithText("pve").performClick()
         waitForText("Node pve")
         waitFor("node-graphs")
