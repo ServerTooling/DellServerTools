@@ -3,6 +3,7 @@ package com.lilayam.dellservertools.e2e
 import android.content.Context
 import android.content.Intent
 import android.view.ViewGroup
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.hasAnyAncestor
@@ -14,6 +15,7 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
@@ -102,7 +104,15 @@ abstract class E2ETest {
     }
 
     protected fun tap(tag: String) {
-        scrolledTo(tag).performClick()
+        val node = scrolledTo(tag)
+        try {
+            node.performClick()
+        } catch (e: AssertionError) {
+            // Robolectric sometimes refuses the touch on a later test of a class (a window left over by the
+            // previous test); the click action still exercises the same handler.
+            if (e.message?.contains("inject touch input") != true) throw e
+            node.performSemanticsAction(SemanticsActions.OnClick)
+        }
     }
 
     /** The node, scrolled into view when it sits in a scrollable column; a dialog's buttons sit outside one. */
