@@ -9,7 +9,8 @@ only; no pip packages, no new dependencies. Unrelated to the Gradle build.
 - `claude-rc.sh` — the CLI (`start|check|stop|attach|log|status|mode|autostart|boot|version|update|rollback|pair|devices`).
   Sessions run in GNU screen inside their own `systemd-run --user --scope`, so they survive the agent restarting.
 - `rc-web/server.py` — HTTP API on 127.0.0.1 (`tailscale serve` shares it). `rc-web/devices.py` — pairing codes,
-  paired devices, HMAC request signatures. `rc-web/agent_update.py` — self-update/rollback.
+  paired devices, HMAC request signatures. `rc-web/agent_update.py` — self-update/rollback. `rc-web/stats.py` —
+  host health and per-session CPU/memory from /proc and each session's systemd scope cgroup.
 - `install.sh` — installs into `~/.local/share/claude-control/<version>/` + `current` symlink, writes the user units;
   `--activate` is what an update runs. `build-release.sh OUTDIR` — the release tarball + `SHA256SUMS`.
 - `VERSION` — the agent version; a release tag `linux-agent-v<VERSION>` must match it.

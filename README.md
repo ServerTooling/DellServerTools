@@ -69,7 +69,9 @@ This app talks to the iDRAC over **SSH** instead:
 For PCs running the [claude-rc agent](linux-agent) (no Proxmox needed), over [Tailscale](https://tailscale.com):
 
 - **Folders** in `~/repos` with their Remote Control status: **Online**, **Input req** (waiting for an answer),
-  **Offline**, and **Open session** to jump into the Claude app.
+  **Offline**, and **Open session** to jump into the Claude app (**New session** once its conversations ended).
+- **Host health**: CPU, RAM and disk meters, how long the PC has been up, and roughly how many more sessions fit;
+  each running session's CPU, memory, process count and age on its card (agent 1.1.0+).
 - **Start / Restart / Stop / Log** per folder; answer one-time questions (**Yes / No / 1 / 2 / Enter**) while
   reading the session's terminal; **Auto start on reboot**.
 - **New node**: clone a GitHub `owner/repo` or create an empty git folder.

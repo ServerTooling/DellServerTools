@@ -110,6 +110,13 @@ class ClaudeHostClient(
 
     fun checkUpdate(): ClaudeUpdateCheck = ClaudeHostJson.updateCheck(JSONObject(request("GET", "/api/v1/update")))
 
+    /** Host health and what each session uses; null from an agent older than 1.1.0, which has no stats. */
+    fun stats(): ClaudeStats? = try {
+        ClaudeStatsJson.stats(JSONObject(request("GET", "/api/v1/stats")))
+    } catch (e: ClaudeApiException) {
+        if (e.httpStatus == 404) null else throw e
+    }
+
     fun update(): ClaudeUpdateResult = ClaudeHostJson.updateResult(JSONObject(request("POST", "/api/v1/update", JSONObject())))
 
     private fun action(folder: String, action: String, extra: JSONObject = JSONObject()): ClaudeActionResult {

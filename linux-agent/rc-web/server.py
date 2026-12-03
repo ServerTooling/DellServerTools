@@ -35,6 +35,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import agent_update  # noqa: E402  (next to this file; -I keeps the script dir off sys.path)
 import devices  # noqa: E402
+import stats  # noqa: E402
 
 API_VERSION = 1
 CLAUDE_RC = Path(os.environ.get("CLAUDE_RC_SCRIPT") or (HERE.parent / "claude-rc.sh")).resolve()
@@ -181,6 +182,14 @@ def claude_defaults():
 def agent_info(user=None):
     return {"agentVersion": agent_update.installed_version(), "apiVersion": API_VERSION,
             "hostname": socket.gethostname(), "defaults": claude_defaults(), "user": user}
+
+
+def host_stats():
+    """Host health and each running session's resource use (API.md, GET /api/v1/stats)."""
+    disk = next((r for r in ROOTS if r.is_dir()), Path.home())
+    out = stats.collect({name: session_name(path) for name, path in folders().items()}, disk_path=disk)
+    out["host"]["diskPath"] = str(disk).replace(str(Path.home()), "~", 1)
+    return out
 
 
 def list_folders():
@@ -388,6 +397,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(200, {"folders": list_folders(), "user": user, "defaults": claude_defaults()})
         if self.path == "/api/v1/update":
             return self._json(*check_update())
+        if self.path == "/api/v1/stats":
+            return self._json(200, host_stats())
         return self._json(404, {"error": "not found", "code": "not_found"})
 
     def do_POST(self):

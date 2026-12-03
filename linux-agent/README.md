@@ -2,10 +2,11 @@
 
 Runs [Claude Code Remote Control](https://claude.ai/code) for each project folder on a Linux PC and lets the
 DellServerTools app manage it from your phone: see each folder's status (Online / Input req / Offline), start,
-restart and stop sessions, answer one-time questions, open the session, start folders at boot, clone a repo or make
-a new folder, and update the agent. Everything goes over [Tailscale](https://tailscale.com); nothing is exposed to
-your LAN or the internet. Needs the [Claude CLI](https://claude.ai/install.sh) (signed in), GNU `screen`, Tailscale
-and Python 3.12+ (standard library only).
+restart and stop sessions, see host health (CPU, RAM, disk, uptime) and what each session uses, answer one-time
+questions, open the session, start folders at boot, clone a repo or make a new folder, and update the agent.
+Everything goes over [Tailscale](https://tailscale.com); nothing is exposed to your LAN or the internet. Needs the
+[Claude CLI](https://claude.ai/install.sh) (signed in), GNU `screen`, Tailscale and Python 3.12+ (standard library
+only).
 
 ## Install
 

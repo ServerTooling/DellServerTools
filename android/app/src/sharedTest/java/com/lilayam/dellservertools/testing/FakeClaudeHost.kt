@@ -48,6 +48,10 @@ class FakeClaudeHost : Closeable {
     @Volatile
     private var oldVersion: String? = null
 
+    /** False plays an agent older than 1.1.0, which has no /api/v1/stats. */
+    @Volatile
+    var hasStats = true
+
     private data class Folder(var health: String, var autostart: Boolean, var screen: String, var sessionEnded: Boolean = false)
 
     /** The folder's conversation was archived: Remote Control keeps running and offers its environment link. */
@@ -105,6 +109,7 @@ class FakeClaudeHost : Closeable {
                 json(200, JSONObject().put("from", from).put("to", version).put("updated", from != version)
                     .put("restarting", from != version).put("output", "Updated $from -> $version; the agent restarts in a few seconds."))
             }
+            path == "/api/v1/stats" && r.method == "GET" && hasStats -> json(200, stats())
             else -> error(404, "not_found", "not found")
         }
     }
@@ -144,6 +149,21 @@ class FakeClaudeHost : Closeable {
     }
 
     private fun defaults() = JSONObject().put("model", "claude-sonnet-5-5").put("effort", "high")
+
+    /** 16 cores, 32 GiB with 24 GiB available, 1 TiB disk; every online folder uses 2 GiB, up 2h 5m. */
+    private fun stats(): JSONObject {
+        val gib = 1L shl 30
+        val host = JSONObject().put("cpuPercent", 12.5).put("cores", 16).put("load", JSONArray(listOf(0.52, 0.4, 0.31)))
+            .put("memTotalBytes", 32 * gib).put("memAvailableBytes", 24 * gib)
+            .put("swapTotalBytes", 8 * gib).put("swapFreeBytes", 8 * gib)
+            .put("diskPath", "~/repos").put("diskTotalBytes", 1024 * gib).put("diskFreeBytes", 768 * gib)
+            .put("uptimeSeconds", 90_061).put("bootTime", 1_700_000_000L)
+        val sessions = folders.filterValues { it.health != "down" }.keys.map { name ->
+            JSONObject().put("name", name).put("cpuPercent", 0.3).put("memoryBytes", 2 * gib).put("cacheBytes", gib)
+                .put("processes", 42).put("startedAt", 1_700_082_561L).put("ageSeconds", 7_500)
+        }
+        return JSONObject().put("host", host).put("sessions", JSONArray(sessions)).put("sampledAt", 1_700_090_061L)
+    }
 
     private fun info() = JSONObject().put("agentVersion", version).put("apiVersion", 1).put("hostname", "mypc")
         .put("defaults", defaults()).put("user", "Me")

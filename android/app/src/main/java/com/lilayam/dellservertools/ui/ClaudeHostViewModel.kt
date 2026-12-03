@@ -9,6 +9,7 @@ import com.lilayam.dellservertools.core.claude.ClaudeFolder
 import com.lilayam.dellservertools.core.claude.ClaudeHostClient
 import com.lilayam.dellservertools.core.claude.ClaudeHostInfo
 import com.lilayam.dellservertools.core.claude.ClaudeKey
+import com.lilayam.dellservertools.core.claude.ClaudeStats
 import com.lilayam.dellservertools.core.claude.ClaudeUpdateCheck
 import java.net.ConnectException
 import java.net.SocketTimeoutException
@@ -39,6 +40,8 @@ data class ClaudeHostUiState(
     val createError: String? = null,
     val update: ClaudeUpdateCheck? = null,
     val updating: Boolean = false,
+    /** Host health; null until read, or when the agent is too old to report it. */
+    val stats: ClaudeStats? = null,
     /** The last update check's or update's result, shown under the button (a snackbar can hide behind the nav bar). */
     val updateStatus: String? = null,
     val message: String? = null,
@@ -74,6 +77,17 @@ class ClaudeHostViewModel : ViewModel() {
                 }
             }.onFailure { e -> fail(e) }
         }
+        refreshStats()
+    }
+
+    /** Host health. Best effort: it never turns the screen into an error, it just isn't shown. */
+    private fun refreshStats() {
+        val c = client ?: return
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) { runCatching { c.stats() } }
+            if (c !== client) return@launch
+            result.onSuccess { s -> _state.update { it.copy(stats = s) } }
+        }
     }
 
     /** Refreshes the folders for the auto-refresh; leaves folders with an action in flight as they are. */
@@ -89,6 +103,7 @@ class ClaudeHostViewModel : ViewModel() {
                 }
             }.onFailure { e -> fail(e) }
         }
+        refreshStats()
     }
 
     fun start(folder: String) = act(folder) { it.start(folder) }
