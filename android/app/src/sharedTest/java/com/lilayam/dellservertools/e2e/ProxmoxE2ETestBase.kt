@@ -3,11 +3,10 @@ package com.lilayam.dellservertools.e2e
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasTestTag
-import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performSemanticsAction
-import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -49,9 +48,14 @@ abstract class ProxmoxE2ETestBase : E2ETest() {
         tap("save")
 
         waitForText("Lab PVE")
-        // The newest entry: on Robolectric a profile saved by an earlier test of the class can outlive its cleanup.
-        // Through its click action: with the left-over card above it, its middle can sit below a small screen.
-        compose.onAllNodesWithText("Lab PVE").onLast().performSemanticsAction(SemanticsActions.OnClick)
+        // On Robolectric a profile saved by an earlier test of the class can outlive its cleanup, and its server is
+        // gone, so the card to open is the one whose port answers. Left-over cards can push it below the fold of the
+        // lazy list, so scroll to it once its probe is done, and use its click action.
+        val ours = hasText("Lab PVE") and hasText("Online")
+        compose.waitUntil(20_000) {
+            runCatching { compose.onNode(hasScrollToNodeAction()).performScrollToNode(ours) }.isSuccess
+        }
+        compose.onNode(ours).performSemanticsAction(SemanticsActions.OnClick)
 
         // First connection: the self-signed certificate must be approved, showing its fingerprint.
         waitForText("Trust this server?")
