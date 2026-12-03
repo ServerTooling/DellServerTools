@@ -97,7 +97,7 @@ abstract class E2ETest {
             }
         } catch (e: ComposeTimeoutException) {
             // What was on screen instead, so a CI failure can be read without rerunning it.
-            val screen = runCatching { compose.onAllNodes(isRoot()).printToString() }.getOrElse { "($it)" }
+            val screen = runCatching { compose.onAllNodes(isRoot()).printToString(maxDepth = Int.MAX_VALUE) }.getOrElse { "($it)" }
             throw AssertionError("\"$text\" never appeared. Screen:\n$screen", e)
         }
     }
