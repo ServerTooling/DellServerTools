@@ -1,0 +1,87 @@
+# /etc/pve-runners/config.yaml (0600 root). `pve-runners setup` writes this for you; it is safe to
+# hand-edit afterwards. Reload with `systemctl reload pve-runners`. No secrets go in this file:
+# each GitHub App key lives in its own 0600 file under /etc/pve-runners/apps/.
+version: 1
+host_id: pve1                      # unique per Proxmox host; defaults to proxmox.node
+
+proxmox:
+  node: pve1
+  max_runners: 4                   # hard cap on runners on this host, across all pools and orgs
+  vmid_range: [9000, 9499]         # runner containers only; templates must live outside it
+  pool: gh-runners
+  storage: ""                      # container disks; empty = auto (`pvesm status --content rootdir`)
+  min_free_memory_mb: 2048         # never start a runner that would leave less than this free
+  bridge: vmbr0                    # bridge runner NICs attach to (firewall on); pools may override
+
+network:
+  isolate: true                    # internet yes, LAN no (needs the datacenter firewall on)
+  # allow:                         # LAN exceptions; default is DNS (53) and DHCP (67) only
+  #   - {dest: 192.0.2.1, proto: udp, port: 53}
+  # dns: [1.1.1.1, 9.9.9.9]       # runner DNS; default copies the host's, which may not answer on the bridge
+
+targets:                           # one per org (or personal account), each with its own private App
+  - org: example-org
+    app_id: 123456
+    installation_id: 111111
+    runner_group: ""               # "" = Default group; must not allow public repositories
+    pools: [default]
+  # - user: example-user           # personal account: repo-level runners for listed private repos
+  #   app_id: 234567
+  #   installation_id: 222222
+  #   repos: [example-repo]
+  #   pools: [default]
+
+pools:
+  default:
+    type: lxc
+    image: ubuntu-latest           # published image (Python, Go, Node, Helm, kubectl, Docker), newest release
+    # image: ubuntu-latest@template-ubuntu-latest-20261012-31   # or pin one release
+    # template: 8000               # or instead a container made by `pve-runners template prepare --ctid 8000`
+    mode: ephemeral                # permanent is reserved for later
+    labels: [proxmox]              # workflows use `runs-on: proxmox`
+    # scale_set: proxmox           # GitHub scale set name (what runs-on matches); defaults to the first label
+    # min: 1                       # keep this many idle runners ready at all times
+    # warm: 1                      # after a job, keep this many spare runners ready...
+    # warm_for: 30m                # ...until no job has come for this long
+    # cache: true                  # share tool and package downloads between jobs (see cache: below)
+    cores: 4
+    memory_mb: 8192
+    disk_gb: 40
+    # max_lifetime: 6h             # destroy runners older than this
+    # bridge: vmbr4                # override proxmox.bridge for this pool, and an optional VLAN
+    # vlan: 50
+
+autoscale:
+  enabled: true                    # start a runner for each queued job; off = only `pve-runners spawn`
+  start_grace: 3m                  # a new runner not connected to GitHub by then is replaced
+
+cache:
+  dir: /var/lib/pve-runners/cache  # pools with cache: true; one subfolder per org, mounted at /opt/pve-cache
+  max_gb: 50                       # a bigger subfolder is emptied once none of its runners are running
+
+images:
+  retention_days: 30               # age out downloaded images; the newest per name, pinned ones and
+                                   # ones runners were cloned from are always kept
+  vmid_range: [8900, 8999]         # template containers made from images; must not overlap proxmox.vmid_range
+  cache_storage: local             # Proxmox storage whose template cache keeps the downloaded archives
+  rootfs_gb: 16                    # template root disk; runners grow it to their pool's disk_gb
+  check_interval: 6h               # how often to look for newer images and prune old ones
+
+notify:
+  # webhook_url_file: /etc/pve-runners/notify-url   # ntfy, Discord or Slack URL; off by default
+
+logs:                              # ship the service and runner logs to Grafana Loki; off by default
+  # url: https://logs-prod-000.grafana.net
+  # user: "123456"                 # Grafana Cloud Loki user ID (basic auth); omit for a bearer token
+  # token_file: /etc/pve-runners/loki-token   # 0600; Grafana Cloud: access policy token with logs:write
+  interval: 15s
+  usage: true                      # also send each runner's CPU, memory, disk and network use, per job
+
+web:                               # settings page at https://<host>:8765, Proxmox login (Sys.Modify)
+  enabled: true
+  listen: ":8765"
+
+update:
+  enabled: true
+  channel: edge                    # edge = every build from main | stable = v* tags only
+  interval: 15m
