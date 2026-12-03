@@ -7,6 +7,9 @@ app=com.lilayam.dellservertools.debug
 out=app/build/outputs/screenshots
 ./gradlew --no-daemon installDebug installDebugAndroidTest
 mkdir -p "$out"
+# Copy out whatever was taken, also when a run fails part way.
+pull() { adb exec-out run-as "$app" tar -C files -cf - screenshots | tar -C "$out" -xf - || true; }
+trap pull EXIT
 for theme in light dark; do
     if [ "$theme" = dark ]; then adb shell cmd uimode night yes; else adb shell cmd uimode night no; fi
     adb shell am instrument -w -e class com.lilayam.dellservertools.e2e.ScreenshotTest -e theme "$theme" \
@@ -14,5 +17,3 @@ for theme in light dark; do
     grep -q '^OK (' "$out/instrument-$theme.txt"
 done
 adb shell cmd uimode night no
-adb exec-out run-as "$app" tar -C files -cf - screenshots | tar -C "$out" -xf -
-ls -l "$out/screenshots"

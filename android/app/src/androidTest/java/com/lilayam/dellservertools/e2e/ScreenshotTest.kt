@@ -87,7 +87,9 @@ class ScreenshotTest : ProxmoxE2ETestBase() {
         compose.onNodeWithText("Lab PVE").performClick()
         waitForText("100 · web-01")
         compose.onNodeWithText("100 · web-01").performClick()
-        waitForText("Running")
+        // The guest screen repeats the overview's title; wait for the overview's stat strip to go instead.
+        waitUntil { compose.onAllNodes(hasTestTag("pve-stats")).fetchSemanticsNodes().isEmpty() }
+        Thread.sleep(2_000) // its status and config load
         shot("6-guest")
     }
 }
