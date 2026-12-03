@@ -13,6 +13,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -352,7 +353,8 @@ func TestInstallConfirmAndRollback(t *testing.T) {
 		t.Fatal("previous binary not kept")
 	}
 	want := []string{
-		"systemd-run --unit=pve-runners-update-verify --collect --on-active=90 " + u.BinPath + ".prev update verify",
+		"systemctl stop pve-runners-update-verify.timer",
+		"systemd-run --unit=pve-runners-update-verify --collect --on-active=90 " + u.BinPath + ".prev update verify pve-runners-build-2",
 		"systemctl --no-block restart pve-runners.service",
 	}
 	if strings.Join(f.cmds, "|") != strings.Join(want, "|") {
@@ -363,7 +365,7 @@ func TestInstallConfirmAndRollback(t *testing.T) {
 	if err := u.Confirm("pve-runners-build-2"); err != nil {
 		t.Fatal(err)
 	}
-	if tag, err := u.Verify(ctx); err != nil || tag != "" {
+	if tag, err := u.Verify(ctx, "pve-runners-build-2"); err != nil || tag != "" {
 		t.Fatalf("no rollback expected: %q %v", tag, err)
 	}
 
@@ -372,7 +374,7 @@ func TestInstallConfirmAndRollback(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = os.WriteFile(u.BinPath+".prev", []byte("old-binary"), 0o755)
-	tag, err := u.Verify(ctx)
+	tag, err := u.Verify(ctx, "pve-runners-build-2")
 	if err != nil || tag != "pve-runners-build-2" {
 		t.Fatalf("rollback: %q %v", tag, err)
 	}
@@ -382,6 +384,56 @@ func TestInstallConfirmAndRollback(t *testing.T) {
 	u.Version = "pve-runners-build-1"
 	if r, _ := u.Latest(ctx); r != nil {
 		t.Fatalf("a rolled-back build must be skipped, got %+v", r)
+	}
+}
+
+// An update that starts inside the previous update's health window (the 2026-12-03 handover: build-51
+// confirmed, pve-runners-build-1 found a minute later) must not be rolled back by that update's
+// verifier, and a verifier that can't be scheduled must leave the running binary in place.
+func TestUpdateInsidePreviousHealthWindow(t *testing.T) {
+	f := newFixture(t)
+	f.publish("pve-runners-build-2", 100, "new-binary", false)
+	ctx := context.Background()
+	u := f.updater
+	r, _ := u.Latest(ctx)
+	bin, err := u.Download(ctx, r)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// The verifier of the update to pve-runners-build-1 fires after the next update was installed.
+	if err := u.Install(ctx, r.Tag, bin); err != nil {
+		t.Fatal(err)
+	}
+	if f.cmds[0] != "systemctl stop pve-runners-update-verify.timer" {
+		t.Fatalf("leftover verifier not stopped first: %q", f.cmds)
+	}
+	if tag, err := u.Verify(ctx, "pve-runners-build-1"); err != nil || tag != "" {
+		t.Fatalf("another update's verifier rolled back: %q %v", tag, err)
+	}
+	if b, _ := os.ReadFile(u.BinPath); string(b) != "new-binary" || !u.Pending() {
+		t.Fatal("the new update must stay installed and pending for its own verifier")
+	}
+	if err := u.Confirm("pve-runners-build-2"); err != nil {
+		t.Fatal(err)
+	}
+
+	// systemd-run refuses: the running binary goes back and nothing stays pending.
+	_ = os.WriteFile(u.BinPath, []byte("running-binary"), 0o755)
+	u.Exec = func(_ context.Context, name string, args ...string) error {
+		if name == "systemd-run" {
+			return errors.New("unit already loaded")
+		}
+		return nil
+	}
+	if err := u.Install(ctx, r.Tag, bin); err == nil {
+		t.Fatal("expected the verifier error")
+	}
+	if b, _ := os.ReadFile(u.BinPath); string(b) != "running-binary" {
+		t.Fatalf("binary not restored: %q", b)
+	}
+	if u.Pending() {
+		t.Fatal("pending left behind")
 	}
 }
 
