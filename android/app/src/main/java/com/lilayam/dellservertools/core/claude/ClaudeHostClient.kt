@@ -34,7 +34,14 @@ data class ClaudeFolder(
     /** The session's claude.ai link; only offered while [ClaudeHealth.ONLINE]. */
     val link: String?,
     val screen: String,
-)
+) {
+    /**
+     * True when [link] goes to a running conversation. Otherwise it is the folder's Remote Control link
+     * (`claude.ai/code?environment=…`, shown once every conversation there has ended or been archived),
+     * which starts a new conversation.
+     */
+    val linkOpensSession: Boolean get() = link?.startsWith("https://claude.ai/code/session_") == true
+}
 
 data class ClaudeDefaults(val model: String, val effort: String)
 

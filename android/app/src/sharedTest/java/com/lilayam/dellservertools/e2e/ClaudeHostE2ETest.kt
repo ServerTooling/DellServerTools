@@ -90,6 +90,13 @@ class ClaudeHostE2ETest : E2ETest() {
         waitIdle()
         waitForTag("open-myproject")
         waitForText("ONLINE")
+        compose.onNodeWithTag("open-myproject").assertTextEquals("OPEN SESSION ↗")
+
+        // Its conversation archived: still Online, and the button says it starts a new conversation.
+        agent.endSession("myproject")
+        compose.onNodeWithTag("claude-refresh").performClick()
+        waitForText("NEW SESSION +")
+        compose.onNodeWithTag("open-myproject").assertTextEquals("NEW SESSION +")
 
         // Auto start on reboot.
         compose.onNodeWithTag("autostart-myproject").assertIsOff()

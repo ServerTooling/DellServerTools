@@ -32,6 +32,15 @@ class ClaudeHostJsonTest {
     }
 
     @Test
+    fun `a session link opens that conversation, the folder's environment link starts a new one`() {
+        fun folder(link: String?) = ClaudeFolder("a", "/home/me/repos/a", ClaudeHealth.ONLINE, "", false, link, "")
+        assertTrue(folder("https://claude.ai/code/session_01Example?from=cli").linkOpensSession)
+        assertFalse(folder("https://claude.ai/code?environment=env_example").linkOpensSession)
+        assertFalse(folder("https://claude.ai/code").linkOpensSession)
+        assertFalse(folder(null).linkOpensSession)
+    }
+
+    @Test
     fun `info, action, update`() {
         val info = ClaudeHostJson.info(JSONObject("""{"agentVersion": "1.0.0", "apiVersion": 1, "hostname": "mypc",
             "defaults": {"model": "Claude's default", "effort": "default"}, "user": null}"""))
