@@ -123,9 +123,13 @@ class ClaudeHostE2ETest : E2ETest() {
         compose.onNodeWithTag("claude-folders").performScrollToNode(hasTestTag("claude-check-update"))
         compose.onNodeWithTag("claude-check-update").performClick()
         waitForText("Update to 1.1.0")
+        // A slow restart: the agent still answers as 1.0.0 twice; the app keeps asking instead of showing 1.0.0.
+        agent.staleInfoAfterUpdate = 2
         compose.onNodeWithTag("claude-update").performClick()
         waitUntil { agent.updates == 1 }
-        waitForText("AGENT 1.1.0 · API v1", timeoutMs = 30_000)
+        waitForText("Now running agent 1.1.0.", timeoutMs = 30_000)
+        assertEquals(0, agent.staleInfoAfterUpdate)
+        waitForText("AGENT 1.1.0 · API v1")
         // The result shows under the button, not only in a snackbar.
         compose.onNodeWithTag("claude-folders").performScrollToNode(hasTestTag("claude-check-update"))
         compose.onNodeWithTag("claude-check-update").performClick()
