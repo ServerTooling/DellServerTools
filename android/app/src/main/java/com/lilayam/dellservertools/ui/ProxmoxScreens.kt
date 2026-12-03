@@ -218,10 +218,6 @@ fun ProxmoxHomeScreen(profile: ServerProfile, vms: AppViewModels) {
                         Modifier.testTag("pve-stats"),
                     )
                 }
-                section("Nodes")
-                items(nodes, key = { it.id }) { node ->
-                    ResourceCard(node, onClick = { vms.servers.navigate(Screen.Node(profile.id, node.node)) })
-                }
             }
             if (guests.isNotEmpty()) {
                 section("VMs & containers")
@@ -242,6 +238,13 @@ fun ProxmoxHomeScreen(profile: ServerProfile, vms: AppViewModels) {
                 }
                 items(shown, key = { it.id }) { guest ->
                     ResourceCard(guest, onClick = { openGuest(profile, guest, vms) })
+                }
+            }
+            // After the guests, as in the design: the stat strip already shows the node's CPU.
+            if (nodes.isNotEmpty()) {
+                section("Nodes")
+                items(nodes, key = { it.id }) { node ->
+                    ResourceCard(node, onClick = { vms.servers.navigate(Screen.Node(profile.id, node.node)) })
                 }
             }
             if (storage.isNotEmpty()) {

@@ -147,6 +147,15 @@ jobs:
           path: android/app/build/outputs/screenshots/
           retention-days: 7
 
+      # The same PNGs as base64 in the log, for tools that can read job logs but not artifact storage.
+      - name: Screenshots as base64
+        if: always()
+        run: |
+          for f in android/app/build/outputs/screenshots/screenshots/*.png; do
+            [ -f "$f" ] || continue
+            echo "=== BEGIN $(basename "$f")"; base64 -w 100 "$f"; echo "=== END"
+          done
+
       - uses: actions/upload-artifact@v4
         if: always()
         with:
