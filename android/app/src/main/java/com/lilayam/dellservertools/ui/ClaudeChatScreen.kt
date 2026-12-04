@@ -48,8 +48,10 @@ import com.lilayam.dellservertools.core.claude.PermissionMode
 import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -115,10 +117,11 @@ fun ClaudeChatScreen(profile: ServerProfile, screen: Screen.ClaudeChat, vms: App
     val state by vm.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
 
-    LaunchedEffect(profile.id, screen.folder, screen.new) {
+    LaunchedEffect(profile.id, screen.folder, screen.target) {
         val client = vms.servers.claudeClient(profile)
-        if (client == null) vms.servers.edit(profile) else vm.open(client, screen.folder, screen.speak, screen.new)
+        if (client == null) vms.servers.edit(profile) else vm.open(client, screen.folder, screen.speak, screen.target)
     }
+    val sessions by vm.sessions.state.collectAsStateWithLifecycle()
     LaunchedEffect(state.message) {
         state.message?.let {
             vms.servers.showMessage(it)
@@ -162,8 +165,13 @@ fun ClaudeChatScreen(profile: ServerProfile, screen: Screen.ClaudeChat, vms: App
             },
             onBack = { vms.servers.back() },
         ) {
+            if (state.hasSessions) {
+                IconButton(onClick = vm::showSessions, modifier = Modifier.testTag("chat-sessions")) {
+                    Icon(Icons.AutoMirrored.Filled.List, "Sessions")
+                }
+            }
             if (state.chat != null) {
-                IconButton(onClick = vm::newChat, modifier = Modifier.testTag("chat-new")) { Icon(Icons.Filled.Add, "New conversation") }
+                IconButton(onClick = vm::newChat, modifier = Modifier.testTag("chat-new")) { Icon(Icons.Filled.Add, "New session") }
                 if (state.speaking) {
                     IconButton(onClick = vm::stopSpeaking, modifier = Modifier.testTag("chat-type")) { Icon(Icons.Filled.Keyboard, "Type instead") }
                 } else {
@@ -176,6 +184,25 @@ fun ClaudeChatScreen(profile: ServerProfile, screen: Screen.ClaudeChat, vms: App
             state.speaking -> SpeakPanel(state, screen.folder, state.host, state.voice, state.needsMic, vm)
             else -> ChatPanel(state, vm, context)
         }
+    }
+    if (sessions.open) {
+        SessionsSheet(sessions, state.chat?.id, onOpen = vm::openSession, onNew = vm::startNewChat,
+            onArchive = vm.sessions::archive, onShowArchived = vm.sessions::showArchived, onDismiss = vm.sessions::hide)
+    }
+    if (state.confirmNew) {
+        AlertDialog(
+            onDismissRequest = vm::cancelNewChat,
+            modifier = Modifier.testTag("new-confirm"),
+            title = { Text("Start a new session?") },
+            text = {
+                Text(if (state.hasSessions) "This conversation stays saved on the PC and keeps going if Claude is working. " +
+                    "Switch back to it any time from Sessions."
+                else "This conversation stays saved on the PC, but this PC's agent can't reopen it from the app yet. " +
+                    "Update the agent to switch between sessions.")
+            },
+            confirmButton = { TextButton(onClick = vm::startNewChat, modifier = Modifier.testTag("new-confirm-yes")) { Text("New session") } },
+            dismissButton = { TextButton(onClick = vm::cancelNewChat, modifier = Modifier.testTag("new-confirm-no")) { Text("Cancel") } },
+        )
     }
 }
 
@@ -200,7 +227,14 @@ private fun Connecting(state: ClaudeChatUiState, vm: ClaudeChatViewModel) {
         }
         state.error?.let {
             Text(it, color = c.badText, fontFamily = BlueprintFonts.mono, fontSize = 13.sp, modifier = Modifier.testTag("chat-error"))
-            Button(onClick = vm::retryConnect, modifier = Modifier.testTag("chat-retry")) { Text("Try again") }
+            if (state.takeOverOffer != null) {
+                Button(onClick = vm::takeOver, modifier = Modifier.testTag("chat-take-over")) {
+                    Text("Move it into the app (stops Remote Control)")
+                }
+                OutlinedButton(onClick = vm::showSessions, modifier = Modifier.testTag("chat-open-sessions")) { Text("Open another session") }
+            } else {
+                Button(onClick = vm::retryConnect, modifier = Modifier.testTag("chat-retry")) { Text("Try again") }
+            }
         }
         Text("Model, effort and permission mode stay as set in the Claude app.", color = c.muted, fontSize = 12.sp)
     }

@@ -6,6 +6,7 @@ import com.lilayam.dellservertools.core.claude.ClaudeActionResult
 import com.lilayam.dellservertools.core.claude.ClaudeApiException
 import com.lilayam.dellservertools.core.claude.ClaudeDefaults
 import com.lilayam.dellservertools.core.claude.ClaudeFolder
+import com.lilayam.dellservertools.core.claude.ClaudeChatInfo
 import com.lilayam.dellservertools.core.claude.ClaudeHostClient
 import com.lilayam.dellservertools.core.claude.ClaudeHostInfo
 import com.lilayam.dellservertools.core.claude.ClaudeKey
@@ -45,6 +46,8 @@ data class ClaudeHostUiState(
     val updating: Boolean = false,
     /** Host health; null until read, or when the agent is too old to report it. */
     val stats: ClaudeStats? = null,
+    /** In-app chats per folder (agent 1.4.0+, sessions next to Remote Control); empty from an older agent. */
+    val chats: Map<String, List<ClaudeChatInfo>> = emptyMap(),
     /** The last update check's or update's result, shown under the button (a snackbar can hide behind the nav bar). */
     val updateStatus: String? = null,
     val message: String? = null,
@@ -56,6 +59,9 @@ class ClaudeHostViewModel : ViewModel() {
     val state: StateFlow<ClaudeHostUiState> = _state.asStateFlow()
 
     private var client: ClaudeHostClient? = null
+
+    /** A folder's sessions sheet, opened from its card. */
+    val sessions = SessionList(viewModelScope) { client }
 
     fun open(client: ClaudeHostClient) {
         // Coming back to the same PC keeps what's shown, unless it failed (e.g. it was just paired again).
@@ -71,12 +77,19 @@ class ClaudeHostViewModel : ViewModel() {
     fun reload() {
         val c = client ?: return
         viewModelScope.launch {
-            val result = withContext(Dispatchers.IO) { runCatching { c.info() to c.folders() } }
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val info = c.info()
+                    // Best effort: the cards still show without the chats (only "open the last session" needs them).
+                    val chats = if (info.hasSessions) runCatching { c.chats() }.getOrDefault(emptyList()) else emptyList()
+                    Triple(info, c.folders(), chats.groupBy { it.folder })
+                }
+            }
             if (c !== client) return@launch
-            result.onSuccess { (info, folders) ->
+            result.onSuccess { (info, folders, chats) ->
                 _state.update {
                     it.copy(loading = false, error = null, needsPairing = false, info = info, folders = folders.folders,
-                        defaults = folders.defaults)
+                        defaults = folders.defaults, chats = chats)
                 }
             }.onFailure { e -> fail(e) }
         }

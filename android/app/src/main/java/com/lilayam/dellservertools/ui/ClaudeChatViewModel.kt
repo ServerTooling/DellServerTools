@@ -15,7 +15,9 @@ import com.lilayam.dellservertools.core.claude.ChatCache
 import com.lilayam.dellservertools.core.claude.ChatFile
 import com.lilayam.dellservertools.core.claude.ChatSync
 import com.lilayam.dellservertools.core.claude.ChatSyncState
+import com.lilayam.dellservertools.core.claude.ChatTarget
 import com.lilayam.dellservertools.core.claude.ChatUploader
+import com.lilayam.dellservertools.core.claude.ClaudeSession
 import com.lilayam.dellservertools.core.claude.ClaudeApiException
 import com.lilayam.dellservertools.core.claude.ClaudeChatInfo
 import com.lilayam.dellservertools.core.claude.ClaudeHostClient
@@ -74,6 +76,12 @@ data class ClaudeChatUiState(
     /** A mode just picked, shown until the PC's `mode` event (after [pendingAfter]) confirms it. */
     val pendingMode: PermissionMode? = null,
     val pendingAfter: Long = 0,
+    /** The PC keeps several sessions per folder next to Remote Control (agent 1.4.0+): the sessions list shows. */
+    val hasSessions: Boolean = false,
+    /** "+" was tapped in a chat with messages: asking before a new session starts. */
+    val confirmNew: Boolean = false,
+    /** Opening this conversation failed because Remote Control uses it: offering to move it into the app. */
+    val takeOverOffer: String? = null,
     val voice: VoiceState = VoiceState(),
     val message: String? = null,
 ) {
@@ -114,11 +122,15 @@ class ClaudeChatViewModel(app: Application) : AndroidViewModel(app) {
     private var voiceJob: Job? = null
     private var speechOut: SpeechOut? = null
     private val cache = FileChatCache(app)
+
+    /** The sessions sheet of the open folder. */
+    val sessions = SessionList(viewModelScope) { client }
     private val uploads = HashMap<String, Job>()
 
-    /** Opens the folder's chat ([new]: a new conversation), in speak mode with [speak]. */
-    fun open(client: ClaudeHostClient, folder: String, speak: Boolean, new: Boolean = false) {
-        val same = this.client?.baseUrl == client.baseUrl && _state.value.folder == folder && sync != null && !new
+    /** Opens [target] in the folder (by default the chat used last), in speak mode with [speak]. */
+    fun open(client: ClaudeHostClient, folder: String, speak: Boolean, target: ChatTarget = ChatTarget.Last) {
+        val shown = this.client?.baseUrl == client.baseUrl && _state.value.folder == folder && sync != null
+        val same = shown && (target == ChatTarget.Last || target == ChatTarget.Chat(_state.value.chat?.id ?: ""))
         this.client = client
         if (same) {
             if (speak != _state.value.speaking) if (speak) startSpeaking() else stopSpeaking()
@@ -131,10 +143,10 @@ class ClaudeChatViewModel(app: Application) : AndroidViewModel(app) {
             val result = withContext(Dispatchers.IO) {
                 runCatching {
                     val info = client.info()
-                    _state.update { it.copy(canPickMode = info.hasPermissionMode) }
+                    _state.update { it.copy(canPickMode = info.hasPermissionMode, hasSessions = info.hasSessions) }
                     step(0, "Agent reached over Tailscale")
                     addStep("Starting Claude in ~/repos/$folder")
-                    client.startChat(folder, new)
+                    client.startChat(folder, target)
                 }
             }
             if (client !== this@ClaudeChatViewModel.client) return@launch
@@ -143,8 +155,10 @@ class ClaudeChatViewModel(app: Application) : AndroidViewModel(app) {
                 attach(client, chat)
                 if (speak || _state.value.speaking) startSpeaking()
             }.onFailure { e ->
+                val rcHasIt = e is ClaudeApiException && e.code == "remote_control_session" && target is ChatTarget.Session
                 _state.update { s ->
                     s.copy(connecting = false, error = describe(e),
+                        takeOverOffer = if (rcHasIt) (target as ChatTarget.Session).session else null,
                         steps = s.steps.mapIndexed { i, st -> if (i == s.steps.lastIndex && !st.done) st.copy(failed = true) else st })
                 }
             }
@@ -177,10 +191,38 @@ class ClaudeChatViewModel(app: Application) : AndroidViewModel(app) {
         s.start(viewModelScope)
     }
 
+    /** "+": asks first when this chat has messages (it stays saved, reachable from the sessions list). */
     fun newChat() {
-        val c = client ?: return
-        open(c, _state.value.folder, _state.value.speaking, new = true)
+        val hasMessages = _state.value.sync.events.any { it is ChatEvent.User } || _state.value.sync.outgoing.isNotEmpty()
+        if (hasMessages) _state.update { it.copy(confirmNew = true) } else startNewChat()
     }
+
+    fun cancelNewChat() = _state.update { it.copy(confirmNew = false) }
+
+    fun startNewChat() {
+        val c = client ?: return
+        _state.update { it.copy(confirmNew = false) }
+        sessions.hide()
+        open(c, _state.value.folder, _state.value.speaking, ChatTarget.New)
+    }
+
+    fun showSessions() = sessions.show(_state.value.folder)
+
+    /** Switches to another session; the one left keeps going on the PC (and stays in the list). */
+    fun openSession(s: ClaudeSession) {
+        val c = client ?: return
+        sessions.hide()
+        open(c, _state.value.folder, _state.value.speaking, s.chat?.let { ChatTarget.Chat(it) } ?: ChatTarget.Session(s.session))
+    }
+
+    /** Moves Remote Control's conversation into the app (Remote Control stops). */
+    fun takeOver() {
+        val c = client ?: return
+        val session = _state.value.takeOverOffer
+        open(c, _state.value.folder, _state.value.speaking, ChatTarget.TakeOver(session))
+    }
+
+    fun dismissTakeOver() = _state.update { it.copy(takeOverOffer = null) }
 
     fun retryConnect() {
         val c = client ?: return
@@ -431,6 +473,9 @@ class ClaudeChatViewModel(app: Application) : AndroidViewModel(app) {
             e is ClaudeApiException -> when (e.code) {
                 "not_in_app" -> "This folder is in Remote Control mode. Switch it to In-app on its card first."
                 "too_many_chats" -> e.message ?: "Too many chats are running on the PC."
+                "remote_control_session" -> e.message ?: "Remote Control is using this conversation."
+                "unknown_chat", "unknown_session" -> e.message ?: "This session no longer exists on the PC."
+                "not_trusted" -> e.message ?: "Claude hasn't been trusted in this folder yet."
                 "unknown_device", "bad_signature", "unsigned" -> "This PC doesn't know this phone any more. Pair again."
                 else -> e.message ?: "Error ${e.httpStatus}"
             }

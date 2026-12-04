@@ -5,6 +5,7 @@ import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.lilayam.dellservertools.core.JnlpParser
+import com.lilayam.dellservertools.core.claude.ChatTarget
 import com.lilayam.dellservertools.core.Reachability
 import com.lilayam.dellservertools.core.ServerProfile
 import com.lilayam.dellservertools.core.ServerType
@@ -60,7 +61,8 @@ sealed interface Screen {
     data class ClaudeHost(val profileId: String) : Screen
 
     /** In-app chat with Claude in a folder of a Linux PC; [speak] opens speak mode, [new] a new conversation. */
-    data class ClaudeChat(val profileId: String, val folder: String, val speak: Boolean = false, val new: Boolean = false) : Screen
+    data class ClaudeChat(val profileId: String, val folder: String, val speak: Boolean = false,
+                          val target: ChatTarget = ChatTarget.Last) : Screen
     data class TaskLog(val profileId: String, val node: String, val upid: String, val title: String) : Screen
     /** A QEMU VM's screen in the app's own VNC viewer. */
     data class VmConsole(val profileId: String, val node: String, val vmid: Int, val name: String) : Screen

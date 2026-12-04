@@ -28,6 +28,8 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
+import org.json.JSONObject
+import com.lilayam.dellservertools.core.claude.ChatTarget
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 
@@ -238,5 +240,46 @@ class ClaudeChatIntegrationTest {
         assertEquals("auto", (q.events.single() as ChatEvent.ModeChanged).requested)
         assertEquals(PermissionMode.MANUAL, q.chat?.permissionMode)
         assertEquals(listOf("acceptEdits", "auto"), agent.chat.modes)
+    }
+
+    @Test
+    fun `sessions - each target sends exactly its fields, the list shows every conversation, archive hides one`() {
+        agent.hasSessions = true
+        assertTrue(client.info().hasSessions)
+        val rc = agent.chat.addConversation("myproject", "Fix the login bug", updated = 1_600_000_000L)
+        val first = client.startChat("myproject", ChatTarget.Last).id
+        val second = client.startChat("myproject", ChatTarget.New).id
+        assertEquals(first, client.startChat("myproject", ChatTarget.Chat(first)).id)
+        val resumed = client.startChat("myproject", ChatTarget.Session(rc))
+        assertEquals(rc, agent.chat.sessionOf(resumed.id))
+        assertEquals(listOf(
+            mapOf("folder" to "myproject"),
+            mapOf("folder" to "myproject", "new" to true),
+            mapOf("folder" to "myproject", "chat" to first),
+            mapOf("folder" to "myproject", "session" to rc),
+        ), agent.starts.map { JSONObject(it).toMap() })
+
+        val listed = client.sessions("myproject")
+        assertEquals(setOf(first, second, resumed.id), listed.mapNotNull { it.chat }.toSet())
+        assertEquals("Fix the login bug", listed.single { it.session == rc }.title)
+        client.archiveSession("myproject", rc, archived = true)
+        assertEquals(setOf(rc), agent.chat.archivedIds())
+        assertTrue(client.sessions("myproject").none { it.session == rc })
+        assertEquals(listOf(rc), client.sessions("myproject", archived = true).map { it.session })
+        client.archiveSession("myproject", rc, archived = false)
+        assertTrue(agent.chat.archivedIds().isEmpty())
+    }
+
+    @Test
+    fun `Remote Control's conversation is refused until the app takes it over`() {
+        agent.hasSessions = true
+        agent.startRemoteControl("myproject")
+        val rc = agent.chat.addConversation("myproject", "rc work")
+        val e = assertThrows<ClaudeApiException> { client.startChat("myproject", ChatTarget.Session(rc)) }
+        assertEquals("remote_control_session", e.code)
+        val chat = client.startChat("myproject", ChatTarget.TakeOver(rc))
+        assertEquals(rc, agent.chat.sessionOf(chat.id))
+        assertEquals(mapOf("folder" to "myproject", "takeOver" to true, "session" to rc), JSONObject(agent.starts.last()).toMap())
+        assertTrue("myproject stop" in agent.actions)
     }
 }

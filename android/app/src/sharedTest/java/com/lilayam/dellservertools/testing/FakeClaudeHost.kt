@@ -59,6 +59,10 @@ class FakeClaudeHost : Closeable {
     /** With [hasChat]: an agent 1.3.0+ whose chats take a permission mode (`features: [..., "permission_mode"]`). */
     var hasPermissionMode = true
 
+    /** With [hasChat]: an agent 1.4.0+ with sessions next to Remote Control (`features: [..., "sessions"]`). */
+    @Volatile
+    var hasSessions = false
+
     private data class Folder(
         var health: String,
         var autostart: Boolean,
@@ -74,6 +78,15 @@ class FakeClaudeHost : Closeable {
     }
 
     fun mode(name: String): String = folders.getValue(name).mode
+
+    /** Remote Control running and connected in the folder (as after Start). */
+    fun startRemoteControl(name: String) {
+        folders.getValue(name).apply {
+            mode = "rc"
+            health = "ok"
+            screen = "Remote Control active: https://claude.ai/code/session_$name"
+        }
+    }
 
     val chat = FakeClaudeChats()
 
@@ -136,6 +149,7 @@ class FakeClaudeHost : Closeable {
             path == "/api/v1/stats" && r.method == "GET" && hasStats -> json(200, stats())
             path == "/api/v1/mode" && r.method == "POST" && hasChat -> setMode(req)
             hasChat && (path.startsWith("/api/v1/chat") || path.startsWith("/api/v1/upload") ||
+                path.startsWith("/api/v1/sessions") ||
                 path.startsWith("/api/v1/file")) -> chatCall(r.method.orEmpty(), path, req, body, r.getHeader("Range"))
             else -> error(404, "not_found", "not found")
         }
@@ -186,6 +200,38 @@ class FakeClaudeHost : Closeable {
         return json(200, JSONObject().put("code", 0).put("output", "mode ${f.mode}").put("status", status(name)))
     }
 
+    /** Every `chat/start` a 1.4.0+ agent got, as its JSON body. */
+    val starts = java.util.concurrent.CopyOnWriteArrayList<String>()
+
+    /** `chat/start` of an agent 1.4.0+: chats run next to Remote Control (API.md). */
+    private fun startSession(req: JSONObject): MockResponse {
+        starts += req.toString()
+        val name = req.optString("folder")
+        val f = folders[name] ?: return error(400, "unknown_folder", "unknown folder")
+        if (!f.trusted) return error(409, "not_trusted", "Claude hasn't been trusted in this folder yet.")
+        val rcRunning = f.mode == "rc" && f.health != "down"
+        var session = req.optString("session").ifBlank { null }
+        val c = when {
+            req.optBoolean("takeOver") -> {
+                f.health = "down"
+                f.screen = ""
+                actions += "$name stop"
+                session = session ?: chat.newestConversation(name)
+                if (session != null) chat.openSession(name, session) else chat.start(name, true)
+            }
+            req.has("chat") -> chat.openChat(name, req.optString("chat"))
+            session != null -> {
+                if (rcRunning && session == chat.newestConversation(name) && !chat.isHeld(name, session)) {
+                    return error(409, "remote_control_session",
+                        "Remote Control is using this conversation. Move it into the app, or open another one.")
+                }
+                chat.openSession(name, session)
+            }
+            else -> chat.start(name, req.optBoolean("new"))
+        }
+        return json(200, JSONObject().put("chat", c))
+    }
+
     private fun chatCall(method: String, path: String, req: JSONObject, body: ByteArray, range: String?): MockResponse {
         val route = path.substringBefore('?')
         val q = query(path)
@@ -193,6 +239,15 @@ class FakeClaudeHost : Closeable {
             when {
                 route == "/api/v1/chats" && method == "GET" ->
                     json(200, JSONObject().put("chats", JSONArray(chat.list(q["folder"]))))
+                route == "/api/v1/sessions" && method == "GET" && hasSessions -> {
+                    if (folders[q["folder"]] == null) return error(400, "unknown_folder", "unknown folder")
+                    json(200, JSONObject().put("sessions", JSONArray(chat.sessions(q["folder"]!!, q["archived"] == "1"))))
+                }
+                route == "/api/v1/sessions/archive" && method == "POST" && hasSessions -> {
+                    chat.archive(req.optString("folder"), req.optString("session"), req.optBoolean("archived", true))
+                    json(200, JSONObject().put("ok", true).put("archived", req.optBoolean("archived", true)))
+                }
+                route == "/api/v1/chat/start" && method == "POST" && hasSessions -> startSession(req)
                 route == "/api/v1/chat/start" && method == "POST" -> {
                     val folder = req.optString("folder")
                     val f = folders[folder] ?: return error(400, "unknown_folder", "unknown folder")
@@ -291,7 +346,8 @@ class FakeClaudeHost : Closeable {
     private fun info() = JSONObject().put("agentVersion", version).put("apiVersion", 1).put("hostname", "mypc")
         .put("defaults", defaults()).put("user", "Me").apply {
             if (hasChat) {
-                put("features", JSONArray(if (hasPermissionMode) listOf("chat", "permission_mode") else listOf("chat")))
+                put("features", JSONArray(listOfNotNull("chat", "permission_mode".takeIf { hasPermissionMode },
+                    "sessions".takeIf { hasSessions })))
                 put("capabilities", JSONObject().put("ffmpeg", false).put("whisper", false))
             }
         }

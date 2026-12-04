@@ -74,6 +74,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.lilayam.dellservertools.core.ServerProfile
+import com.lilayam.dellservertools.core.claude.ChatTarget
+import com.lilayam.dellservertools.core.claude.ClaudeChatInfo
 import com.lilayam.dellservertools.core.claude.ClaudeFolder
 import com.lilayam.dellservertools.core.claude.ClaudeFolderDisk
 import com.lilayam.dellservertools.core.claude.ClaudeHealth
@@ -132,6 +134,10 @@ private val prettyModels = mapOf(
 fun ClaudeHostScreen(profile: ServerProfile, vms: AppViewModels) {
     val vm = vms.claude
     val state by vm.state.collectAsStateWithLifecycle()
+    val sessions by vm.sessions.state.collectAsStateWithLifecycle()
+    val openChat = { folder: String, speak: Boolean, target: ChatTarget ->
+        vms.servers.navigate(Screen.ClaudeChat(profile.id, folder, speak, target))
+    }
 
     LaunchedEffect(profile.id, profile.host, profile.port) {
         val client = vms.servers.claudeClient(profile)
@@ -198,7 +204,9 @@ fun ClaudeHostScreen(profile: ServerProfile, vms: AppViewModels) {
                 items(state.folders, key = { it.name }) { f ->
                     FolderCard(f, f.name in state.busy, state.output[f.name], state.stats?.session(f.name), state.stats?.disk(f.name), vm,
                         hasChat = state.info?.hasChat == true, logShown = f.name in state.logShown,
-                        onChat = { speak, new -> vms.servers.navigate(Screen.ClaudeChat(profile.id, f.name, speak, new)) })
+                        hasSessions = state.info?.hasSessions == true, inAppChats = state.chats[f.name].orEmpty(),
+                        onSessions = { vm.sessions.show(f.name) },
+                        onChat = { speak, target -> openChat(f.name, speak, target) })
                 }
                 item {
                     Text(
@@ -209,6 +217,15 @@ fun ClaudeHostScreen(profile: ServerProfile, vms: AppViewModels) {
                 }
             }
         }
+    }
+    if (sessions.open) {
+        SessionsSheet(sessions, currentChat = null,
+            onOpen = { s ->
+                vm.sessions.hide()
+                openChat(sessions.folder, false, s.chat?.let { ChatTarget.Chat(it) } ?: ChatTarget.Session(s.session))
+            },
+            onNew = { vm.sessions.hide(); openChat(sessions.folder, false, ChatTarget.New) },
+            onArchive = vm.sessions::archive, onShowArchived = vm.sessions::showArchived, onDismiss = vm.sessions::hide)
     }
 }
 
@@ -432,10 +449,15 @@ private fun FolderCard(
     vm: ClaudeHostViewModel,
     hasChat: Boolean = false,
     logShown: Boolean = false,
-    onChat: (speak: Boolean, new: Boolean) -> Unit = { _, _ -> },
+    hasSessions: Boolean = false,
+    inAppChats: List<ClaudeChatInfo> = emptyList(),
+    onSessions: () -> Unit = {},
+    onChat: (speak: Boolean, target: ChatTarget) -> Unit = { _, _ -> },
 ) {
-    if (hasChat && f.mode == ClaudeMode.IN_APP) {
-        InAppFolderCard(f, busy, output, disk, vm, onChat)
+    // An older agent: a folder runs Remote Control or in-app chats, switched on the card.
+    val legacy: (Boolean, Boolean) -> Unit = { speak, new -> onChat(speak, if (new) ChatTarget.New else ChatTarget.Last) }
+    if (hasChat && !hasSessions && f.mode == ClaudeMode.IN_APP) {
+        InAppFolderCard(f, busy, output, disk, vm, legacy)
         return
     }
     val color = Deck.of(f.health)
@@ -467,7 +489,7 @@ private fun FolderCard(
                 modifier = Modifier.padding(start = 24.dp, top = 4.dp).testTag("stats-${f.name}"))
         }
         disk?.let { FolderDisk(f.name, it) }
-        if (hasChat) ModeSwitch(f, busy, vm, onChat)
+        if (hasChat && !hasSessions) ModeSwitch(f, busy, vm, legacy)
         if (f.health == ClaudeHealth.ONLINE && f.link != null) {
             Button(
                 onClick = { uri.openUri(f.link) },
@@ -495,6 +517,7 @@ private fun FolderCard(
             )
             Text("AUTO START ON REBOOT", color = if (f.autostart) Deck.okText else Deck.dim, fontFamily = Deck.mono, fontSize = 12.sp)
         }
+        if (hasSessions) InAppSessions(f, busy, inAppChats, onChat, onSessions)
         if (f.health == ClaudeHealth.INPUT_REQUIRED) {
             Column(
                 Modifier
@@ -525,6 +548,46 @@ private fun FolderCard(
     }
 }
 
+
+/**
+ * In-app sessions next to Remote Control (agent 1.4.0+): Chat and Speak open the session used last, or ask what to
+ * open while Remote Control runs here; Sessions lists every conversation in the folder.
+ */
+@Composable
+private fun InAppSessions(
+    f: ClaudeFolder,
+    busy: Boolean,
+    chats: List<ClaudeChatInfo>,
+    onChat: (Boolean, ChatTarget) -> Unit,
+    onSessions: () -> Unit,
+) {
+    var asking by remember(f.name) { mutableStateOf<Boolean?>(null) }  // speak, while the dialog is up
+    val rcRunning = f.mode != ClaudeMode.IN_APP && f.health != ClaudeHealth.OFFLINE
+    val working = chats.count { it.busy }
+    val summary = when {
+        chats.isEmpty() -> "none yet"
+        else -> "${chats.size} session${if (chats.size == 1) "" else "s"}" + if (working > 0) " · $working working" else ""
+    }
+    Text("IN-APP · $summary".uppercase(), color = Deck.dim, fontFamily = Deck.mono, fontSize = 11.sp, letterSpacing = 1.sp,
+        modifier = Modifier.padding(top = 14.dp).testTag("inapp-${f.name}"))
+    if (!f.trusted) {
+        Text("To chat here, open Claude in this folder once on the PC and accept its trust question.",
+            color = Deck.dim, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp).testTag("inapp-untrusted-${f.name}"))
+    }
+    val tap = { speak: Boolean -> if (rcRunning) asking = speak else onChat(speak, ChatTarget.Last) }
+    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) {
+        DeckButton("Chat", "chat-${f.name}", busy || !f.trusted, primary = true, Modifier.weight(1f)) { tap(false) }
+        DeckButton("Speak", "speak-${f.name}", busy || !f.trusted, primary = true, Modifier.weight(1f)) { tap(true) }
+        DeckButton("Sessions", "sessions-${f.name}", busy, modifier = Modifier.weight(1f)) { onSessions() }
+    }
+    asking?.let { speak ->
+        StartChatDialog(f.name, hasInApp = chats.isNotEmpty(),
+            onNew = { asking = null; onChat(speak, ChatTarget.New) },
+            onTakeOver = { asking = null; onChat(speak, ChatTarget.TakeOver()) },
+            onLast = { asking = null; onChat(speak, ChatTarget.Last) },
+            onDismiss = { asking = null })
+    }
+}
 
 /** Remote Control | In-app, with the confirmation the mockup shows before a conversation moves. */
 @Composable

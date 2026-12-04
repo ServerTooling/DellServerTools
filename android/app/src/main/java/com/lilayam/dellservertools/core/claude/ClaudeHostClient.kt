@@ -74,6 +74,9 @@ data class ClaudeHostInfo(
 
     /** In-app chats take a permission mode (agent 1.3.0+). */
     val hasPermissionMode: Boolean get() = "permission_mode" in features
+
+    /** Several in-app sessions per folder next to Remote Control, the sessions list and archive (agent 1.4.0+). */
+    val hasSessions: Boolean get() = "sessions" in features
 }
 
 data class ClaudeFolders(val folders: List<ClaudeFolder>, val defaults: ClaudeDefaults, val user: String?)
@@ -154,8 +157,34 @@ class ClaudeHostClient(
 
     /** The folder's newest chat, or a new conversation with [new]; its runner is started on the PC. */
     fun startChat(folder: String, new: Boolean = false): ClaudeChatInfo =
-        ClaudeChatJson.chat(JSONObject(request("POST", "/api/v1/chat/start",
-            JSONObject().put("folder", folder).put("new", new))).getJSONObject("chat"))
+        startChat(folder, if (new) ChatTarget.New else ChatTarget.Last)
+
+    /** Opens [target] in the folder (agent 1.4.0+ for anything but [ChatTarget.Last] and [ChatTarget.New]). */
+    fun startChat(folder: String, target: ChatTarget): ClaudeChatInfo {
+        val body = JSONObject().put("folder", folder)
+        when (target) {
+            ChatTarget.Last -> {}
+            ChatTarget.New -> body.put("new", true)
+            is ChatTarget.Chat -> body.put("chat", target.id)
+            is ChatTarget.Session -> body.put("session", target.session)
+            is ChatTarget.TakeOver -> {
+                body.put("takeOver", true)
+                target.session?.let { body.put("session", it) }
+            }
+        }
+        return ClaudeChatJson.chat(JSONObject(request("POST", "/api/v1/chat/start", body)).getJSONObject("chat"))
+    }
+
+    /** Every Claude conversation in the folder, newest first ([archived]: only the archived ones). */
+    fun sessions(folder: String, archived: Boolean = false): List<ClaudeSession> =
+        ClaudeChatJson.sessions(JSONObject(request("GET",
+            "/api/v1/sessions?folder=${enc(folder)}" + if (archived) "&archived=1" else "")))
+
+    /** Hides a conversation from [sessions] (nothing is deleted), or brings it back. */
+    fun archiveSession(folder: String, session: String, archived: Boolean) {
+        request("POST", "/api/v1/sessions/archive",
+            JSONObject().put("folder", folder).put("session", session).put("archived", archived))
+    }
 
     /** Sends a message; [id] is made once per message, so a retry after a lost answer never doubles it. */
     fun sendMessage(chat: String, id: String, text: String, voice: Boolean, files: List<String> = emptyList()): Boolean {

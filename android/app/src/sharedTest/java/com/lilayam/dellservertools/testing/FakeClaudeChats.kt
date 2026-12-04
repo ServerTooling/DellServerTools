@@ -41,8 +41,9 @@ class FakeClaudeChats {
     /** The bytes of the file Claude shares for "share". */
     var sharedBytes: ByteArray = "line one of the report\nline two of the report\n".toByteArray()
 
-    private class Chat(val id: String, val folder: String, val created: Long) {
+    private class Chat(val id: String, val folder: String, val created: Long, val session: String) {
         var title = ""
+        var used = created
         val events = mutableListOf<JSONObject>()
         var partial: JSONObject? = null
         var partialN = 0
@@ -86,11 +87,98 @@ class FakeClaudeChats {
 
     @Synchronized
     fun start(folder: String, new: Boolean): JSONObject {
-        val existing = chats.values.lastOrNull { it.folder == folder }
-        val c = if (existing != null && !new) existing else Chat(newId(16), folder, now()).also { chats[it.id] = it }
+        val existing = chats.values.filter { it.folder == folder }.maxByOrNull { it.used }
+        val c = if (existing != null && !new) existing else newChat(folder)
+        return opened(c)
+    }
+
+    private fun newChat(folder: String, session: String? = null): Chat {
+        val c = Chat(newId(16), folder, now(), session ?: uuid())
+        chats[c.id] = c
+        return c
+    }
+
+    private fun opened(c: Chat): JSONObject {
         c.running = true
+        counter++
+        c.used = now()
+        archived -= c.session
         return info(c)
     }
+
+    private fun uuid(): String {
+        counter++
+        return "00000000-0000-4000-8000-%012x".format(counter)
+    }
+
+    // ------------------------------------------------------------------ sessions (agent 1.4.0+)
+
+    private data class Conversation(val session: String, val folder: String, val title: String, val updated: Long)
+
+    /** Conversations that aren't in-app chats (Remote Control, terminal), as `claude --resume` would list them. */
+    private val conversations = linkedMapOf<String, Conversation>()
+    private val archived = mutableSetOf<String>()
+
+    /** Adds a Remote Control or terminal conversation to [folder]; returns its session id. */
+    @Synchronized
+    fun addConversation(folder: String, title: String, updated: Long = now()): String {
+        val id = uuid()
+        conversations[id] = Conversation(id, folder, title, updated)
+        return id
+    }
+
+    /** The newest conversation of the folder (what Remote Control continues), or null. */
+    @Synchronized
+    fun newestConversation(folder: String): String? =
+        sessionItems(folder, null).maxByOrNull { it.optLong("updated") }?.optString("session")
+
+    private fun sessionItems(folder: String, archivedOnly: Boolean?): List<JSONObject> {
+        val held = chats.values.filter { it.folder == folder }.associateBy { it.session }
+        val ids = conversations.values.filter { it.folder == folder }.map { it.session } + held.keys
+        return ids.distinct().filter { archivedOnly == null || (it in archived) == archivedOnly }.map { id ->
+            val conv = conversations[id]
+            val c = held[id]
+            JSONObject().put("session", id).put("title", c?.title?.ifBlank { null } ?: conv?.title ?: "")
+                .put("updated", maxOf(conv?.updated ?: 0, c?.let { ch -> ch.events.lastOrNull()?.optLong("t") ?: ch.created } ?: 0))
+                .put("archived", id in archived).put("chat", c?.id ?: JSONObject.NULL)
+                .put("running", c?.running ?: false).put("busy", c?.busy ?: false)
+        }.sortedByDescending { it.optLong("updated") }
+    }
+
+    @Synchronized
+    fun sessions(folder: String, archivedOnly: Boolean): List<JSONObject> = sessionItems(folder, archivedOnly)
+
+    @Synchronized
+    fun archive(folder: String, session: String, on: Boolean) {
+        val held = chats.values.firstOrNull { it.folder == folder && it.session == session }
+        if (held == null && conversations[session]?.folder != folder) throw Refused(404, "unknown_session", "unknown session")
+        if (on && held?.busy == true) throw Refused(409, "busy", "Claude is working in this session.")
+        if (on) held?.running = false
+        if (on) archived += session else archived -= session
+    }
+
+    @Synchronized
+    fun archivedIds(): Set<String> = archived.toSet()
+
+    @Synchronized
+    fun openChat(folder: String, id: String): JSONObject {
+        val c = chats[id]?.takeIf { it.folder == folder } ?: throw Refused(404, "unknown_chat", "This session no longer exists on the PC.")
+        return opened(c)
+    }
+
+    @Synchronized
+    fun openSession(folder: String, session: String): JSONObject {
+        chats.values.firstOrNull { it.folder == folder && it.session == session }?.let { return opened(it) }
+        if (conversations[session]?.folder != folder) throw Refused(404, "unknown_session", "This conversation no longer exists on the PC.")
+        return opened(newChat(folder, session))
+    }
+
+    @Synchronized
+    fun isHeld(folder: String, session: String) = chats.values.any { it.folder == folder && it.session == session }
+
+    /** The conversation an in-app chat is on. */
+    @Synchronized
+    fun sessionOf(chatId: String): String = chat(chatId).session
 
     private fun chat(id: String) = chats[id] ?: throw Refused(400, "unknown_chat", "unknown chat")
 

@@ -1,0 +1,160 @@
+package com.lilayam.dellservertools.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.outlined.Archive
+import androidx.compose.material.icons.outlined.Unarchive
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.lilayam.dellservertools.core.claude.ClaudeSession
+import com.lilayam.dellservertools.core.claude.SessionText
+import com.lilayam.dellservertools.ui.theme.Blueprint
+import com.lilayam.dellservertools.ui.theme.BlueprintFonts
+import java.text.DateFormat
+import java.util.Date
+
+/**
+ * Every Claude conversation in a folder (what `claude --resume` lists on the PC, plus in-app chats): tap one to
+ * continue it in the app, archive to hide it (nothing is deleted), or start a new session.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SessionsSheet(
+    state: SessionListState,
+    currentChat: String?,
+    onOpen: (ClaudeSession) -> Unit,
+    onNew: () -> Unit,
+    onArchive: (ClaudeSession, Boolean) -> Unit,
+    onShowArchived: (Boolean) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val c = Blueprint.colors
+    val now = System.currentTimeMillis() / 1000
+    val date = DateFormat.getDateInstance(DateFormat.MEDIUM)
+    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = c.background, modifier = Modifier.testTag("sessions-sheet")) {
+        Column(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, bottom = 24.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(if (state.archived) "Archived sessions" else "Sessions", color = c.text, fontFamily = BlueprintFonts.sans,
+                    fontWeight = FontWeight.Bold, fontSize = 20.sp, modifier = Modifier.weight(1f))
+                if (!state.archived) {
+                    TextButton(onClick = onNew, modifier = Modifier.testTag("sessions-new")) {
+                        Icon(Icons.Filled.Add, null, modifier = Modifier.size(18.dp))
+                        Text(" New session")
+                    }
+                }
+            }
+            Text(
+                if (state.archived) "Hidden from the list. Nothing was deleted; unarchive to bring one back."
+                else "Every Claude conversation in ~/repos/${state.folder}, newest first. Tap one to continue it here.",
+                color = c.muted, fontSize = 13.sp, modifier = Modifier.padding(bottom = 10.dp),
+            )
+            state.error?.let { Text(it, color = c.warnText, fontSize = 13.sp, modifier = Modifier.padding(bottom = 8.dp).testTag("sessions-error")) }
+            when {
+                state.loading -> CircularProgressIndicator(Modifier.padding(16.dp).size(22.dp), color = c.muted, strokeWidth = 2.dp)
+                state.sessions.isEmpty() -> Text(if (state.archived) "Nothing archived." else "No conversations here yet.",
+                    color = c.muted, fontFamily = BlueprintFonts.mono, fontSize = 12.sp,
+                    modifier = Modifier.padding(vertical = 12.dp).testTag("sessions-empty"))
+                else -> LazyColumn(Modifier.heightIn(max = 460.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(state.sessions, key = { it.session }) { s ->
+                        SessionRow(s, current = s.chat != null && s.chat == currentChat,
+                            ago = SessionText.ago(s.updated, now) { date.format(Date(it * 1000)) },
+                            onOpen = { onOpen(s) }, onArchive = { onArchive(s, !s.archived) })
+                    }
+                }
+            }
+            TextButton(onClick = { onShowArchived(!state.archived) }, modifier = Modifier.padding(top = 6.dp).testTag("sessions-archived")) {
+                Text(if (state.archived) "Back to sessions" else "Show archived")
+            }
+        }
+    }
+}
+
+@Composable
+private fun SessionRow(s: ClaudeSession, current: Boolean, ago: String, onOpen: () -> Unit, onArchive: () -> Unit) {
+    val c = Blueprint.colors
+    val shape = RoundedCornerShape(3.dp)
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(if (current) c.card else Color.Transparent, shape)
+            .border(1.dp, if (current) c.accentText else c.line, shape)
+            .clickable(enabled = !s.archived, onClick = onOpen)
+            .padding(start = 14.dp, top = 8.dp, bottom = 8.dp)
+            .testTag("session-${s.session}"),
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(SessionText.title(s), color = c.text, fontWeight = FontWeight.SemiBold, fontSize = 15.sp,
+                maxLines = 2, overflow = TextOverflow.Ellipsis)
+            val tags = listOfNotNull(
+                ago.takeIf { it.isNotBlank() },
+                if (current) "open now" else null,
+                if (s.busy) "working" else null,
+                if (s.chat != null) "in app" else "Remote Control or terminal",
+            )
+            Text(tags.joinToString(" · "), color = if (s.busy) c.okText else c.muted, fontFamily = BlueprintFonts.mono,
+                fontSize = 11.sp, modifier = Modifier.padding(top = 2.dp))
+        }
+        IconButton(onClick = onArchive, enabled = !s.busy, modifier = Modifier.testTag("session-archive-${s.session}")) {
+            Icon(if (s.archived) Icons.Outlined.Unarchive else Icons.Outlined.Archive,
+                if (s.archived) "Unarchive" else "Archive", tint = c.muted)
+        }
+    }
+}
+
+/**
+ * What a Chat or Speak tap opens while Remote Control runs in the folder: a new in-app session next to it, its
+ * conversation moved into the app (Remote Control stops), or the in-app session used last.
+ */
+@Composable
+fun StartChatDialog(folder: String, hasInApp: Boolean, onNew: () -> Unit, onTakeOver: () -> Unit, onLast: () -> Unit,
+                    onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        modifier = Modifier.testTag("start-chat-dialog"),
+        title = { Text("Chat in the app") },
+        text = {
+            Text("Remote Control is running in $folder. An in-app session can run next to it as its own conversation, " +
+                "or take its conversation over.")
+        },
+        confirmButton = {
+            Column(horizontalAlignment = Alignment.End) {
+                TextButton(onClick = onNew, modifier = Modifier.testTag("start-new")) { Text("New session alongside it") }
+                if (hasInApp) TextButton(onClick = onLast, modifier = Modifier.testTag("start-last")) { Text("Open the last in-app session") }
+                TextButton(onClick = onTakeOver, modifier = Modifier.testTag("start-take-over")) {
+                    Text("Move its conversation here (stops Remote Control)")
+                }
+                // In the same column: a separate dismiss button overlaps long labels.
+                TextButton(onClick = onDismiss) { Text("Cancel") }
+            }
+        },
+    )
+}
