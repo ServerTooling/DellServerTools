@@ -30,6 +30,14 @@ echo "$*" >> {CALLS}
 case "$1" in
   check) if [ -e {TMP / "rc-up"} ]; then echo ok; exit 0; fi; echo down; exit 3 ;;
   log) echo "line one"; echo "line two" ;;
+  start) echo "claude-rc: did start"
+    # Like claude-rc.sh: remembers a conversation to continue (the app's "Move to Remote Control") and runs.
+    if [ -n "${{CLAUDE_RC_RESUME:-}}" ]; then
+      echo "resume $CLAUDE_RC_RESUME" >> {CALLS}
+      mkdir -p "$XDG_CACHE_HOME/claude-rc"
+      echo "$CLAUDE_RC_RESUME" > "$XDG_CACHE_HOME/claude-rc/claude-rc-$(basename "$2").resume"
+      touch {TMP / "rc-up"}
+    fi ;;
   *) echo "claude-rc: did $1" ;;
 esac
 """)

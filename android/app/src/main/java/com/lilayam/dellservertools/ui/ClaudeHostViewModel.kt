@@ -212,7 +212,9 @@ class ClaudeHostViewModel : ViewModel() {
         _state.update { it.copy(updating = true, updateStatus = "Updating…") }
         viewModelScope.launch {
             val result = withContext(Dispatchers.IO) { runCatching { c.update() } }
-            if (c !== client) return@launch
+            // Coming back to the screen (rotation, the app recreated) hands in a new client for the same PC: the update
+            // still has to finish here, or the button stays on "Restarting…" for good.
+            if (!samePc(c)) return@launch
             result.onSuccess { r ->
                 _state.update { it.copy(updating = r.updated, updateStatus = r.output, update = null) }
                 if (r.updated) {
@@ -220,7 +222,7 @@ class ClaudeHostViewModel : ViewModel() {
                     // new version answers, so the header doesn't show the old one. (Waited off the main thread:
                     // real time, not the UI clock.)
                     val back = withContext(Dispatchers.IO) { waitForVersion(c, r.to) }
-                    if (c !== client) return@launch
+                    if (!samePc(c)) return@launch
                     _state.update {
                         it.copy(
                             updating = false,
@@ -233,6 +235,8 @@ class ClaudeHostViewModel : ViewModel() {
             }.onFailure { e -> _state.update { it.copy(updating = false, updateStatus = "Update failed: ${describe(e)}") } }
         }
     }
+
+    private fun samePc(c: ClaudeHostClient) = client?.baseUrl == c.baseUrl
 
     /** True once the agent answers as [version]; false if it hasn't within [RESTART_TIMEOUT_MS]. */
     private suspend fun waitForVersion(c: ClaudeHostClient, version: String): Boolean {

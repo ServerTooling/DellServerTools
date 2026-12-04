@@ -45,6 +45,9 @@ In-app chats run next to Remote Control: a folder can have several, each its own
 every Claude conversation in the folder (what `claude --resume` shows) to continue or archive (archiving only hides
 it). When the folder's newest conversation belongs to an in-app chat, `start` begins a new Remote Control session
 instead of continuing it, so two Claudes never write one conversation.
+"Move to Remote Control" in the app hands one conversation to Remote Control (`claude --resume <id>
+--remote-control`; by hand: `CLAUDE_RC_RESUME=<id> claude-rc start DIR`). An in-app chat opened on a conversation
+that began elsewhere shows its earlier turns from Claude Code's own record.
 
 ## Updates
 

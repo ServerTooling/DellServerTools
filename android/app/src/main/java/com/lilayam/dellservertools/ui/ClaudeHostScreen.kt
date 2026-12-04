@@ -75,6 +75,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.lilayam.dellservertools.core.ServerProfile
 import com.lilayam.dellservertools.core.claude.ChatTarget
+import com.lilayam.dellservertools.core.claude.target
 import com.lilayam.dellservertools.core.claude.ClaudeChatInfo
 import com.lilayam.dellservertools.core.claude.ClaudeFolder
 import com.lilayam.dellservertools.core.claude.ClaudeFolderDisk
@@ -204,7 +205,7 @@ fun ClaudeHostScreen(profile: ServerProfile, vms: AppViewModels) {
                 items(state.folders, key = { it.name }) { f ->
                     FolderCard(f, f.name in state.busy, state.output[f.name], state.stats?.session(f.name), state.stats?.disk(f.name), vm,
                         hasChat = state.info?.hasChat == true, logShown = f.name in state.logShown,
-                        hasSessions = state.info?.hasSessions == true, inAppChats = state.chats[f.name].orEmpty(),
+                        hasSessions = state.info?.hasSessions == true, inAppChats = state.chats[f.name].orEmpty().filter { !it.archived && !it.movedToRemoteControl },
                         onSessions = { vm.sessions.show(f.name) },
                         onChat = { speak, target -> openChat(f.name, speak, target) })
                 }
@@ -222,10 +223,14 @@ fun ClaudeHostScreen(profile: ServerProfile, vms: AppViewModels) {
         SessionsSheet(sessions, currentChat = null,
             onOpen = { s ->
                 vm.sessions.hide()
-                openChat(sessions.folder, false, s.chat?.let { ChatTarget.Chat(it) } ?: ChatTarget.Session(s.session))
+                openChat(sessions.folder, false, s.target())
             },
             onNew = { vm.sessions.hide(); openChat(sessions.folder, false, ChatTarget.New) },
-            onArchive = vm.sessions::archive, onShowArchived = vm.sessions::showArchived, onDismiss = vm.sessions::hide)
+            onArchive = vm.sessions::archive, onShowArchived = vm.sessions::showArchived,
+            // The folder cards count the active sessions: archiving or moving one changes that.
+            onDismiss = { vm.sessions.hide(); vm.reload() },
+            canMove = state.info?.hasMoveToRemoteControl == true,
+            onMove = { s -> vm.sessions.moveToRemoteControl(sessions.folder, s) { vm.reload() } })
     }
 }
 

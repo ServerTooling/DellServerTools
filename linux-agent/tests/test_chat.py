@@ -42,6 +42,11 @@ class ChatTest(unittest.TestCase):
         chat.set_in_app(ROOT / "myproject", False)
         (HOME / ".claude.json").unlink(missing_ok=True)
         chat.ARCHIVED_FILE.unlink(missing_ok=True)
+        # Conversations a test wrote would be the next test's "newest conversation" (and its history).
+        shutil.rmtree(HOME / ".claude" / "projects", ignore_errors=True)
+        RC_UP.unlink(missing_ok=True)
+        for f in chat.STATE_DIR.glob("*.resume"):
+            f.unlink()
         self.agent.close()
 
     # ------------------------------------------------------------------ helpers
@@ -377,6 +382,127 @@ class ChatTest(unittest.TestCase):
             os.utime(f, (time.time() - age, time.time() - age))
         return sid
 
+    def remote_conversation(self):
+        """A conversation that began in Remote Control: a prompt, a tool step, a reply, then a voice-mode prompt."""
+        return self.conversation([
+            {"type": "summary", "summary": "Tailscale"},
+            {"type": "user", "uuid": "u1", "timestamp": "2026-12-04T10:00:00.000Z",
+             "message": {"role": "user", "content": "install tailscale"}},
+            {"type": "assistant", "timestamp": "2026-12-04T10:00:05Z", "message": {"role": "assistant", "content": [
+                {"type": "text", "text": "Checking first."},
+                {"type": "tool_use", "id": "t1", "name": "Bash", "input": {"command": "which tailscale"}}]}},
+            {"type": "user", "message": {"role": "user", "content": [
+                {"type": "tool_result", "tool_use_id": "t1", "is_error": True, "content": "not found"}]}},
+            {"type": "assistant", "isSidechain": True, "message": {"role": "assistant", "content": [
+                {"type": "text", "text": "a subagent's work"}]}},
+            {"type": "user", "isMeta": True, "message": {"role": "user", "content": "meta"}},
+            {"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": "Done."}]}},
+            {"type": "user", "uuid": "u2", "message": {"role": "user", "content": [
+                {"type": "text", "text": "[Voice mode: x]\n\nand now?"}]}},
+            {"type": "user", "message": {"role": "user", "content": "<local-command-stdout>x</local-command-stdout>"}},
+            {"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": "All set."}]}},
+        ])
+
+    def test_a_chat_on_a_conversation_from_elsewhere_shows_it_from_the_start(self):
+        sid = self.remote_conversation()
+        self.in_app()
+        code, body = self.post("/api/v1/chat/start", {"folder": "myproject", "session": sid})
+        self.assertEqual(200, code, body)
+        cid = body["chat"]["id"]
+        evs = self.events_until(cid, lambda es: any(e["type"] == "assistant" for e in es))
+        hist = [e for e in evs if e.get("history")]
+        self.assertEqual(
+            [("user", "install tailscale"), ("assistant", "Checking first."), ("tool", "Bash: which tailscale"),
+             ("tool_done", True), ("assistant", "Done."), ("turn_end", True), ("user", "and now?"),
+             ("assistant", "All set."), ("turn_end", True)],
+            [(e["type"], e.get("text", e.get("summary", e.get("error", e.get("ok"))))) for e in hist])
+        self.assertEqual("u1", hist[0]["id"])
+        self.assertTrue(hist[6]["voice"])
+        self.assertAlmostEqual(1796378400.0, hist[0]["t"], places=1)  # Claude's own times, not now
+        self.assertEqual(list(range(hist[0]["seq"], hist[0]["seq"] + len(hist))), [e["seq"] for e in hist])
+        # Once: messages from the app follow it, and a restarted runner doesn't load it again.
+        self.send(cid, "thanks")
+        self.events_until(cid, self.ended(), after=hist[-1]["seq"])
+        self.post("/api/v1/chat/stop", {"chat": cid})
+        self.post("/api/v1/chat/start", {"folder": "myproject", "chat": cid})
+        self.send(cid, "again")
+        evs = self.events_until(cid, lambda es: sum(e["type"] == "turn_end" and not e.get("history")
+                                                    for e in es) >= 2)
+        self.assertEqual(len(hist), sum(1 for e in evs if e.get("history")))
+
+    def test_a_new_conversation_loads_no_history(self):
+        cid = self.start(new=True)
+        self.send(cid, "hi")
+        evs = self.events_until(cid, self.ended())
+        self.assertFalse(any(e.get("history") for e in evs))
+
+    def test_move_a_session_to_remote_control_and_back(self):
+        sid = self.remote_conversation()
+        self.in_app()
+        code, body = self.post("/api/v1/chat/start", {"folder": "myproject", "session": sid})
+        cid = body["chat"]["id"]
+        self.send(cid, "one more thing")
+        self.events_until(cid, self.ended(3))
+        before = len(calls())
+        code, body = self.post("/api/v1/sessions/remote_control", {"folder": "myproject", "session": sid})
+        self.assertEqual(200, code, body)
+        path = str((ROOT / "myproject").resolve())
+        self.assertEqual([f"stop {path}", f"start {path}", f"resume {sid}"],
+                         [c for c in calls()[before:] if not c.startswith("check")])
+        d = chat.chat_dir(cid)
+        self.assertFalse(chat.runner_state(d)["running"])
+        code, body = self.get("/api/v1/chats?folder=myproject")
+        self.assertTrue(body["chats"][0]["movedToRemoteControl"])
+        self.assertEqual([True], [s["remoteControl"] for s in self.sessions() if s["session"] == sid])
+        # The app can't open it while Remote Control has it, by chat or by session; "the chat used last" skips it.
+        code, body = self.post("/api/v1/chat/start", {"folder": "myproject", "chat": cid})
+        self.assertEqual((409, "remote_control_session"), (code, body["code"]))
+        code, body = self.post("/api/v1/chat/start", {"folder": "myproject", "session": sid})
+        self.assertEqual((409, "remote_control_session"), (code, body["code"]))
+        code, body = self.post("/api/v1/chat/start", {"folder": "myproject"})
+        self.assertEqual(200, code, body)
+        self.assertNotEqual(cid, body["chat"]["id"])
+        # Remote Control has a turn of its own meanwhile.
+        later = time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime(time.time() + 5))
+        with open(chat.project_dir(ROOT / "myproject") / f"{sid}.jsonl", "a") as f:
+            f.write(json.dumps({"type": "user", "uuid": "u3", "timestamp": later,
+                                "message": {"role": "user", "content": "from the Claude app"}}) + "\n")
+            f.write(json.dumps({"type": "assistant", "timestamp": later, "message": {
+                "role": "assistant", "content": [{"type": "text", "text": "Answered there."}]}}) + "\n")
+        # Moving it back into the app stops Remote Control and opens the same chat again, with that turn.
+        before = len(calls())
+        code, body = self.post("/api/v1/chat/start", {"folder": "myproject", "session": sid, "takeOver": True})
+        self.assertEqual(200, code, body)
+        self.assertEqual(cid, body["chat"]["id"])
+        self.assertFalse(body["chat"]["movedToRemoteControl"])
+        self.assertIn(f"stop {path}", calls()[before:])
+        evs = self.events_until(cid, lambda es: any(e.get("text") == "Answered there." for e in es))
+        away = [e["text"] for e in evs if e.get("history") and e["type"] in ("user", "assistant")]
+        self.assertEqual(["from the Claude app", "Answered there."], away[-2:])
+        self.assertEqual(1, sum(1 for e in evs if e.get("text") == "install tailscale"))  # not loaded twice
+
+    def test_move_to_remote_control_needs_a_conversation_and_an_idle_chat(self):
+        cid = self.start(new=True)
+        sid = chat.read_meta(chat.chat_dir(cid))["sessionId"]
+        code, body = self.post("/api/v1/sessions/remote_control", {"folder": "myproject", "session": sid})
+        self.assertEqual((409, "empty_session"), (code, body["code"]))
+        code, body = self.post("/api/v1/sessions/remote_control",
+                               {"folder": "myproject", "session": str(uuid.uuid4())})
+        self.assertEqual((404, "unknown_session"), (code, body["code"]))
+        code, body = self.post("/api/v1/sessions/remote_control", {"folder": "nope", "session": sid})
+        self.assertEqual((400, "unknown_folder"), (code, body["code"]))
+
+    def test_chats_say_which_are_archived(self):
+        sid = self.remote_conversation()
+        self.in_app()
+        code, body = self.post("/api/v1/chat/start", {"folder": "myproject", "session": sid})
+        cid = body["chat"]["id"]
+        self.assertFalse(body["chat"]["archived"])
+        self.assertEqual(sid, body["chat"]["session"])
+        self.post("/api/v1/sessions/archive", {"folder": "myproject", "session": sid, "archived": True})
+        code, body = self.get("/api/v1/chats?folder=myproject")
+        self.assertEqual([(cid, True)], [(c["id"], c["archived"]) for c in body["chats"]])
+
     def sessions(self, archived=False):
         code, body = self.get("/api/v1/sessions?folder=myproject" + ("&archived=1" if archived else ""))
         self.assertEqual(200, code, body)
@@ -412,7 +538,7 @@ class ChatTest(unittest.TestCase):
         cid = body["chat"]["id"]
         self.assertEqual(sid, chat.read_meta(chat.chat_dir(cid))["sessionId"])
         self.send(cid, "go on")
-        self.events_until(cid, self.ended())
+        self.events_until(cid, self.ended(2))  # its earlier turn (history), then this one
         argv = [e["data"] for e in fake_log() if e["kind"] == "argv"][-1]
         self.assertEqual(sid, argv[argv.index("--resume") + 1])
         # The same conversation again opens the same chat.

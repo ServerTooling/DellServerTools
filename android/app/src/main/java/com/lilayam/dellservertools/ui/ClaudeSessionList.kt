@@ -1,5 +1,6 @@
 package com.lilayam.dellservertools.ui
 
+import com.lilayam.dellservertools.core.claude.ClaudeActionResult
 import com.lilayam.dellservertools.core.claude.ClaudeHostClient
 import com.lilayam.dellservertools.core.claude.ClaudeSession
 import kotlinx.coroutines.CoroutineScope
@@ -19,6 +20,8 @@ data class SessionListState(
     val loading: Boolean = false,
     val sessions: List<ClaudeSession> = emptyList(),
     val error: String? = null,
+    /** The session being moved to Remote Control. */
+    val moving: String? = null,
 )
 
 /** Loads and archives a folder's sessions (`GET sessions`, `sessions/archive`); shared by the PC and chat screens. */
@@ -47,6 +50,26 @@ class SessionList(private val scope: CoroutineScope, private val client: () -> C
             val r = withContext(Dispatchers.IO) { runCatching { c.archiveSession(folder, s.session, on) } }
             r.onFailure { e -> _state.update { it.copy(error = e.message ?: "Couldn't archive it.") } }
             load()
+        }
+    }
+
+    /**
+     * Remote Control continues [s] in [folder] (agent 1.5.0+); [onMoved] gets the folder's new status. A refusal shows
+     * in the sheet when it is open, else goes to [onFailed].
+     */
+    fun moveToRemoteControl(
+        folder: String, s: ClaudeSession, onFailed: (String) -> Unit = {}, onMoved: (ClaudeActionResult) -> Unit = {},
+    ) {
+        val c = client() ?: return
+        _state.update { it.copy(moving = s.session, error = null) }
+        scope.launch {
+            val r = withContext(Dispatchers.IO) { runCatching { c.moveToRemoteControl(folder, s.session) } }
+            _state.update { it.copy(moving = null) }
+            r.onSuccess(onMoved).onFailure { e ->
+                val msg = e.message ?: "Couldn't move it to Remote Control."
+                if (_state.value.open) _state.update { it.copy(error = msg) } else onFailed(msg)
+            }
+            if (_state.value.open && _state.value.folder == folder) load()
         }
     }
 

@@ -30,6 +30,12 @@ data class ClaudeChatInfo(
     val busy: Boolean,
     /** The mode Claude is in (agent 1.3.0+); null from an older agent. */
     val permissionMode: PermissionMode? = null,
+    /** Its conversation's id (agent 1.5.0+; null from an older agent). */
+    val session: String? = null,
+    /** Its conversation is archived (agent 1.5.0+). */
+    val archived: Boolean = false,
+    /** Moved to Remote Control and not opened in the app since (agent 1.5.0+). */
+    val movedToRemoteControl: Boolean = false,
 )
 
 /** What [ClaudeHostClient.startChat] opens in a folder (`chat/start`, linux-agent/API.md). */
@@ -59,7 +65,17 @@ data class ClaudeSession(
     val chat: String?,
     val running: Boolean,
     val busy: Boolean,
+    /** Remote Control is running on it, moved there from the app (agent 1.5.0+). */
+    val remoteControl: Boolean = false,
 )
+
+/** What opening this session asks for: by conversation while Remote Control has it (the PC then offers to move it
+ * back into the app), else its in-app chat, else the conversation. */
+fun ClaudeSession.target(): ChatTarget = when {
+    remoteControl -> ChatTarget.Session(session)
+    chat != null -> ChatTarget.Chat(chat)
+    else -> ChatTarget.Session(session)
+}
 
 /**
  * A chat's permission mode, the four the Claude app's mode sheet offers (`linux-agent/API.md`,
@@ -141,6 +157,9 @@ object ClaudeChatJson {
         running = o.optBoolean("running"),
         busy = o.optBoolean("busy"),
         permissionMode = PermissionMode.fromWire(o.optString("permissionMode")),
+        session = o.optString("session").takeIf { !o.isNull("session") && it.isNotBlank() },
+        archived = o.optBoolean("archived"),
+        movedToRemoteControl = o.optBoolean("movedToRemoteControl"),
     )
 
     fun chats(o: JSONObject): List<ClaudeChatInfo> = o.optJSONArray("chats").objects().map(::chat)
@@ -153,6 +172,7 @@ object ClaudeChatJson {
         chat = o.optString("chat").takeIf { !o.isNull("chat") && it.isNotBlank() },
         running = o.optBoolean("running"),
         busy = o.optBoolean("busy"),
+        remoteControl = o.optBoolean("remoteControl"),
     )
 
     fun sessions(o: JSONObject): List<ClaudeSession> = o.optJSONArray("sessions").objects().map(::session)

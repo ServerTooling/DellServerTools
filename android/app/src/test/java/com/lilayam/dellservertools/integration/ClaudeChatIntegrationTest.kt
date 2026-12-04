@@ -6,6 +6,7 @@ import com.lilayam.dellservertools.core.claude.ChatEvent
 import com.lilayam.dellservertools.core.claude.ChatSync
 import com.lilayam.dellservertools.core.claude.ChatUploader
 import com.lilayam.dellservertools.core.claude.ClaudeApiException
+import com.lilayam.dellservertools.core.claude.ClaudeHealth
 import com.lilayam.dellservertools.core.claude.ClaudeHostClient
 import com.lilayam.dellservertools.core.claude.ClaudeMode
 import com.lilayam.dellservertools.core.claude.PermissionMode
@@ -281,5 +282,28 @@ class ClaudeChatIntegrationTest {
         assertEquals(rc, agent.chat.sessionOf(chat.id))
         assertEquals(mapOf("folder" to "myproject", "takeOver" to true, "session" to rc), JSONObject(agent.starts.last()).toMap())
         assertTrue("myproject stop" in agent.actions)
+    }
+
+    @Test
+    fun `a session moves to Remote Control, the chats say so, and only take over brings it back`() {
+        agent.hasSessions = true
+        agent.hasMoveToRemoteControl = true
+        assertTrue(client.info().hasMoveToRemoteControl)
+        val rc = agent.chat.addConversation("myproject", "rc work")
+        val chat = client.startChat("myproject", ChatTarget.Session(rc))
+        assertEquals(rc, chat.session)
+        val r = client.moveToRemoteControl("myproject", rc)
+        assertEquals(mapOf("folder" to "myproject", "session" to rc), JSONObject(agent.moves.single()).toMap())
+        assertEquals(ClaudeHealth.ONLINE, r.status.health)
+        assertTrue(client.chats("myproject").single().movedToRemoteControl)
+        assertTrue(client.sessions("myproject").single { it.session == rc }.remoteControl)
+        val e = assertThrows<ClaudeApiException> { client.startChat("myproject", ChatTarget.Chat(chat.id)) }
+        assertEquals("remote_control_session", e.code)
+        assertEquals(chat.id, client.startChat("myproject", ChatTarget.TakeOver(rc)).id)
+        assertFalse(client.chats("myproject").single().movedToRemoteControl)
+
+        val empty = client.startChat("myproject", ChatTarget.New)
+        val refused = assertThrows<ClaudeApiException> { client.moveToRemoteControl("myproject", empty.session!!) }
+        assertEquals("empty_session", refused.code)
     }
 }

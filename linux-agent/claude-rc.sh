@@ -41,6 +41,9 @@
 #                        (unset: Claude's default). Starting with a different mode than
 #                        last time starts a NEW session instead of continuing the old one.
 #   CLAUDE_RC_NEW=1      always start a new session (don't --continue)
+#   CLAUDE_RC_RESUME=ID  continue that conversation (`claude --resume ID --remote-control`): the app's
+#                        "Move to Remote Control"; restarts keep continuing it until CLAUDE_RC_NEW=1 or an
+#                        in-app chat takes it back
 #   CLAUDE_RC_GRACE=20   seconds to wait for a dropped connection to come back
 #                        before restarting.
 set -euo pipefail
@@ -70,8 +73,18 @@ newest_held_by_chat() {
   newest="$(ls -t "$HOME/.claude/projects/$slug/"*.jsonl 2>/dev/null | head -1)"
   [[ -n "$newest" ]] || return 1
   id="$(basename "$newest" .jsonl)"
-  [[ "$id" =~ ^[0-9a-f-]{36}$ ]] || return 1
-  grep -qsF "\"sessionId\": \"$id\"" "$STATE_DIR"/chats/*/meta.json
+  held_by_chat "$id"
+}
+
+# Does an in-app chat hold conversation $1? Not one the app moved to Remote Control (its `released` file).
+held_by_chat() {
+  local m
+  [[ "$1" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]] || return 1
+  for m in "$STATE_DIR"/chats/*/meta.json; do
+    [[ -e "${m%/meta.json}/released" ]] && continue
+    grep -qsF "\"sessionId\": \"$1\"" "$m" && return 0
+  done
+  return 1
 }
 
 session_for() { printf 'claude-rc-%s' "$(basename "$1" | tr -c 'A-Za-z0-9._\n-' '_')"; }
@@ -80,9 +93,12 @@ screen_pid()  { screen -ls 2>/dev/null | sed -n "s/^[[:space:]]*\([0-9]*\)\.$1[[
 # PIDs of `claude remote-control` processes working in $1 (however they were started).
 rc_pids() {
   local p
-  for p in $(pgrep -u "$(id -u)" -f 'claude remote-control' 2>/dev/null); do
+  local cmd
+  for p in $(pgrep -u "$(id -u)" -f 'remote-control' 2>/dev/null); do
     # (processes can exit between pgrep and here, so errors are silenced)
-    [[ "$( { tr '\0' ' ' < "/proc/$p/cmdline"; } 2>/dev/null)" == *"claude remote-control"* ]] || continue
+    # `claude remote-control …` (server mode), or `claude --resume ID --remote-control …` (a moved conversation).
+    cmd="$( { tr '\0' ' ' < "/proc/$p/cmdline"; } 2>/dev/null)"
+    [[ "$cmd" == *"claude remote-control"* || "$cmd" == *" --remote-control "* ]] || continue
     [[ "$( { tr '\0' '\n' < "/proc/$p/cmdline"; } 2>/dev/null | head -1)" == *claude ]] || continue
     [[ "$(readlink "/proc/$p/cwd" 2>/dev/null)" == "$1" ]] && echo "$p"
   done
@@ -146,7 +162,7 @@ stop_session() {
 }
 
 launch() {
-  local dir="$1" name="$2" log="$3" fresh="$4"; shift 4
+  local dir="$1" name="$2" log="$3" fresh="$4" resume="$5"; shift 5
   local args=("$@")
   [[ -n "$MODE" ]] && args+=(--permission-mode "$MODE")
   printf '%s\n' "${MODE:-default}" > "$STATE_DIR/$name.mode"
@@ -165,8 +181,12 @@ launch() {
     detach=(systemd-run --user --scope --quiet --collect --unit="$name-$(date +%s)" --)
   fi
   "${detach[@]}" screen -dmS "$name" -L -Logfile "$log" bash -c '
-    claude="$1"; label="$2"; errf="$3"; fresh="$4"; shift 4
+    claude="$1"; label="$2"; errf="$3"; fresh="$4"; resume="$5"; shift 5
     : > "$errf"
+    if [ -n "$resume" ]; then
+      echo "[claude-rc] continuing conversation $resume with Remote Control"
+      exec "$claude" --resume "$resume" --remote-control "$label" "$@"
+    fi
     if [ "$fresh" = 1 ]; then
       echo "[claude-rc] starting a new Remote Control session"
       exec "$claude" remote-control --name "$label" "$@"
@@ -177,7 +197,7 @@ launch() {
       echo "[claude-rc] nothing to continue here; starting a new Remote Control session"
       exec "$claude" remote-control --name "$label" "$@"
     fi
-    exit "$rc"' claude-rc "$CLAUDE" "$(basename "$dir")" "$errf" "$fresh" "${args[@]}"
+    exit "$rc"' claude-rc "$CLAUDE" "$(basename "$dir")" "$errf" "$fresh" "$resume" "${args[@]}"
   screen -S "$name" -X logfile flush 1 >/dev/null 2>&1 || true   # write the log every second
 }
 
@@ -280,14 +300,23 @@ case "$cmd" in
     # New session instead of --continue when asked, or when the permission mode changes
     # (a continued session keeps the mode it was created with).
     fresh=0
+    # A conversation the app moved here (CLAUDE_RC_RESUME), kept for restarts until a new session starts or an
+    # in-app chat takes it back.
+    resume="${CLAUDE_RC_RESUME:-$(cat "$STATE_DIR/$name.resume" 2>/dev/null || true)}"
+    if [[ -n "$resume" ]] && { [[ ! "$resume" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]] \
+        || [[ "${CLAUDE_RC_NEW:-0}" == 1 ]] || held_by_chat "$resume"; }; then
+      resume=""
+    fi
+    if [[ -n "$resume" ]]; then printf '%s\n' "$resume" > "$STATE_DIR/$name.resume"; else rm -f "$STATE_DIR/$name.resume"; fi
     last_mode="$(cat "$STATE_DIR/$name.mode" 2>/dev/null || echo default)"
-    if [[ "${CLAUDE_RC_NEW:-0}" == 1 ]]; then fresh=1
+    if [[ -n "$resume" ]]; then :
+    elif [[ "${CLAUDE_RC_NEW:-0}" == 1 ]]; then fresh=1
     elif [[ -n "$MODE" && "$MODE" != "$last_mode" ]]; then
       fresh=1; note "permission mode $last_mode -> $MODE: starting a new session."
     elif newest_held_by_chat "$dir"; then
       fresh=1; note "the newest conversation here belongs to an in-app chat: starting a new session."
     fi
-    launch "$dir" "$name" "$log" "$fresh" "${extra[@]}"
+    launch "$dir" "$name" "$log" "$fresh" "$resume" "${extra[@]}"
     sleep 5
     [[ -n "$(screen_pid "$name")" ]] || die "it exited straight away. Output:"$'\n'"$(tail -20 "$log")"
     note "started Remote Control for $dir in the background ($name)."

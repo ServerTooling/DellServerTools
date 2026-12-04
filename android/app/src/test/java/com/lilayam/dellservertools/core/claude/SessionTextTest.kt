@@ -49,4 +49,25 @@ class SessionTextTest {
         assertTrue(info.hasSessions)
         assertFalse(info.copy(features = setOf("chat")).hasSessions)
     }
+
+    @Test
+    fun `moved to Remote Control - fields, feature, and opening it asks by conversation`() {
+        val s = ClaudeChatJson.session(JSONObject("""{"session": "a", "title": "", "updated": 1, "archived": false,
+            "chat": "0123456789abcdef", "running": false, "busy": false, "remoteControl": true}"""))
+        assertTrue(s.remoteControl)
+        assertEquals(ChatTarget.Session("a"), s.target())
+        assertEquals(ChatTarget.Chat("0123456789abcdef"), s.copy(remoteControl = false).target())
+        assertEquals(ChatTarget.Session("a"), s.copy(remoteControl = false, chat = null).target())
+        val c = ClaudeChatJson.chat(JSONObject("""{"id": "c", "folder": "f", "session": "a", "archived": true,
+            "movedToRemoteControl": true}"""))
+        assertEquals("a", c.session)
+        assertTrue(c.archived && c.movedToRemoteControl)
+        val old = ClaudeChatJson.chat(JSONObject("""{"id": "c", "folder": "f"}"""))  // agent 1.4.0
+        assertNull(old.session)
+        assertFalse(old.archived || old.movedToRemoteControl)
+        val info = ClaudeHostJson.info(JSONObject("""{"agentVersion": "1.5.0", "apiVersion": 1, "hostname": "mypc",
+            "defaults": {}, "features": ["chat", "sessions", "move_to_remote_control"]}"""))
+        assertTrue(info.hasMoveToRemoteControl)
+        assertFalse(info.copy(features = setOf("chat", "sessions")).hasMoveToRemoteControl)
+    }
 }

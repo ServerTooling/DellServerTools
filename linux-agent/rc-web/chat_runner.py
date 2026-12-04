@@ -24,6 +24,7 @@ import fcntl
 import json
 import mimetypes
 import os
+import re
 import shutil
 import signal
 import socket
@@ -32,6 +33,7 @@ import sys
 import threading
 import time
 import uuid
+from datetime import datetime
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -92,6 +94,94 @@ def tool_summary(name, inp):
     return name
 
 
+SESSION_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+MAX_HISTORY_EVENTS = 1000
+MAX_TRANSCRIPT_BYTES = 64 * 1024 * 1024
+
+
+def transcript_file(folder, session):
+    """Claude Code's record of a conversation (as chat.project_dir: non-alphanumerics of the path become "-")."""
+    return (Path.home() / ".claude" / "projects" / re.sub(r"[^A-Za-z0-9]", "-", str(Path(folder).resolve()))
+            / f"{session}.jsonl")
+
+
+def _when(entry):
+    try:
+        return round(datetime.fromisoformat(str(entry.get("timestamp", "")).replace("Z", "+00:00")).timestamp(), 3)
+    except ValueError:
+        return None
+
+
+def transcript_history(path, after=None):
+    """The conversation so far as chat events, for a chat opened on a conversation that began elsewhere (Remote
+    Control, a terminal): prompts, Claude's text and its tool steps from Claude Code's own record, main thread only.
+    Every prompt's turn gets a `turn_end`, so the app's turn tracking (what speak mode answers) stays in step. Each
+    event is marked `history`. With `after` (Unix time), only what was written later: the turns Remote Control had
+    while the chat was away. At most MAX_HISTORY_EVENTS, the newest, cut at a prompt."""
+    out, results = [], {}
+    try:
+        if path.stat().st_size > MAX_TRANSCRIPT_BYTES:
+            return []
+        lines = path.read_bytes().split(b"\n")
+    except OSError:
+        return []
+    entries = []
+    for line in lines:
+        try:
+            e = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(e, dict) and e.get("type") in ("user", "assistant") and not e.get("isSidechain") \
+                and not e.get("isMeta") and isinstance(e.get("message"), dict):
+            entries.append(e)
+            content = e["message"].get("content")
+            for b in content if isinstance(content, list) else ():
+                if isinstance(b, dict) and b.get("type") == "tool_result" and isinstance(b.get("tool_use_id"), str):
+                    results[b["tool_use_id"]] = bool(b.get("is_error"))
+    if after is not None:
+        entries = [e for e in entries if (_when(e) or 0) > after]
+    in_turn = False
+    for e in entries:
+        t = _when(e)
+        stamp = {"t": t} if t is not None else {}
+        content = e["message"].get("content")
+        if e["type"] == "user":
+            if isinstance(content, str):
+                texts = [content]
+            else:
+                texts = [b.get("text", "") for b in content or () if isinstance(b, dict) and b.get("type") == "text"]
+            text = "\n".join(x for x in texts if isinstance(x, str)).strip()
+            voice = text.startswith("[Voice mode")
+            if text.startswith(("[Voice mode", "[Typed mode")):
+                text = text.split("\n", 1)[1].strip() if "\n" in text else ""
+            if not text or text.startswith("<"):  # tool results, slash command output, reminders
+                continue
+            if in_turn:
+                out.append({"type": "turn_end", "ok": True, "interrupted": False, "history": True, **stamp})
+            out.append({"type": "user", "id": str(e.get("uuid") or uuid.uuid4().hex), "text": text, "voice": voice,
+                        "files": [], "history": True, **stamp})
+            in_turn = True
+        else:
+            for b in content if isinstance(content, list) else ():
+                if not isinstance(b, dict):
+                    continue
+                if b.get("type") == "text" and isinstance(b.get("text"), str) and b["text"].strip():
+                    out.append({"type": "assistant", "text": b["text"], "history": True, **stamp})
+                elif b.get("type") == "tool_use" and isinstance(b.get("id"), str):
+                    name = str(b.get("name") or "tool")
+                    out.append({"type": "tool", "id": b["id"], "name": name,
+                                "summary": tool_summary(name, b.get("input")), "history": True, **stamp})
+                    out.append({"type": "tool_done", "id": b["id"], "error": results.get(b["id"], False),
+                                "history": True, **stamp})
+    if in_turn:
+        out.append({"type": "turn_end", "ok": True, "interrupted": False, "history": True})
+    if len(out) > MAX_HISTORY_EVENTS:
+        out = out[-MAX_HISTORY_EVENTS:]
+        first = next((i for i, x in enumerate(out) if x["type"] == "user"), len(out))
+        out = out[first:]
+    return out
+
+
 class EventLog:
     """events.jsonl: append-only, one event per line, `seq` counting from 1."""
 
@@ -100,6 +190,8 @@ class EventLog:
         self.lock = threading.Lock()
         self.seq = 0
         self.user_ids = set()
+        self.has_content = False    # any prompt or reply yet (else a conversation that began elsewhere is loaded)
+        self.last_t = 0.0
         try:
             with open(path, "rb") as f:
                 for line in f:
@@ -110,6 +202,8 @@ class EventLog:
                     self.seq = max(self.seq, int(e.get("seq", 0)))
                     if e.get("type") == "user" and e.get("id"):
                         self.user_ids.add(e["id"])
+                    self.has_content = self.has_content or e.get("type") in ("user", "assistant")
+                    self.last_t = max(self.last_t, float(e.get("t") or 0))
         except OSError:
             pass
         self.f = open(path, "ab")
@@ -119,6 +213,8 @@ class EventLog:
         with self.lock:
             self.seq += 1
             e = {"seq": self.seq, "t": round(time.time(), 3), "type": type_, **fields}
+            self.has_content = self.has_content or type_ in ("user", "assistant")
+            self.last_t = max(self.last_t, float(e["t"]))
             self.f.write((json.dumps(e, ensure_ascii=False) + "\n").encode())
             self.f.flush()
             os.fsync(self.f.fileno())
@@ -142,6 +238,7 @@ class Runner:
         self.meta = json.loads(self.meta_path.read_text())
         self.folder = Path(self.meta["path"])
         self.log = EventLog(self.dir / "events.jsonl")
+        self.load_history()
         self.partial_path = self.dir / "partial.json"
         self.partial_path.unlink(missing_ok=True)
         self.sock_path = self.dir / "sock"
@@ -157,6 +254,17 @@ class Runner:
         self.partial = {"text": "", "n": 0, "written": 0.0}
         self.mode_requests = {}     # control request id -> the mode asked of a running Claude
         self.restart_for_mode = False
+
+    def load_history(self):
+        """A chat on a conversation that began elsewhere shows it from the start, and one that comes back from Remote
+        Control shows the turns it had there: what Claude's record holds that is newer than the chat's last event.
+        (The runner holds the chat's lock, so nothing else writes events.jsonl.)"""
+        sid = self.meta.get("sessionId")
+        if not isinstance(sid, str) or not SESSION_ID.fullmatch(sid):
+            return
+        after = self.log.last_t if self.log.has_content else None
+        for e in transcript_history(transcript_file(self.folder, sid), after):
+            self.log.append(e.pop("type"), **e)
 
     # ------------------------------------------------------------------ meta
 

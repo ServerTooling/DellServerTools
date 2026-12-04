@@ -63,6 +63,10 @@ class FakeClaudeHost : Closeable {
     @Volatile
     var hasSessions = false
 
+    /** With [hasSessions]: an agent 1.5.0+ that moves a session to Remote Control (`move_to_remote_control`). */
+    @Volatile
+    var hasMoveToRemoteControl = false
+
     private data class Folder(
         var health: String,
         var autostart: Boolean,
@@ -202,6 +206,8 @@ class FakeClaudeHost : Closeable {
 
     /** Every `chat/start` a 1.4.0+ agent got, as its JSON body. */
     val starts = java.util.concurrent.CopyOnWriteArrayList<String>()
+    /** Bodies of `sessions/remote_control` requests. */
+    val moves = java.util.concurrent.CopyOnWriteArrayList<String>()
 
     /** `chat/start` of an agent 1.4.0+: chats run next to Remote Control (API.md). */
     private fun startSession(req: JSONObject): MockResponse {
@@ -215,12 +221,21 @@ class FakeClaudeHost : Closeable {
             req.optBoolean("takeOver") -> {
                 f.health = "down"
                 f.screen = ""
+                chat.rcStopped(name)
                 actions += "$name stop"
                 session = session ?: chat.newestConversation(name)
                 if (session != null) chat.openSession(name, session) else chat.start(name, true)
             }
-            req.has("chat") -> chat.openChat(name, req.optString("chat"))
+            req.has("chat") -> {
+                if (rcRunning && chat.rcSession(name) != null && chat.rcSession(name) == chat.sessionOfOrNull(req.optString("chat"))) {
+                    return error(409, "remote_control_session", "Remote Control is using this conversation.")
+                }
+                chat.openChat(name, req.optString("chat"))
+            }
             session != null -> {
+                if (rcRunning && session == chat.rcSession(name)) {
+                    return error(409, "remote_control_session", "Remote Control is using this conversation.")
+                }
                 if (rcRunning && session == chat.newestConversation(name) && !chat.isHeld(name, session)) {
                     return error(409, "remote_control_session",
                         "Remote Control is using this conversation. Move it into the app, or open another one.")
@@ -248,6 +263,16 @@ class FakeClaudeHost : Closeable {
                     json(200, JSONObject().put("ok", true).put("archived", req.optBoolean("archived", true)))
                 }
                 route == "/api/v1/chat/start" && method == "POST" && hasSessions -> startSession(req)
+                route == "/api/v1/sessions/remote_control" && method == "POST" && hasMoveToRemoteControl -> {
+                    moves += req.toString()
+                    val name = req.optString("folder")
+                    if (name !in folders) return error(400, "unknown_folder", "unknown folder")
+                    chat.moveToRemoteControl(name, req.optString("session"))
+                    actions += "$name stop"
+                    actions += "$name start ${req.optString("session")}"
+                    startRemoteControl(name)
+                    json(200, JSONObject().put("code", 0).put("output", "claude-rc: did start").put("status", status(name)))
+                }
                 route == "/api/v1/chat/start" && method == "POST" -> {
                     val folder = req.optString("folder")
                     val f = folders[folder] ?: return error(400, "unknown_folder", "unknown folder")
@@ -347,7 +372,7 @@ class FakeClaudeHost : Closeable {
         .put("defaults", defaults()).put("user", "Me").apply {
             if (hasChat) {
                 put("features", JSONArray(listOfNotNull("chat", "permission_mode".takeIf { hasPermissionMode },
-                    "sessions".takeIf { hasSessions })))
+                    "sessions".takeIf { hasSessions }, "move_to_remote_control".takeIf { hasMoveToRemoteControl })))
                 put("capabilities", JSONObject().put("ffmpeg", false).put("whisper", false))
             }
         }
@@ -384,6 +409,7 @@ class FakeClaudeHost : Closeable {
             "stop" -> {
                 f.health = "down"
                 f.screen = ""
+                chat.rcStopped(name)
             }
             "log" -> output = "line one\nline two"
             "autostart" -> {

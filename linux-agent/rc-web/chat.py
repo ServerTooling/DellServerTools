@@ -199,6 +199,29 @@ def _mtime(p, default=0):
         return default
 
 
+def released(d):
+    """Moved to Remote Control: the chat's conversation goes on there (Remote Control resumes it), so the chat no
+    longer holds it until the app opens the chat again. (A separate file: the runner owns meta.json.)"""
+    return (d / "released").exists()
+
+
+def set_released(d, on):
+    if on:
+        (d / "released").touch(mode=0o600)
+    else:
+        (d / "released").unlink(missing_ok=True)
+
+
+def rc_resume_session(path):
+    """The conversation Remote Control was told to resume in this folder (claude-rc.sh keeps it), or None."""
+    name = "claude-rc-" + re.sub(r"[^A-Za-z0-9._\n-]", "_", Path(path).name)
+    try:
+        sid = (STATE_DIR / f"{name}.resume").read_text().strip()
+    except OSError:
+        return None
+    return sid if SESSION_ID.fullmatch(sid) else None
+
+
 def last_used(d):
     """When the app last opened the chat or sent to it, in ns (seconds tie when sessions are switched quickly).
     Claude's own events don't count: a chat finishing in the background doesn't become "the one used last"."""
@@ -210,18 +233,21 @@ def last_used(d):
     return 0
 
 
-def chat_summary(d, meta, ping=True):
+def chat_summary(d, meta, ping=True, hidden=None):
+    hidden = archived_sessions() if hidden is None else hidden
     updated = _mtime(d / "events.jsonl", meta.get("created", 0))
     st = runner_state(d) if ping else {"running": False, "busy": False}
-    return {"id": meta["id"], "folder": meta["folder"], "title": meta.get("title") or "",
+    return {"id": meta["id"], "folder": meta["folder"], "session": meta.get("sessionId"), "title": meta.get("title") or "",
             "created": meta.get("created", 0), "updated": updated, "lastUsed": last_used(d) // 10**9,
             "continued": bool(meta.get("continued")),
+            "archived": meta.get("sessionId") in hidden, "movedToRemoteControl": released(d),
             "permissionMode": meta.get("permissionMode") if meta.get("permissionMode") in PERMISSION_MODES else "default",
             **st}
 
 
 def list_chats(folder=None, ping=True):
-    chats = [chat_summary(d, m, ping) for d, m in all_chats() if folder is None or m.get("folder") == folder]
+    hidden = archived_sessions()
+    chats = [chat_summary(d, m, ping, hidden) for d, m in all_chats() if folder is None or m.get("folder") == folder]
     return sorted(chats, key=lambda c: c["updated"], reverse=True)
 
 
@@ -306,7 +332,7 @@ def conversation_exists(path, session):
         (project_dir(path) / f"{session}.jsonl").is_file()
 
 
-def list_sessions(folder, path, archived=False):
+def list_sessions(folder, path, archived=False, rc_session=None):
     """Every Claude conversation in the folder (Remote Control, terminal and in-app ones), newest first: what
     `claude --resume` lists, plus the app's chats that have no conversation file yet. With `archived`, only the
     archived ones."""
@@ -326,10 +352,11 @@ def list_sessions(folder, path, archived=False):
         f = files.get(sid)
         updated = _mtime(f) if f else 0
         item = {"session": sid, "title": conversation_title(f) if f else "", "updated": updated,
-                "archived": sid in hidden, "chat": None, "running": False, "busy": False}
+                "archived": sid in hidden, "chat": None, "running": False, "busy": False,
+                "remoteControl": sid == rc_session}
         if sid in chats:
             d, m = chats[sid]
-            c = chat_summary(d, m)
+            c = chat_summary(d, m, hidden=hidden)
             item.update(chat=c["id"], running=c["running"], busy=c["busy"], title=c["title"] or item["title"],
                         updated=max(updated, c["updated"]))
         out.append(item)
