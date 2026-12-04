@@ -1,5 +1,8 @@
 package com.lilayam.dellservertools.e2e
 
+import android.Manifest
+import android.os.Build
+import androidx.test.platform.app.InstrumentationRegistry
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.hasTestTag
@@ -35,6 +38,12 @@ class ClaudeChatE2ETest : E2ETest() {
         speech = ScriptedSpeech(autoFinish = false)
         ClaudeChatViewModel.speechFactory = { _ -> speech.input to speech.output }
         ClaudeChatViewModel.startService = false
+        // On a device, speak mode asks for the mic: grant it, or the system dialog covers the app for this and later tests.
+        if (Build.FINGERPRINT != "robolectric") {
+            val ui = InstrumentationRegistry.getInstrumentation().uiAutomation
+            ui.grantRuntimePermission(context.packageName, Manifest.permission.RECORD_AUDIO)
+            if (Build.VERSION.SDK_INT >= 33) ui.grantRuntimePermission(context.packageName, Manifest.permission.POST_NOTIFICATIONS)
+        }
     }
 
     @After
