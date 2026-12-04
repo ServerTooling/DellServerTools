@@ -66,6 +66,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontStyle
@@ -577,7 +580,12 @@ private fun MicButton(v: VoiceState, onTap: () -> Unit, onPress: () -> Unit, onR
             Modifier
                 .size(112.dp)
                 .background(if (live) c.ok else c.accent, CircleShape)
-                .semantics { contentDescription = if (live) "Mic open" else "Mic" }
+                // Its own node with a click action: TalkBack and switch access can open the mic without a gesture.
+                .semantics(mergeDescendants = true) {
+                    contentDescription = if (live) "Mic open" else "Mic"
+                    role = Role.Button
+                    onClick(label = if (live) "Close the mic" else "Open the mic") { onTap(); true }
+                }
                 .pointerInput(Unit) {
                     detectTapGestures(onPress = {
                         var held = false

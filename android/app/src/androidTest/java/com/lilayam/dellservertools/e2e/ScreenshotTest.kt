@@ -14,9 +14,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
-import androidx.compose.ui.test.click
 import androidx.compose.ui.test.performTextInput
-import androidx.compose.ui.test.performTouchInput
 import com.lilayam.dellservertools.testing.FakeClaudeHost
 import com.lilayam.dellservertools.testing.ScriptedSpeech
 import com.lilayam.dellservertools.ui.ClaudeChatViewModel
@@ -151,7 +149,7 @@ class ScreenshotTest : ProxmoxE2ETestBase() {
             compose.onNodeWithTag("chat-speak").performClick()
             waitForTag("speak-panel")
             shot("12-speak-idle")
-            compose.onNodeWithTag("speak-mic", useUnmergedTree = true).performTouchInput { click() }
+            compose.onNodeWithTag("speak-mic").performClick()
             waitUntil { speech.input.listening }
             shot("13-speak-listening")
             agent.chat.replies += "<spoken>Yes, I can hear you. The build passed on the last run.</spoken> Details on screen."

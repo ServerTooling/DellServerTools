@@ -2,7 +2,6 @@ package com.lilayam.dellservertools.e2e
 
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertTextContains
-import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithTag
@@ -10,7 +9,6 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performSemanticsAction
-import androidx.compose.ui.test.performTouchInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.lilayam.dellservertools.testing.FakeClaudeHost
 import com.lilayam.dellservertools.testing.ScriptedSpeech
@@ -128,8 +126,14 @@ class ClaudeChatE2ETest : E2ETest() {
         waitForTag("speak-panel")
 
         // Hands-free: tap the mic, the user speaks, the words go to Claude exactly, the spoken part is said.
-        compose.onNodeWithTag("speak-mic", useUnmergedTree = true).performTouchInput { click() }
-        waitUntil { speech.input.listening }
+        compose.onNodeWithTag("speak-mic").performClick()
+        try {
+            waitUntil { speech.input.listening }
+        } catch (e: Throwable) {
+            // Say what the screen and the engines were doing, so a CI failure explains itself.
+            val panel = runCatching { compose.onNodeWithTag("speak-panel").fetchSemanticsNode().config.toString() }.getOrDefault("?")
+            throw AssertionError("mic never opened; speech log=${speech.log}, starts=${speech.input.starts}, panel=$panel", e)
+        }
         speech.input.say("Hi, hello, can you hear me?")
         waitUntil { speech.output.spoken.isNotEmpty() }
         assertEquals("Hi, hello, can you hear me?", agent.chat.sent.single().text)
