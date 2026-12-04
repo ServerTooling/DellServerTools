@@ -138,7 +138,8 @@ class FakeVoiceAudioTest {
             pool.execute {
                 val wav = voiceTool.say(text)
                 val heard = voiceTool.hear(wav)
-                val ms = javax.sound.sampled.AudioSystem.getAudioInputStream(wav).use { it.frameLength * 1000 / it.format.frameRate.toLong() }
+                // speech.py writes 16 kHz mono 16-bit PCM (javax.sound isn't on Android's unit-test classpath).
+                val ms = (wav.length() - 44) * 1000 / 32_000
                 if (stopAt != 0L) { said += Said(text, heard, true, 0); return@execute }
                 playing = true
                 val until = System.currentTimeMillis() + ms

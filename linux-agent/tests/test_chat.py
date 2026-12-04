@@ -1,5 +1,6 @@
 """In-app chats end to end: the real agent, chat runner and MCP server, with tests/fake_claude.py as Claude."""
 import json
+import re
 import secrets
 import time
 import unittest
@@ -190,7 +191,8 @@ class ChatTest(unittest.TestCase):
 
     def test_first_chat_continues_the_folders_latest_conversation_and_new_starts_fresh(self):
         conv = str(uuid.uuid4())
-        proj = HOME / ".claude" / "projects" / str((ROOT / "myproject").resolve()).replace("/", "-")
+        # Claude Code's folder name: every non-alphanumeric character becomes "-" (the temp dir can hold "_").
+        proj = HOME / ".claude" / "projects" / re.sub(r"[^A-Za-z0-9]", "-", str((ROOT / "myproject").resolve()))
         proj.mkdir(parents=True, exist_ok=True)
         (proj / f"{conv}.jsonl").write_text("{}\n")
         for d, m in chat.all_chats():
