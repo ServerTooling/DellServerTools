@@ -16,6 +16,7 @@
 # Usage:
 #   claude-rc start  [DIR] [-- extra args for `claude remote-control`]
 #   claude-rc check  [DIR]     health only, changes nothing (exit 0 ok, 2 waiting, 3 down)
+#                              (start exits 4 for a folder the app put in in-app mode)
 #   claude-rc stop   [DIR]
 #   claude-rc attach [DIR]     see it live / answer a prompt (detach: Ctrl-A then D)
 #   claude-rc log    [DIR]     last lines of its output
@@ -50,6 +51,7 @@ HERE="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
 CLAUDE="${CLAUDE_BIN:-$(command -v claude || echo "$HOME/.local/bin/claude")}"
 STATE_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/claude-rc"
 AUTOSTART_FILE="${XDG_CONFIG_HOME:-$HOME/.config}/claude-rc/autostart"   # one folder path per line
+IN_APP_FILE="${XDG_CONFIG_HOME:-$HOME/.config}/claude-rc/in-app"         # folders the app chats with directly
 GRACE="${CLAUDE_RC_GRACE:-20}"
 MODE="${CLAUDE_RC_MODE:-}"
 case "$MODE" in ""|default|acceptEdits|auto|plan) ;; *)
@@ -239,6 +241,12 @@ log="$STATE_DIR/$name.log"
 
 case "$cmd" in
   start)
+    # A folder in in-app mode is driven by the DellServerTools app (rc-web/chat.py), not Remote Control:
+    # one at a time, so the two never work on the same conversation together.
+    if [[ -f "$IN_APP_FILE" ]] && grep -qxF "$dir" "$IN_APP_FILE"; then
+      note "$dir is in in-app mode (the app chats with Claude there). Switch it to Remote Control in the app first."
+      exit 4
+    fi
     # One run at a time per folder (safe from cron/timers firing together).
     exec 9>"$STATE_DIR/$name.lock"
     flock -n 9 || { note "another claude-rc is already working on $dir; leaving it."; exit 0; }

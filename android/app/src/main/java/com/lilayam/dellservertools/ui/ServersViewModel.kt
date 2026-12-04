@@ -58,6 +58,9 @@ sealed interface Screen {
     data class Runners(val profileId: String) : Screen
     /** A Linux PC's Claude Remote Control folders (the claude-rc agent). */
     data class ClaudeHost(val profileId: String) : Screen
+
+    /** In-app chat with Claude in a folder of a Linux PC; [speak] opens speak mode, [new] a new conversation. */
+    data class ClaudeChat(val profileId: String, val folder: String, val speak: Boolean = false, val new: Boolean = false) : Screen
     data class TaskLog(val profileId: String, val node: String, val upid: String, val title: String) : Screen
     /** A QEMU VM's screen in the app's own VNC viewer. */
     data class VmConsole(val profileId: String, val node: String, val vmid: Int, val name: String) : Screen

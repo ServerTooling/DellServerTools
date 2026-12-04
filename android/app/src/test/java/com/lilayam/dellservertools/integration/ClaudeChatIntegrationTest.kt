@@ -1,0 +1,223 @@
+package com.lilayam.dellservertools.integration
+
+import com.lilayam.dellservertools.core.claude.CachedChat
+import com.lilayam.dellservertools.core.claude.ChatCache
+import com.lilayam.dellservertools.core.claude.ChatEvent
+import com.lilayam.dellservertools.core.claude.ChatSync
+import com.lilayam.dellservertools.core.claude.ChatUploader
+import com.lilayam.dellservertools.core.claude.ClaudeApiException
+import com.lilayam.dellservertools.core.claude.ClaudeHostClient
+import com.lilayam.dellservertools.core.claude.ClaudeMode
+import com.lilayam.dellservertools.core.claude.ClaudeSigner
+import com.lilayam.dellservertools.core.claude.chatApi
+import com.lilayam.dellservertools.core.voice.VoiceChat
+import com.lilayam.dellservertools.core.voice.VoiceController
+import com.lilayam.dellservertools.core.voice.VoiceInput
+import com.lilayam.dellservertools.core.voice.VoicePhase
+import com.lilayam.dellservertools.testing.FakeClaudeHost
+import com.lilayam.dellservertools.testing.ScriptedSpeech
+import java.io.ByteArrayOutputStream
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.Assertions.assertArrayEquals
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
+
+/** In-app chats over real HTTP against the fake agent and its scripted Claude, including speak mode end to end. */
+class ClaudeChatIntegrationTest {
+    private lateinit var agent: FakeClaudeHost
+    private lateinit var client: ClaudeHostClient
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    private class MemoryCache : ChatCache {
+        val saved = java.util.concurrent.ConcurrentHashMap<String, CachedChat>()
+        override fun load(key: String) = saved[key]
+        override fun save(key: String, chat: CachedChat) {
+            saved[key] = chat
+        }
+    }
+
+    @BeforeEach
+    fun setUp() {
+        agent = FakeClaudeHost().apply { hasChat = true }
+        val secret = ClaudeSigner.newSecret()
+        ClaudeHostClient.pair("127.0.0.1", agent.port, "Pixel-test", secret, "123456")
+        client = ClaudeHostClient("127.0.0.1", agent.port, "Pixel-test", secret)
+    }
+
+    @AfterEach
+    fun tearDown() {
+        scope.cancel()
+        agent.close()
+    }
+
+    private fun waitFor(what: String, ms: Long = 10_000, check: () -> Boolean) {
+        val until = System.currentTimeMillis() + ms
+        while (!check()) {
+            if (System.currentTimeMillis() > until) throw AssertionError("timed out waiting for $what")
+            Thread.sleep(20)
+        }
+    }
+
+    private fun inApp(): String {
+        assertEquals(ClaudeMode.IN_APP, client.setMode("myproject", ClaudeMode.IN_APP).status.mode)
+        return client.startChat("myproject").id
+    }
+
+    @Test
+    fun `switching modes needs a trusted folder and keeps the chat`() {
+        assertTrue(client.info().hasChat)
+        agent.untrust("waiting-one")
+        val e = assertThrows<ClaudeApiException> { client.setMode("waiting-one", ClaudeMode.IN_APP) }
+        assertEquals("not_trusted", e.code)
+        assertThrows<ClaudeApiException> { client.startChat("myproject") }.also { assertEquals("not_in_app", it.code) }
+        val id = inApp()
+        assertEquals(id, client.startChat("myproject").id)
+        assertTrue(client.startChat("myproject", new = true).id != id)
+        assertEquals(ClaudeMode.REMOTE_CONTROL, client.setMode("myproject", ClaudeMode.REMOTE_CONTROL).status.mode)
+        assertEquals(listOf("myproject mode app", "myproject mode rc"), agent.actions)
+    }
+
+    @Test
+    fun `a voice message reaches Claude word for word and the reply comes back with its spoken part`() {
+        val chat = inApp()
+        assertFalse(client.sendMessage(chat, "msg-0001", "Hi, hello, can you hear me?", voice = true))
+        assertTrue(client.sendMessage(chat, "msg-0001", "Hi, hello, can you hear me?", voice = true))
+        assertEquals(1, agent.chat.sent.size)
+        assertEquals("Hi, hello, can you hear me?", agent.chat.sent[0].text)
+        assertTrue(agent.chat.sent[0].voice)
+        val page = client.events(chat, 0, 0)
+        val reply = page.events.filterIsInstance<ChatEvent.Assistant>().single()
+        assertEquals("<spoken>Yes, I can hear you.</spoken> You said: Hi, hello, can you hear me?", reply.text)
+        assertTrue(page.events.last() is ChatEvent.TurnEnd)
+    }
+
+    @Test
+    fun `speak mode end to end - heard words go out exactly and exactly the spoken part is said`() {
+        val chat = inApp()
+        val sync = ChatSync(client.chatApi(), chat, MemoryCache(), waitSeconds = 2)
+        val speech = ScriptedSpeech()
+        val voice = VoiceController(speech.input, speech.output, object : VoiceChat {
+            override fun sendVoice(text: String) = sync.enqueue(text, voice = true).id
+            override fun interrupt() = client.interrupt(chat)
+            override fun answer(id: String, allow: Boolean) = client.answerPermission(chat, id, allow)
+        })
+        sync.onEvents = voice::onEvents
+        sync.start(scope)
+        try {
+            voice.input(VoiceInput.MicTapped)  // hands-free
+            speech.input.say("Hi, hello, can you hear me?")
+            waitFor("the reply to be spoken") { speech.output.spoken.isNotEmpty() }
+            assertEquals("Hi, hello, can you hear me?", agent.chat.sent.single().text)
+            assertTrue(agent.chat.sent.single().voice)
+            assertEquals(listOf("Yes, I can hear you."), speech.output.spoken)
+
+            // The mic opens again after the voice is done, and a permission question is answered by voice.
+            waitFor("the mic to reopen") { speech.input.starts == 2 }
+            speech.input.say("run the permission check")
+            waitFor("the question") { speech.output.spoken.size == 2 }
+            assertEquals("Claude wants to run a command. Allow it? Say yes or no.", speech.output.spoken[1])
+            speech.input.say("yes")
+            waitFor("the answer's reply") { speech.output.spoken.size == 3 }
+            assertTrue(agent.chat.answers.single().endsWith(" allow"))
+            assertEquals("Done, all 12 tests pass.", speech.output.spoken[2])
+            assertTrue(speech.echoRisks.isEmpty(), speech.echoRisks.toString())
+        } finally {
+            voice.close()
+            sync.stop()
+            speech.close()
+        }
+    }
+
+    @Test
+    fun `switching from voice to typing in the same chat is per message`() {
+        val chat = inApp()
+        val sync = ChatSync(client.chatApi(), chat, MemoryCache(), waitSeconds = 1)
+        sync.start(scope)
+        sync.enqueue("first by voice", voice = true)
+        waitFor("one reply") { sync.state.value.events.count { it is ChatEvent.TurnEnd } == 1 }
+        sync.enqueue("then typed", voice = false)
+        waitFor("two replies") { sync.state.value.events.count { it is ChatEvent.TurnEnd } == 2 }
+        sync.stop()
+        assertEquals(listOf(true, false), agent.chat.sent.map { it.voice })
+        val replies = sync.state.value.events.filterIsInstance<ChatEvent.Assistant>().map { it.text }
+        assertEquals(listOf("<spoken>Yes, I can hear you.</spoken> You said: first by voice", "You said: then typed"), replies)
+    }
+
+    @Test
+    fun `stopping Claude ends a slow turn`() {
+        val chat = inApp()
+        client.sendMessage(chat, "msg-slow-1", "do something slow", voice = false)
+        val p = client.events(chat, 0, 0)
+        assertEquals("Working on it", p.partial?.text)
+        // A long poll that already shows the partial waits for a change, here the interrupt.
+        Thread { Thread.sleep(300); client.interrupt(chat) }.start()
+        val next = client.events(chat, p.last, 2, p.partial)
+        val end = next.events.filterIsInstance<ChatEvent.TurnEnd>().single()
+        assertTrue(end.interrupted)
+        assertEquals(1, agent.chat.interrupts)
+    }
+
+    @Test
+    fun `permission deny and a second answer is refused`() {
+        val chat = inApp()
+        client.sendMessage(chat, "msg-perm-1", "needs permission", voice = false)
+        val q = client.events(chat, 0, 0).events.filterIsInstance<ChatEvent.Permission>().single()
+        assertEquals("Bash: npm test", q.summary)
+        client.answerPermission(chat, q.id, false)
+        val again = assertThrows<ClaudeApiException> { client.answerPermission(chat, q.id, true) }
+        assertEquals("already_answered", again.code)
+        val texts = client.events(chat, 0, 0).events.filterIsInstance<ChatEvent.Assistant>().map { it.text }
+        assertEquals(listOf("OK, I won't run it."), texts)
+    }
+
+    @Test
+    fun `a file uploads in chunks, resumes, and is sent with a message`() {
+        val chat = inApp()
+        val data = ByteArray(300_000) { (it * 7).toByte() }
+        val id = "ab".repeat(16)
+        // A first try that sent one chunk and lost the rest.
+        client.uploadChunk(chat, id, "photo.png", 0, data.size.toLong(), data, 100_000)
+        val file = ChatUploader(client::uploadChunk, chunkSize = 100_000, sleep = {})
+            .upload(chat, "photo.png", data.size.toLong(), { off -> data.inputStream().apply { skip(off) } }, uploadId = id)
+        assertEquals("image/png", file.mime)
+        assertArrayEquals(data, agent.chat.uploaded(chat, id))
+        client.sendMessage(chat, "msg-file-1", "what is in this", voice = false, files = listOf(id))
+        val user = client.events(chat, 0, 0).events.filterIsInstance<ChatEvent.User>().single()
+        assertEquals("photo.png", user.files.single().name)
+        assertThrows<ClaudeApiException> { client.sendMessage(chat, "msg-file-2", "x", voice = false, files = listOf("cd".repeat(16))) }
+            .also { assertEquals("unknown_file", it.code) }
+    }
+
+    @Test
+    fun `a file Claude shares downloads whole and resumes from an offset`() {
+        val chat = inApp()
+        client.sendMessage(chat, "msg-share1", "share the report", voice = false)
+        val f = client.events(chat, 0, 0).events.filterIsInstance<ChatEvent.FileShared>().single()
+        assertEquals("report.txt", f.file.name)
+        val whole = ByteArrayOutputStream()
+        client.download(chat, f.file.fileId, whole)
+        assertArrayEquals(agent.chat.sharedBytes, whole.toByteArray())
+        val rest = ByteArrayOutputStream()
+        client.download(chat, f.file.fileId, rest, from = 10)
+        assertArrayEquals(agent.chat.sharedBytes.copyOfRange(10, agent.chat.sharedBytes.size), rest.toByteArray())
+    }
+
+    @Test
+    fun `chats list, stop and delete`() {
+        val chat = inApp()
+        client.sendMessage(chat, "msg-list-1", "hello there", voice = false)
+        assertEquals("hello there", client.chats("myproject").single().title)
+        client.stopChat(chat)
+        assertFalse(client.chats().single().running)
+        client.deleteChat(chat)
+        assertTrue(client.chats().isEmpty())
+    }
+}

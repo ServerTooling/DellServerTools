@@ -11,6 +11,10 @@ only; no pip packages, no new dependencies. Unrelated to the Gradle build.
 - `rc-web/server.py` — HTTP API on 127.0.0.1 (`tailscale serve` shares it). `rc-web/devices.py` — pairing codes,
   paired devices, HMAC request signatures. `rc-web/agent_update.py` — self-update/rollback. `rc-web/stats.py` —
   host health and per-session CPU/memory from /proc and each session's systemd scope cgroup.
+- In-app chats: `rc-web/chat.py` (folder mode, chats, uploads, events for server.py), `rc-web/chat_runner.py` (one
+  process per chat owning headless `claude -p` stream-json, `events.jsonl`, unix socket), `rc-web/chat_mcp.py`
+  (the MCP server Claude starts: `approve` permission prompts, `share_file`). `tests/fake_claude.py` stands in for
+  Claude with scripted replies; tests and CI never need an Anthropic account.
 - `install.sh` — installs into `~/.local/share/claude-control/<version>/` + `current` symlink, writes the user units;
   `--activate` is what an update runs. `build-release.sh OUTDIR` — the release tarball + `SHA256SUMS`.
 - `VERSION` — the agent version; a release tag `linux-agent-v<VERSION>` must match it.

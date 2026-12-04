@@ -65,6 +65,11 @@ There is no lint task configured. Every push to `main` that touches `android/` (
 - `src/sharedTest` — fakes (`testing/`) and Compose E2E tests (`e2e/`). This dir is added as a source root to **both** `test` (run under Robolectric, JUnit 4 via vintage engine) and `androidTest` (on device), so code there must work in both. `FakeAndroidKeyStore` stands in for the Keystore on the JVM.
 - Unit tests use JUnit 5 (`useJUnitPlatform`); `forkEvery = 1` gives each test class its own JVM because Robolectric UI tests leak state.
 - Give interactive widgets a `testTag` so E2E tests don't depend on layout.
+- In-app Claude chats: `FakeClaudeHost` plays the agent with a scripted Claude (`FakeClaudeChats`); `ClaudeChatContractTest`
+  and `FakeVoiceAudioTest` run the real `linux-agent` (`linux-agent/tests/contract_agent.py`, needs python3) with
+  `fake_claude.py`. `FakeVoiceAudioTest` speaks and listens with real synthesized audio (espeak-ng + Vosk via
+  `android/tools/fake-voice/setup.sh`, then `FAKE_VOICE_MODEL=<printed path>`); it skips without it. Speak mode's
+  logic is tested with `ScriptedSpeech`, never the phone's mic. No test ever needs an Anthropic account.
 - Every behavioral change needs matching tests (unit for pure logic, integration for anything talking to a server, E2E for new screens/flows).
 
 ## Conventions

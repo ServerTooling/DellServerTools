@@ -1,0 +1,138 @@
+package com.lilayam.dellservertools.testing
+
+import com.lilayam.dellservertools.core.voice.SpeechIn
+import com.lilayam.dellservertools.core.voice.SpeechOut
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.Executors
+
+/**
+ * Speech engines for tests: a recognizer that "hears" what the test says and a voice that records what it would
+ * say. Both write to one [log] ("listen", "heard: …", "speak: …", "spoke", "stop", "cancel"), and the recognizer
+ * notes every time it was started while the voice was still talking ([echoRisks]): speak mode must never do that,
+ * or the phone would hear itself.
+ */
+class ScriptedSpeech(
+    /** Deliver callbacks on another thread, like Android does; false runs them inside the call (unit tests). */
+    async: Boolean = true,
+    /** The voice finishes each utterance by itself; false waits for [ScriptedSpeechOut.finish]. */
+    autoFinish: Boolean = true,
+) {
+    val log = CopyOnWriteArrayList<String>()
+    val echoRisks = CopyOnWriteArrayList<String>()
+    private val executor = if (async) Executors.newSingleThreadExecutor() else null
+
+    private fun later(block: () -> Unit) {
+        if (executor != null) executor.execute(block) else block()
+    }
+
+    val input = ScriptedSpeechIn()
+    val output = ScriptedSpeechOut(autoFinish)
+
+    fun close() {
+        executor?.shutdownNow()
+    }
+
+    inner class ScriptedSpeechIn : SpeechIn {
+        private var listener: SpeechIn.Listener? = null
+        private val queued = ArrayDeque<String>()
+
+        @get:Synchronized
+        val listening: Boolean get() = listener != null
+
+        /** Starts counted, for "the mic opened again". */
+        @Volatile
+        var starts = 0
+
+        @Synchronized
+        override fun start(listener: SpeechIn.Listener) {
+            if (output.speaking) echoRisks += "listened while saying: ${output.current}"
+            starts++
+            log += "listen"
+            this.listener = listener
+            queued.removeFirstOrNull()?.let(::deliver)
+        }
+
+        @Synchronized
+        override fun finish() {
+            val l = listener ?: return
+            listener = null
+            log += "finish"
+            later { l.onNothing() }
+        }
+
+        @Synchronized
+        override fun cancel() {
+            if (listener == null) return
+            listener = null
+            log += "cancel"
+        }
+
+        /**
+         * The user says [text]: heard now if the mic is open, else at its next start. Words arrive as partial
+         * results first, as a recognizer streams them, then the whole text as the final one.
+         */
+        @Synchronized
+        fun say(text: String) {
+            if (listener == null) queued.addLast(text) else deliver(text)
+        }
+
+        /** The mic heard nothing (silence until the recognizer's timeout). */
+        @Synchronized
+        fun silence() {
+            val l = listener ?: return
+            listener = null
+            log += "heard nothing"
+            later { l.onNothing() }
+        }
+
+        private fun deliver(text: String) {
+            val l = listener ?: return
+            listener = null
+            log += "heard: $text"
+            val words = text.split(' ')
+            later {
+                for (i in 1 until words.size) l.onPartial(words.take(i).joinToString(" "))
+                l.onFinal(text)
+            }
+        }
+    }
+
+    inner class ScriptedSpeechOut(private val autoFinish: Boolean) : SpeechOut {
+        /** Every utterance, in order: what the user heard. */
+        val spoken = CopyOnWriteArrayList<String>()
+
+        @Volatile
+        var current: String? = null
+            private set
+
+        val speaking: Boolean get() = current != null
+        private var onDone: (() -> Unit)? = null
+
+        @Synchronized
+        override fun speak(text: String, onDone: () -> Unit) {
+            spoken += text
+            log += "speak: $text"
+            current = text
+            this.onDone = onDone
+            if (autoFinish) finish()
+        }
+
+        /** The current utterance ends. */
+        @Synchronized
+        fun finish() {
+            val done = onDone ?: return
+            onDone = null
+            current = null
+            log += "spoke"
+            later(done)
+        }
+
+        @Synchronized
+        override fun stop() {
+            if (current == null) return
+            current = null
+            onDone = null
+            log += "stop"
+        }
+    }
+}

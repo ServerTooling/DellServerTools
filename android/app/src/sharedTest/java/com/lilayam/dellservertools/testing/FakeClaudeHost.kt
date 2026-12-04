@@ -52,7 +52,27 @@ class FakeClaudeHost : Closeable {
     @Volatile
     var hasStats = true
 
-    private data class Folder(var health: String, var autostart: Boolean, var screen: String, var sessionEnded: Boolean = false)
+    /** True plays an agent 1.2.0+ with in-app chats (`features: ["chat"]`). */
+    @Volatile
+    var hasChat = false
+
+    private data class Folder(
+        var health: String,
+        var autostart: Boolean,
+        var screen: String,
+        var sessionEnded: Boolean = false,
+        var mode: String = "rc",
+        var trusted: Boolean = true,
+    )
+
+    /** Marks a folder untrusted (Claude Code's trust dialog never accepted there). */
+    fun untrust(name: String) {
+        folders.getValue(name).trusted = false
+    }
+
+    fun mode(name: String): String = folders.getValue(name).mode
+
+    val chat = FakeClaudeChats()
 
     /** The folder's conversation was archived: Remote Control keeps running and offers its environment link. */
     fun endSession(name: String) {
@@ -67,7 +87,8 @@ class FakeClaudeHost : Closeable {
 
     init {
         server.dispatcher = object : Dispatcher() {
-            override fun dispatch(request: RecordedRequest): MockResponse = handle(request)
+            override fun dispatch(request: RecordedRequest): MockResponse =
+                if (request.path.orEmpty().startsWith("/api/v1/chat/events?")) waitForEvents(request) else handle(request)
         }
         server.start(InetAddress.getByName("127.0.0.1"), 0)
     }
@@ -89,7 +110,7 @@ class FakeClaudeHost : Closeable {
             refused += token
             return error(401, token, msg)
         }
-        val req = if (body.isEmpty()) JSONObject() else JSONObject(String(body))
+        val req = if (body.isEmpty() || path.startsWith("/api/v1/upload")) JSONObject() else JSONObject(String(body))
         return when {
             path == "/api/v1/info" -> json(200, info().also { o ->
                 oldVersion?.let { if (staleInfoAfterUpdate > 0) { staleInfoAfterUpdate--; o.put("agentVersion", it) } }
@@ -110,9 +131,92 @@ class FakeClaudeHost : Closeable {
                     .put("restarting", from != version).put("output", "Updated $from -> $version; the agent restarts in a few seconds."))
             }
             path == "/api/v1/stats" && r.method == "GET" && hasStats -> json(200, stats())
+            path == "/api/v1/mode" && r.method == "POST" && hasChat -> setMode(req)
+            hasChat && (path.startsWith("/api/v1/chat") || path.startsWith("/api/v1/upload") ||
+                path.startsWith("/api/v1/file")) -> chatCall(r.method.orEmpty(), path, req, body, r.getHeader("Range"))
             else -> error(404, "not_found", "not found")
         }
     }
+
+    /** Long poll: checked under the lock, waited outside it, so other calls (send, permission) go through meanwhile. */
+    private fun waitForEvents(r: RecordedRequest): MockResponse {
+        val q = query(r.path.orEmpty())
+        val first = synchronized(this) {
+            verify(r, r.path.orEmpty(), ByteArray(0))?.let { (token, msg) -> refused += token; return error(401, token, msg) }
+            if (!hasChat) return error(404, "not_found", "not found")
+            chat.page(q) ?: return error(404, "unknown_chat", "unknown chat")
+        }
+        if (first.optJSONArray("events")!!.length() > 0 || !chat.unchanged(q, first)) return json(200, first)
+        // Tests keep the wait short; the app's own timeout logic is covered by the agent's tests.
+        val until = System.currentTimeMillis() + minOf(q["wait"]?.toLongOrNull() ?: 0, maxWaitSeconds) * 1000
+        while (System.currentTimeMillis() < until) {
+            Thread.sleep(25)
+            val page = synchronized(this) { chat.page(q)!! }
+            if (page.optJSONArray("events")!!.length() > 0 || !chat.unchanged(q, page)) return json(200, page)
+        }
+        return json(200, synchronized(this) { chat.page(q)!! })
+    }
+
+    /** The longest a long poll waits here, whatever the app asks for. */
+    @Volatile
+    var maxWaitSeconds = 2L
+
+    private fun setMode(req: JSONObject): MockResponse {
+        val name = req.optString("folder")
+        val f = folders[name] ?: return error(400, "unknown_folder", "unknown folder")
+        when (req.optString("mode")) {
+            "app" -> {
+                if (!f.trusted) return error(409, "not_trusted", "Open Claude Code in this folder once and trust it first.")
+                f.mode = "app"
+                f.health = "down"
+                f.screen = ""
+            }
+            "rc" -> {
+                f.mode = "rc"
+                chat.stopFolder(name)
+                f.health = "ok"
+                f.screen = "Remote Control active: https://claude.ai/code/session_$name"
+            }
+            else -> return error(400, "bad_request", "mode must be rc or app")
+        }
+        actions += "$name mode ${f.mode}"
+        return json(200, JSONObject().put("code", 0).put("output", "mode ${f.mode}").put("status", status(name)))
+    }
+
+    private fun chatCall(method: String, path: String, req: JSONObject, body: ByteArray, range: String?): MockResponse {
+        val route = path.substringBefore('?')
+        val q = query(path)
+        return try {
+            when {
+                route == "/api/v1/chats" && method == "GET" ->
+                    json(200, JSONObject().put("chats", JSONArray(chat.list(q["folder"]))))
+                route == "/api/v1/chat/start" && method == "POST" -> {
+                    val folder = req.optString("folder")
+                    val f = folders[folder] ?: return error(400, "unknown_folder", "unknown folder")
+                    if (f.mode != "app") return error(409, "not_in_app", "This folder runs Remote Control.")
+                    json(200, JSONObject().put("chat", chat.start(folder, req.optBoolean("new"))))
+                }
+                route == "/api/v1/chat/send" && method == "POST" -> json(200, chat.send(req))
+                route == "/api/v1/chat/interrupt" && method == "POST" -> { chat.interrupt(req.optString("chat")); ok() }
+                route == "/api/v1/chat/stop" && method == "POST" -> { chat.stop(req.optString("chat")); ok() }
+                route == "/api/v1/chat/delete" && method == "POST" -> { chat.delete(req.optString("chat")); ok() }
+                route == "/api/v1/chat/permission" && method == "POST" -> {
+                    chat.answer(req.optString("chat"), req.optString("id"), req.optBoolean("allow"))
+                    ok()
+                }
+                route == "/api/v1/upload" && method == "POST" -> json(200, chat.upload(q, body))
+                route == "/api/v1/file" && method == "GET" -> chat.download(q["chat"].orEmpty(), q["file"].orEmpty(), range)
+                else -> error(404, "not_found", "not found")
+            }
+        } catch (e: FakeClaudeChats.Refused) {
+            json(e.status, JSONObject().put("error", e.message).put("code", e.code).apply { e.received?.let { put("received", it) } })
+        }
+    }
+
+    private fun ok() = json(200, JSONObject().put("ok", true))
+
+    private fun query(path: String): Map<String, String> = path.substringAfter('?', "").split('&').filter { it.isNotEmpty() }
+        .associate { kv -> kv.substringBefore('=') to java.net.URLDecoder.decode(kv.substringAfter('=', ""), "UTF-8") }
 
     private fun verify(r: RecordedRequest, path: String, body: ByteArray): Pair<String, String>? {
         val device = r.getHeader("X-CC-Device")
@@ -178,13 +282,19 @@ class FakeClaudeHost : Closeable {
     }
 
     private fun info() = JSONObject().put("agentVersion", version).put("apiVersion", 1).put("hostname", "mypc")
-        .put("defaults", defaults()).put("user", "Me")
+        .put("defaults", defaults()).put("user", "Me").apply {
+            if (hasChat) {
+                put("features", JSONArray(listOf("chat")))
+                put("capabilities", JSONObject().put("ffmpeg", false).put("whisper", false))
+            }
+        }
 
     private fun status(name: String): JSONObject {
         val f = folders.getValue(name)
-        val detail = when (f.health) {
-            "ok" -> "Connected · ~/repos/$name"
-            "waiting" -> "Waiting for an answer · ~/repos/$name"
+        val detail = when {
+            f.mode == "app" -> "In-app · ~/repos/$name"
+            f.health == "ok" -> "Connected · ~/repos/$name"
+            f.health == "waiting" -> "Waiting for an answer · ~/repos/$name"
             else -> "Not running · ~/repos/$name"
         }
         return JSONObject().put("name", name).put("path", "/home/me/repos/$name").put("health", f.health)
@@ -195,6 +305,7 @@ class FakeClaudeHost : Closeable {
                 else -> "https://claude.ai/code/session_$name"
             })
             .put("screen", f.screen)
+            .apply { if (hasChat) put("mode", f.mode).put("trusted", f.trusted) }
     }
 
     private fun action(req: JSONObject): MockResponse {

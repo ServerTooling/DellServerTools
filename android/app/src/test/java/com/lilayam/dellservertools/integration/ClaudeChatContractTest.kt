@@ -1,0 +1,134 @@
+package com.lilayam.dellservertools.integration
+
+import com.lilayam.dellservertools.core.claude.CachedChat
+import com.lilayam.dellservertools.core.claude.ChatCache
+import com.lilayam.dellservertools.core.claude.ChatEvent
+import com.lilayam.dellservertools.core.claude.ChatSync
+import com.lilayam.dellservertools.core.claude.ChatUploader
+import com.lilayam.dellservertools.core.claude.ClaudeMode
+import com.lilayam.dellservertools.core.claude.chatApi
+import com.lilayam.dellservertools.core.voice.VoiceChat
+import com.lilayam.dellservertools.core.voice.VoiceController
+import com.lilayam.dellservertools.core.voice.VoiceInput
+import com.lilayam.dellservertools.testing.ScriptedSpeech
+import java.io.ByteArrayOutputStream
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.Test
+
+/** The app's chat code against the real agent (not the fake), so both sides of linux-agent/API.md stay in step. */
+class ClaudeChatContractTest {
+    private lateinit var agent: RealAgent
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    private class MemoryCache : ChatCache {
+        override fun load(key: String): CachedChat? = null
+        override fun save(key: String, chat: CachedChat) {}
+    }
+
+    @BeforeEach
+    fun setUp() {
+        agent = RealAgent()
+    }
+
+    @AfterEach
+    fun tearDown() {
+        scope.cancel()
+        if (::agent.isInitialized) agent.close()
+    }
+
+    private fun waitFor(what: String, ms: Long = 20_000, check: () -> Boolean) {
+        val until = System.currentTimeMillis() + ms
+        while (!check()) {
+            if (System.currentTimeMillis() > until) throw AssertionError("timed out waiting for $what")
+            Thread.sleep(25)
+        }
+    }
+
+    private fun chat(): String {
+        val c = agent.client
+        assertTrue(c.info().hasChat)
+        assertEquals(ClaudeMode.IN_APP, c.setMode("myproject", ClaudeMode.IN_APP).status.mode)
+        return c.startChat("myproject").id
+    }
+
+    @Test
+    fun `speak mode against the real agent - Claude gets the exact words and the phone says the exact spoken part`() {
+        val c = agent.client
+        val id = chat()
+        val sync = ChatSync(c.chatApi(), id, MemoryCache(), waitSeconds = 5)
+        val speech = ScriptedSpeech()
+        val voice = VoiceController(speech.input, speech.output, object : VoiceChat {
+            override fun sendVoice(text: String) = sync.enqueue(text, voice = true).id
+            override fun interrupt() = c.interrupt(id)
+            override fun answer(id: String, allow: Boolean) = c.answerPermission(sync.chatId, id, allow)
+        })
+        sync.onEvents = voice::onEvents
+        sync.start(scope)
+        try {
+            voice.input(VoiceInput.MicPressed)
+            speech.input.say("Hi, hello, can you hear me?")
+            voice.input(VoiceInput.MicReleased)
+            waitFor("the spoken reply") { speech.output.spoken.isNotEmpty() }
+            assertEquals(listOf("Hi, hello, can you hear me?" to true), agent.claudeHeard())
+            assertEquals(listOf("Yes, I can hear you."), speech.output.spoken)
+
+            voice.input(VoiceInput.MicPressed)
+            speech.input.say("permission please")
+            voice.input(VoiceInput.MicReleased)
+            waitFor("the question") { speech.output.spoken.size == 2 }
+            assertEquals("Claude wants to run a command. Allow it? Say yes or no.", speech.output.spoken[1])
+            speech.input.say("yes")
+            waitFor("the reply after allowing") { speech.output.spoken.size == 3 }
+            assertEquals("Done, I ran the command.", speech.output.spoken[2])
+            assertTrue(speech.echoRisks.isEmpty(), speech.echoRisks.toString())
+        } finally {
+            voice.close()
+            sync.stop()
+            speech.close()
+        }
+    }
+
+    @Test
+    fun `typed and voice messages alternate in one chat`() {
+        val c = agent.client
+        val id = chat()
+        c.sendMessage(id, "msg-typed-1", "first typed", voice = false)
+        c.sendMessage(id, "msg-voice-1", "then spoken", voice = true)
+        waitFor("two turns") { c.events(id, 0, 0).events.count { it is ChatEvent.TurnEnd } == 2 }
+        assertEquals(listOf("first typed" to false, "then spoken" to true), agent.claudeHeard())
+        val replies = c.events(id, 0, 0).events.filterIsInstance<ChatEvent.Assistant>().map { it.text }
+        assertEquals(listOf("You said: first typed", "<spoken>Yes, I can hear you.</spoken> You said: then spoken"), replies)
+    }
+
+    @Test
+    fun `an image uploads, reaches Claude, and a shared file downloads`() {
+        val c = agent.client
+        val id = chat()
+        // A 1x1 PNG.
+        val png = java.util.Base64.getDecoder().decode(
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==")
+        val f = ChatUploader(c::uploadChunk, chunkSize = 40, sleep = {})
+            .upload(id, "dot.png", png.size.toLong(), { off -> png.inputStream().apply { skip(off) } })
+        assertEquals("image/png", f.mime)
+        c.sendMessage(id, "msg-image-1", "what is this", voice = false, files = listOf(f.fileId))
+        waitFor("the reply") { c.events(id, 0, 0).events.any { it is ChatEvent.TurnEnd } }
+        assertTrue(c.events(id, 0, 0).events.filterIsInstance<ChatEvent.Assistant>().single().text.endsWith("(1 image)"))
+
+        c.sendMessage(id, "msg-share-1", "share it", voice = false)
+        waitFor("the file") { c.events(id, 0, 0).events.any { it is ChatEvent.FileShared } }
+        val shared = c.events(id, 0, 0).events.filterIsInstance<ChatEvent.FileShared>().single()
+        val out = ByteArrayOutputStream()
+        c.download(id, shared.file.fileId, out)
+        assertEquals("fake report\n", out.toString())
+        val rest = ByteArrayOutputStream()
+        c.download(id, shared.file.fileId, rest, from = 5)
+        assertEquals("report\n", rest.toString())
+    }
+}

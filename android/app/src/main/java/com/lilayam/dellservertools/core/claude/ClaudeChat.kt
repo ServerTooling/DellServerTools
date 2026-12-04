@@ -1,0 +1,162 @@
+package com.lilayam.dellservertools.core.claude
+
+import org.json.JSONArray
+import org.json.JSONObject
+
+/** How a folder runs Claude (linux-agent/API.md, folder status `mode`). */
+enum class ClaudeMode(val wire: String) {
+    /** Claude Code Remote Control: the Claude apps drive it; this app only starts and stops it. */
+    REMOTE_CONTROL("rc"),
+
+    /** In-app: this app chats and speaks with Claude Code directly through the agent. */
+    IN_APP("app"),
+    ;
+
+    companion object {
+        fun of(wire: String?): ClaudeMode = if (wire == "app") IN_APP else REMOTE_CONTROL
+    }
+}
+
+/** One in-app chat on the PC (API.md, "GET /api/v1/chats"). */
+data class ClaudeChatInfo(
+    val id: String,
+    val folder: String,
+    val title: String,
+    val created: Long,
+    val updated: Long,
+    /** It carries on a conversation that existed before (e.g. the Remote Control one). */
+    val continued: Boolean,
+    val running: Boolean,
+    val busy: Boolean,
+)
+
+data class ChatFile(val fileId: String, val name: String, val size: Long, val mime: String) {
+    val isImage: Boolean get() = mime.startsWith("image/")
+}
+
+/** One event of a chat's history, as the agent numbers them (`seq`). */
+sealed interface ChatEvent {
+    val seq: Long
+    val time: Double
+
+    data class User(override val seq: Long, override val time: Double, val id: String, val text: String,
+                    val voice: Boolean, val files: List<ChatFile>) : ChatEvent
+
+    data class Assistant(override val seq: Long, override val time: Double, val text: String) : ChatEvent
+
+    data class Tool(override val seq: Long, override val time: Double, val id: String, val name: String,
+                    val summary: String) : ChatEvent
+
+    data class ToolDone(override val seq: Long, override val time: Double, val id: String, val error: Boolean) : ChatEvent
+
+    data class Permission(override val seq: Long, override val time: Double, val id: String, val tool: String,
+                          val summary: String, val detail: String) : ChatEvent
+
+    data class PermissionAnswer(override val seq: Long, override val time: Double, val id: String, val allow: Boolean,
+                                val auto: Boolean) : ChatEvent
+
+    data class FileShared(override val seq: Long, override val time: Double, val file: ChatFile, val caption: String) : ChatEvent
+
+    data class TurnEnd(override val seq: Long, override val time: Double, val ok: Boolean, val interrupted: Boolean,
+                       val error: String?) : ChatEvent
+
+    data class Status(override val seq: Long, override val time: Double, val state: String) : ChatEvent
+
+    /** A type this app doesn't know (a newer agent): kept for its seq, never shown. */
+    data class Unknown(override val seq: Long, override val time: Double, val type: String) : ChatEvent
+}
+
+/** The reply Claude is typing right now; [n] changes with each new block. */
+data class ChatPartial(val n: Int, val text: String)
+
+data class ChatEventsPage(
+    val events: List<ChatEvent>,
+    val last: Long,
+    val more: Boolean,
+    val partial: ChatPartial?,
+    val chat: ClaudeChatInfo?,
+)
+
+data class UploadProgress(val received: Long, val done: Boolean, val file: ChatFile?)
+
+object ClaudeChatJson {
+    fun chat(o: JSONObject) = ClaudeChatInfo(
+        id = o.optString("id"),
+        folder = o.optString("folder"),
+        title = o.optString("title"),
+        created = o.optLong("created"),
+        updated = o.optLong("updated"),
+        continued = o.optBoolean("continued"),
+        running = o.optBoolean("running"),
+        busy = o.optBoolean("busy"),
+    )
+
+    fun chats(o: JSONObject): List<ClaudeChatInfo> = o.optJSONArray("chats").objects().map(::chat)
+
+    fun file(o: JSONObject) = ChatFile(o.optString("fileId"), o.optString("name"), o.optLong("size"),
+        o.optString("mime").ifBlank { "application/octet-stream" })
+
+    fun event(o: JSONObject): ChatEvent {
+        val seq = o.optLong("seq")
+        val t = o.optDouble("t", 0.0)
+        return when (val type = o.optString("type")) {
+            "user" -> ChatEvent.User(seq, t, o.optString("id"), o.optString("text"), o.optBoolean("voice"),
+                o.optJSONArray("files").objects().map(::file))
+            "assistant" -> ChatEvent.Assistant(seq, t, o.optString("text"))
+            "tool" -> ChatEvent.Tool(seq, t, o.optString("id"), o.optString("name"), o.optString("summary"))
+            "tool_done" -> ChatEvent.ToolDone(seq, t, o.optString("id"), o.optBoolean("error"))
+            "permission" -> ChatEvent.Permission(seq, t, o.optString("id"), o.optString("tool"), o.optString("summary"),
+                o.optString("detail"))
+            "permission_answer" -> ChatEvent.PermissionAnswer(seq, t, o.optString("id"), o.optBoolean("allow"),
+                o.optBoolean("auto"))
+            "file" -> ChatEvent.FileShared(seq, t, file(o), o.optString("caption"))
+            "turn_end" -> ChatEvent.TurnEnd(seq, t, o.optBoolean("ok"), o.optBoolean("interrupted"),
+                if (o.isNull("error")) null else o.optString("error").takeIf { it.isNotEmpty() })
+            "status" -> ChatEvent.Status(seq, t, o.optString("state"))
+            else -> ChatEvent.Unknown(seq, t, type)
+        }
+    }
+
+    fun events(o: JSONObject) = ChatEventsPage(
+        events = o.optJSONArray("events").objects().map(::event),
+        last = o.optLong("last"),
+        more = o.optBoolean("more"),
+        partial = o.optJSONObject("partial")?.let { ChatPartial(it.optInt("n"), it.optString("text")) },
+        chat = o.optJSONObject("chat")?.let(::chat),
+    )
+
+    fun upload(o: JSONObject) = UploadProgress(o.optLong("received"), o.optBoolean("done"),
+        o.optJSONObject("file")?.let(::file))
+
+    /** Events in the form [event] reads, for the phone's own cache of a chat. */
+    fun toJson(e: ChatEvent): JSONObject {
+        val o = JSONObject().put("seq", e.seq).put("t", e.time)
+        fun files(list: List<ChatFile>) = JSONArray(list.map(::fileJson))
+        when (e) {
+            is ChatEvent.User -> o.put("type", "user").put("id", e.id).put("text", e.text).put("voice", e.voice)
+                .put("files", files(e.files))
+            is ChatEvent.Assistant -> o.put("type", "assistant").put("text", e.text)
+            is ChatEvent.Tool -> o.put("type", "tool").put("id", e.id).put("name", e.name).put("summary", e.summary)
+            is ChatEvent.ToolDone -> o.put("type", "tool_done").put("id", e.id).put("error", e.error)
+            is ChatEvent.Permission -> o.put("type", "permission").put("id", e.id).put("tool", e.tool)
+                .put("summary", e.summary).put("detail", e.detail)
+            is ChatEvent.PermissionAnswer -> o.put("type", "permission_answer").put("id", e.id).put("allow", e.allow)
+                .put("auto", e.auto)
+            is ChatEvent.FileShared -> {
+                fileJson(e.file).keys().forEach { o.put(it, fileJson(e.file).get(it)) }
+                o.put("type", "file").put("caption", e.caption)
+            }
+            is ChatEvent.TurnEnd -> o.put("type", "turn_end").put("ok", e.ok).put("interrupted", e.interrupted)
+                .put("error", e.error ?: JSONObject.NULL)
+            is ChatEvent.Status -> o.put("type", "status").put("state", e.state)
+            is ChatEvent.Unknown -> o.put("type", e.type)
+        }
+        return o
+    }
+
+    fun fileJson(f: ChatFile): JSONObject =
+        JSONObject().put("fileId", f.fileId).put("name", f.name).put("size", f.size).put("mime", f.mime)
+
+    private fun JSONArray?.objects(): List<JSONObject> =
+        if (this == null) emptyList() else (0 until length()).mapNotNull { optJSONObject(it) }
+}

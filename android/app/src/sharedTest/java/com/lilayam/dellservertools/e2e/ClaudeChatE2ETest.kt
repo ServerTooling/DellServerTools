@@ -1,0 +1,195 @@
+package com.lilayam.dellservertools.e2e
+
+import android.Manifest
+import android.os.Build
+import androidx.test.platform.app.InstrumentationRegistry
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.lilayam.dellservertools.testing.FakeClaudeHost
+import com.lilayam.dellservertools.testing.ScriptedSpeech
+import com.lilayam.dellservertools.ui.ClaudeChatViewModel
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+
+/**
+ * In-app chats on a Linux PC: switching a folder to in-app, typing with Claude (replies, a permission question,
+ * a shared file), and speak mode with scripted speech engines against the fake agent's scripted Claude.
+ */
+@RunWith(AndroidJUnit4::class)
+class ClaudeChatE2ETest : E2ETest() {
+    private lateinit var agent: FakeClaudeHost
+    private lateinit var speech: ScriptedSpeech
+
+    @Before
+    fun startAgent() {
+        agent = FakeClaudeHost().apply { hasChat = true }
+        speech = ScriptedSpeech(autoFinish = false)
+        ClaudeChatViewModel.speechFactory = { _ -> speech.input to speech.output }
+        ClaudeChatViewModel.startService = false
+        // On a device, speak mode asks for the mic: grant it, or the system dialog covers the app for this and later tests.
+        if (Build.FINGERPRINT != "robolectric") {
+            val ui = InstrumentationRegistry.getInstrumentation().uiAutomation
+            ui.grantRuntimePermission(context.packageName, Manifest.permission.RECORD_AUDIO)
+            if (Build.VERSION.SDK_INT >= 33) ui.grantRuntimePermission(context.packageName, Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
+
+    @After
+    fun stopAgent() {
+        agent.close()
+        speech.close()
+        ClaudeChatViewModel.startService = true
+    }
+
+    private fun waitForTag(tag: String, timeoutMs: Long = 20_000) =
+        waitUntil(timeoutMs) { compose.onAllNodes(hasTestTag(tag)).fetchSemanticsNodes().isNotEmpty() }
+
+    private fun tapInDeck(tag: String) {
+        waitForTag("claude-folders")
+        compose.onNodeWithTag("claude-folders").performScrollToNode(hasTestTag(tag))
+        compose.onNodeWithTag(tag).performSemanticsAction(SemanticsActions.OnClick)
+    }
+
+    private fun pairAndOpen() {
+        launch()
+        waitForText("Linux PC (Claude)")
+        tap("add-linux-claude")
+        waitForText("Pairing code")
+        type("field-name", "Workstation")
+        type("field-host", "127.0.0.1")
+        type("field-port", agent.port.toString(), replace = true)
+        type("field-pair-code", "123456")
+        tap("save")
+        waitForText("Linux · Claude · 127.0.0.1:${agent.port}")
+        // Its own card: another test's PC can still be on the list.
+        compose.onNodeWithText("Linux · Claude · 127.0.0.1:${agent.port}").performClick()
+        waitForText("Claude · Linux PC")
+    }
+
+    /** Switches myproject to in-app from its card; the chat opens. */
+    private fun switchToInApp() {
+        tapInDeck("mode-app-myproject")
+        waitForTag("mode-confirm-myproject")
+        compose.onNodeWithTag("mode-confirm-myproject").performClick()
+        waitForTag("chat-input")
+        // A chat that is just opening isn't "reconnecting".
+        assertTrue(compose.onAllNodes(hasTestTag("chat-offline")).fetchSemanticsNodes().isEmpty())
+        assertEquals("app", agent.mode("myproject"))
+    }
+
+    private fun send(text: String) {
+        type("chat-input", text)
+        tap("chat-send")
+    }
+
+    @Test
+    fun typeWithClaude() {
+        pairAndOpen()
+        switchToInApp()
+        waitForTag("chat-empty")
+
+        send("hello there")
+        waitForText("You said: hello there")
+        assertEquals(false, agent.chat.sent.single().voice)
+
+        // A permission question: allowed once from its card.
+        send("needs permission")
+        waitForTag("permission-allow")
+        compose.onNodeWithText("npm test").assertExists()  // the command, without the tool name
+        tap("permission-allow")
+        waitForText("npm test: 12 passed.")
+        assertTrue(agent.chat.answers.single().endsWith(" allow"))
+
+        // A file Claude shares shows as a card that opens on the phone.
+        send("share the report")
+        waitForTag("file-report.txt")
+        waitForText("Here is the report.")
+    }
+
+    @Test
+    fun stopASlowTurn() {
+        pairAndOpen()
+        switchToInApp()
+        send("do something slow")
+        waitForTag("chat-stop")
+        tap("chat-stop")
+        waitForTag("chat-ended")
+        assertEquals(1, agent.chat.interrupts)
+    }
+
+    /**
+     * Waits for the speech engines, running the main looper each round. Speak mode hops back to the main thread from
+     * background threads, and under Robolectric only an idle pass runs those posts; a plain waitUntil never would.
+     */
+    private fun settleUntil(timeoutMs: Long = 20_000, condition: () -> Boolean) {
+        val end = System.currentTimeMillis() + timeoutMs
+        while (true) {
+            compose.waitForIdle()
+            if (condition()) return
+            if (System.currentTimeMillis() > end) {
+                throw AssertionError("still waiting; speech log=${speech.log}, mic starts=${speech.input.starts}")
+            }
+            Thread.sleep(20)
+        }
+    }
+
+    /**
+     * Clicks a speak-panel button through its click action: Robolectric's small default screen can put the panel's
+     * bottom row below the window, where a synthetic touch lands on nothing.
+     */
+    private fun press(tag: String) {
+        compose.onNodeWithTag(tag).performSemanticsAction(SemanticsActions.OnClick)
+    }
+
+    @Test
+    fun speakWithClaude() {
+        pairAndOpen()
+        switchToInApp()
+        tap("chat-speak")
+        waitForTag("speak-panel")
+
+        // Hands-free: tap the mic, the user speaks, the words go to Claude exactly, the spoken part is said.
+        press("speak-mic")
+        settleUntil { speech.input.listening }
+        speech.input.say("Hi, hello, can you hear me?")
+        settleUntil { speech.output.spoken.isNotEmpty() }
+        assertEquals("Hi, hello, can you hear me?", agent.chat.sent.single().text)
+        assertTrue(agent.chat.sent.single().voice)
+        assertEquals(listOf("Yes, I can hear you."), speech.output.spoken)
+        compose.onNodeWithTag("speak-said", useUnmergedTree = true).assertTextContains("Yes, I can hear you.")
+
+        // Cut in while Claude talks: the voice stops, the mic opens, never while it was talking.
+        press("speak-cut-in")
+        settleUntil { speech.input.listening }
+        assertTrue(speech.log.contains("stop"))
+
+        // A permission question, asked out loud and answered with the big button.
+        speech.input.say("run the permission check")
+        waitForTag("speak-yes")
+        compose.onNodeWithTag("speak-question", useUnmergedTree = true).assertTextContains("Allow it? Say yes or no.", substring = true)
+        press("speak-yes")
+        settleUntil { speech.output.spoken.lastOrNull() == "Done, all 12 tests pass." }
+        assertTrue(speech.echoRisks.isEmpty())
+
+        // Back to typing in the same chat: the spoken turns are there, with what was said out loud.
+        speech.output.finish()
+        press("speak-keyboard")
+        waitForTag("chat-input")
+        waitForTag("msg-spoken")
+        send("now typed")
+        waitForText("You said: now typed")
+        assertEquals(listOf(true, true, false), agent.chat.sent.map { it.voice })
+    }
+}
