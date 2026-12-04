@@ -326,7 +326,9 @@ class ClaudeChatE2ETest : E2ETest() {
         agent.hasSessions = true
         agent.startRemoteControl("myproject")
         pairAndOpen()
-        waitForTag("inapp-myproject")
+        // Below the fold on Robolectric's small screen: the lazy list composes the row only once scrolled to.
+        waitForTag("claude-folders")
+        compose.onNodeWithTag("claude-folders").performScrollToNode(hasTestTag("inapp-myproject"))
         assertTrue(compose.onAllNodes(hasTestTag("mode-app-myproject")).fetchSemanticsNodes().isEmpty())
         tapInDeck("chat-myproject")
         waitForTag("start-chat-dialog")
