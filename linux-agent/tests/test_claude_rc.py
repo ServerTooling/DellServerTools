@@ -71,7 +71,7 @@ class ShellTest(unittest.TestCase):
         self.assertIn("in-app mode", out)
 
     def held(self):
-        script = ('source <(sed -n "/^newest_held_by_chat()/,/^}/p" "$1"); STATE_DIR="$2"; '
+        script = ('source <(sed -n "/^newest_held_by_chat()/,/^}/p;/^held_by_chat()/,/^}/p" "$1"); STATE_DIR="$2"; '
                   'newest_held_by_chat "$3"')
         return subprocess.run(["bash", "-c", script, "x", str(AGENT / "claude-rc.sh"),
                                str(Path(self.env["XDG_CACHE_HOME"], "claude-rc")), str(self.project)],
@@ -92,6 +92,8 @@ class ShellTest(unittest.TestCase):
         self.assertFalse(self.held())  # the chat holds an older one: --continue is fine
         (chat / "meta.json").write_text(f'{{\n "id": "0123456789abcdef",\n "sessionId": "{new}"\n}}')
         self.assertTrue(self.held())
+        (chat / "released").touch()  # moved to Remote Control: no longer the chat's
+        self.assertFalse(self.held())
 
     def test_unknown_command(self):
         code, out = self.rc("frobnicate")

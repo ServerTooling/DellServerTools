@@ -137,7 +137,7 @@ below); Remote Control sessions keep whatever the Claude app sets.
 ```json
 {"agentVersion": "1.4.0", "apiVersion": 1, "hostname": "mypc",
  "defaults": {"model": "Claude's default", "effort": "default"}, "user": "Me",
- "features": ["chat", "permission_mode", "sessions"], "capabilities": {"ffmpeg": true, "whisper": false}}
+ "features": ["chat", "permission_mode", "sessions", "move_to_remote_control"], "capabilities": {"ffmpeg": true, "whisper": false}}
 ```
 
 `features` (1.2.0+) lists optional parts of the API; a client hides in-app chat unless it holds `chat`, and the
@@ -295,26 +295,30 @@ Response **200**: `{"code": <claude-rc exit code>, "output": "…", "status": <f
 ```json
 {"id": "0123456789abcdef", "folder": "myproject", "title": "first words of the first message",
  "created": 1700000000, "updated": 1700000100, "lastUsed": 1700000100, "continued": true, "permissionMode": "default",
- "running": true, "busy": false}
+ "archived": false, "movedToRemoteControl": false, "running": true, "busy": false}
 ```
 
 `continued`: it carries on a conversation that existed before (e.g. the Remote Control one). `lastUsed` (1.4.0+):
 when the app last opened it or sent to it (Claude's own events don't count). `running`: its
 runner is up (it sleeps after 20 idle minutes and wakes with the next message, same conversation). `busy`:
 Claude is working on a turn. `permissionMode` (1.3.0+): the mode Claude is in, see `chat/permission_mode`.
+`archived` (1.5.0+): its conversation is archived (`sessions/archive`). `movedToRemoteControl` (1.5.0+): it was
+moved to Remote Control (`sessions/remote_control`) and isn't opened in the app since.
 
 ### `POST /api/v1/chat/start`
 
 `{"folder": "myproject", "new": false}` → **200** `{"chat": <chat>}` with its runner started (and marked used).
 At most one of:
 
-- nothing: the chat used last (`lastUsed`); the very first chat in a folder continues the folder's newest Claude
+- nothing: the chat used last (`lastUsed`; 1.5.0+ leaves out archived ones and ones moved to Remote Control); the very first chat in a folder continues the folder's newest Claude
   conversation, unless Remote Control is running there (then a new one).
 - `"new": true`: a new conversation, next to the others.
 - `"chat": "<id>"` (1.4.0+): that chat; **404** `unknown_chat` if it doesn't exist or belongs to another folder.
 - `"session": "<conversation uuid>"` (1.4.0+): a conversation of the folder from `GET sessions`: its chat, or a new
   chat resuming it (`claude --resume`). **404** `unknown_session`; **409** `remote_control_session` when it is the
   newest conversation and Remote Control is running (it is probably Remote Control's): ask, then `takeOver`.
+  1.5.0+: also **409** `remote_control_session` for the conversation Remote Control was moved to, by `chat` or
+  `session`, while Remote Control runs.
 - `"takeOver": true` (1.4.0+, may come with `session`): stops the folder's Remote Control first, then continues
   `session` or the folder's newest conversation here (the older "move into the app").
 
@@ -334,13 +338,23 @@ archived ones.
 ```
 
 `title`: the conversation's custom or summary title, else its first prompt (an in-app chat's own title wins).
-`chat`: the in-app chat on it, or `null`. Open one with `chat/start` and `session`.
+`chat`: the in-app chat on it, or `null`. Open one with `chat/start` and `session`. `remoteControl` (1.5.0+):
+Remote Control is running on it (it was moved there with `sessions/remote_control`); open it with `takeOver`.
 
 ### `POST /api/v1/sessions/archive` (1.4.0+)
 
 `{"folder": "myproject", "session": "<uuid>", "archived": true}` hides a conversation from the sessions list
 (`false` brings it back). Nothing is deleted; an idle chat on it is put to sleep. **200** `{"ok": true,
 "archived": true}`, **404** `unknown_session`, **409** `busy` (Claude is working in it).
+
+### `POST /api/v1/sessions/remote_control` (1.5.0+, feature `move_to_remote_control`)
+
+`{"folder": "myproject", "session": "<uuid>"}`: Remote Control continues this conversation
+(`claude --resume <uuid> --remote-control`), so it goes on in the Claude app. Its in-app chat is put to sleep and
+lets go of it (`movedToRemoteControl`); Remote Control already running in the folder is stopped first; an archived
+conversation is unarchived. Restarts of Remote Control keep continuing it until an in-app chat takes it back
+(`chat/start` with `takeOver`) or a new Remote Control session is started. **200** like `POST action` (`code`,
+`output`, `status`), **404** `unknown_session`, **409** `empty_session` (no message in it yet) or `busy`.
 
 ### `POST /api/v1/chat/send`
 
@@ -390,6 +404,11 @@ Every event has `seq`, `t` (Unix time, fractional) and `type`:
 | `mode` | `mode`, `requested`? | the permission mode changed (1.3.0+): picked in the app, or by Claude (leaving plan mode); `requested` when Claude is in another mode than asked (e.g. `auto` isn't available, so `default`) |
 
 Unknown types and fields: ignore. History is kept until the chat is deleted.
+
+`history: true` (1.5.0+) marks events taken from Claude Code's own record of the conversation: when a chat opens on
+a conversation that began elsewhere (Remote Control, a terminal), its turns so far; when a chat comes back from
+Remote Control, the turns it had there. They carry Claude's times in `t`, each prompt's turn ends with a
+`turn_end`, and their `user` ids are not ones the app sent.
 
 ### `POST /api/v1/chat/interrupt`, `/stop`, `/delete`
 
