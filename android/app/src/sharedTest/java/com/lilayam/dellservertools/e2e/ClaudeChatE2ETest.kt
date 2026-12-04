@@ -134,6 +134,14 @@ class ClaudeChatE2ETest : E2ETest() {
         }
     }
 
+    /**
+     * Clicks a speak-panel button through its click action: Robolectric's small default screen can put the panel's
+     * bottom row below the window, where a synthetic touch lands on nothing.
+     */
+    private fun press(tag: String) {
+        compose.onNodeWithTag(tag).performSemanticsAction(SemanticsActions.OnClick)
+    }
+
     @Test
     fun speakWithClaude() {
         pairAndOpen()
@@ -142,7 +150,7 @@ class ClaudeChatE2ETest : E2ETest() {
         waitForTag("speak-panel")
 
         // Hands-free: tap the mic, the user speaks, the words go to Claude exactly, the spoken part is said.
-        compose.onNodeWithTag("speak-mic").performClick()
+        press("speak-mic")
         settleUntil { speech.input.listening }
         speech.input.say("Hi, hello, can you hear me?")
         settleUntil { speech.output.spoken.isNotEmpty() }
@@ -152,7 +160,7 @@ class ClaudeChatE2ETest : E2ETest() {
         compose.onNodeWithTag("speak-said", useUnmergedTree = true).assertTextContains("Yes, I can hear you.")
 
         // Cut in while Claude talks: the voice stops, the mic opens, never while it was talking.
-        tap("speak-cut-in")
+        press("speak-cut-in")
         settleUntil { speech.input.listening }
         assertTrue(speech.log.contains("stop"))
 
@@ -160,13 +168,13 @@ class ClaudeChatE2ETest : E2ETest() {
         speech.input.say("run the permission check")
         waitForTag("speak-yes")
         compose.onNodeWithTag("speak-question", useUnmergedTree = true).assertTextContains("Allow it? Say yes or no.", substring = true)
-        tap("speak-yes")
+        press("speak-yes")
         settleUntil { speech.output.spoken.lastOrNull() == "Done, all 12 tests pass." }
         assertTrue(speech.echoRisks.isEmpty())
 
         // Back to typing in the same chat: the spoken turns are there, with what was said out loud.
         speech.output.finish()
-        tap("speak-keyboard")
+        press("speak-keyboard")
         waitForTag("chat-input")
         waitForTag("msg-spoken")
         send("now typed")
