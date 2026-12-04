@@ -27,8 +27,9 @@ SUMS
 
 if [ ! -d "$MODEL" ] || ! verify "$MODEL" 2>/dev/null; then
   rm -rf "$MODEL" "$DIR/dl" && mkdir -p "$DIR/dl"
-  # The model's home, else the same model as packed in an npm package (pinned version).
-  if curl -fsSL -o "$DIR/dl/m.zip" https://alphacephei.com/vosk/models/vosk-model-small-en-us-0.15.zip; then
+  # The model's home, else the same model as packed in an npm package (pinned version). A stalled download
+  # (seen once in CI: no bytes for 28 min) gives up after 30 s below 10 KB/s and falls back to npm.
+  if curl -fsSL --connect-timeout 20 --speed-limit 10000 --speed-time 30 -o "$DIR/dl/m.zip" https://alphacephei.com/vosk/models/vosk-model-small-en-us-0.15.zip; then
     (cd "$DIR/dl" && python3 -m zipfile -e m.zip .)
     mv "$DIR/dl/vosk-model-small-en-us-0.15" "$MODEL"
   else
