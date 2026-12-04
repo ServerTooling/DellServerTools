@@ -193,7 +193,7 @@ def claude_defaults():
 def agent_info(user=None):
     return {"agentVersion": agent_update.installed_version(), "apiVersion": API_VERSION,
             "hostname": socket.gethostname(), "defaults": claude_defaults(), "user": user,
-            "features": ["chat", "permission_mode"], "capabilities": chat_runner.capabilities()}
+            "features": ["chat", "permission_mode", "sessions"], "capabilities": chat_runner.capabilities()}
 
 
 DISK_SIZES = stats.DiskSizes()
@@ -223,6 +223,9 @@ def run_action(req):
     if not isinstance(name, str) or name not in fs:
         return 400, {"error": "unknown folder", "code": "unknown_folder"}
     path = fs[name]
+    if action in ("start", "restart"):
+        # Starting Remote Control by hand ends the old either/or "in-app mode" (1.4.0+: both run side by side).
+        chat.set_in_app(path, False)
     if action == "start":
         code, out = rc("start", str(path))
     elif action == "stop":
@@ -340,28 +343,96 @@ def set_mode(req):
     return 400, {"error": "mode must be rc or app", "code": "bad_request"}
 
 
+def _rc_running(path):
+    return rc("check", str(path), timeout=30)[0] in (0, 2)
+
+
 def chat_start(req):
-    """POST chat/start: the folder's newest chat (or a new one with "new": true), its runner started."""
+    """POST chat/start: one of the folder's chats (sessions), its runner started; they run next to Remote Control.
+    "chat" opens that chat, "session" a conversation of the folder (its chat, or a new chat resuming it), "new": true
+    starts a new conversation, and none of them the chat used last. "takeOver": true first stops Remote Control and
+    continues its conversation here (or "session"), like the older move to in-app mode."""
     fs = folders()
-    name, new = req.get("folder"), req.get("new", False)
+    name, new, cid = req.get("folder"), req.get("new", False), req.get("chat")
+    session, take = req.get("session"), req.get("takeOver", False)
     if not isinstance(name, str) or name not in fs:
         return 400, {"error": "unknown folder", "code": "unknown_folder"}
-    if not isinstance(new, bool):
-        return 400, {"error": "new must be true or false", "code": "bad_request"}
+    if not isinstance(new, bool) or not isinstance(take, bool):
+        return 400, {"error": "new and takeOver must be true or false", "code": "bad_request"}
+    if sum(x is not None for x in (cid, session)) + new + (take and cid is not None) > 1:
+        return 400, {"error": "pick one of chat, session, new, takeOver", "code": "bad_request"}
+    if cid is not None and not isinstance(cid, str):
+        return 400, {"error": "chat must be a chat id", "code": "bad_request"}
     path = fs[name]
-    if not chat.in_app(path):
-        return 409, {"error": "This folder is in Remote Control mode; switch it to In-app first.",
-                     "code": "not_in_app"}
-    existing = chat.list_chats(name)
-    if existing and not new:
-        meta = chat.read_meta(chat.chat_dir(existing[0]["id"]))
+    if not chat.trusted(path):
+        return 409, {"error": "Claude hasn't been trusted in this folder yet. Open Claude there once on the PC "
+                              "(or start Remote Control and accept the trust question).", "code": "not_trusted"}
+    if take:
+        rc("stop", str(path))
+        session = session or chat.latest_conversation(path)
+        if session is None:
+            new = True
+    held = chat.folder_chats_by_session(name)
+    if cid is not None:
+        d = chat.folder_chat_dir(name, cid)
+        if d is None:
+            return 404, {"error": "This session no longer exists on the PC.", "code": "unknown_chat"}
+        meta = chat.read_meta(d)
+    elif session is not None:
+        if session in held:
+            meta = held[session][1]
+        elif not chat.conversation_exists(path, session):
+            return 404, {"error": "This conversation no longer exists on the PC.", "code": "unknown_session"}
+        elif not take and session == chat.latest_conversation(path) and _rc_running(path):
+            return 409, {"error": "Remote Control is using this conversation. Move it into the app (that stops "
+                                  "Remote Control), or open another one.", "code": "remote_control_session"}
+        else:
+            meta = chat.create_chat(name, path, session=session)
     else:
-        # The first chat continues the folder's newest conversation (e.g. the Remote Control one);
-        # "new" starts a fresh one.
-        meta = chat.create_chat(name, path, continue_last=not new and not existing)
+        existing = [d for d, m in chat.all_chats() if m.get("folder") == name]
+        if existing and not new:
+            meta = chat.read_meta(max(existing, key=chat.last_used))
+        else:
+            # The first chat continues the folder's newest conversation (e.g. the Remote Control one) unless Remote
+            # Control is running there (two Claudes never write one conversation); "new" starts a fresh one.
+            cont = not new and not existing and not _rc_running(path)
+            meta = chat.create_chat(name, path, continue_last=cont)
     d = chat.chat_dir(meta["id"])
+    if meta.get("sessionId") in chat.archived_sessions():
+        chat.set_archived(meta["sessionId"], False)  # opening an archived conversation brings it back
     chat.ensure_runner(d, ENV)
+    chat.mark_opened(d)
     return 200, {"chat": chat.chat_summary(d, chat.read_meta(d))}
+
+
+def sessions_list(q):
+    fs = folders()
+    name = (q.get("folder") or [None])[0]
+    if name not in fs:
+        return 400, {"error": "unknown folder", "code": "unknown_folder"}
+    archived = (q.get("archived") or ["0"])[0] == "1"
+    return 200, {"sessions": chat.list_sessions(name, fs[name], archived)}
+
+
+def session_archive(req):
+    """POST sessions/archive: hides a conversation from the sessions list (or brings it back). Nothing is deleted;
+    an idle chat on it is put to sleep."""
+    fs = folders()
+    name, session, on = req.get("folder"), req.get("session"), req.get("archived", True)
+    if not isinstance(name, str) or name not in fs:
+        return 400, {"error": "unknown folder", "code": "unknown_folder"}
+    if not isinstance(on, bool):
+        return 400, {"error": "archived must be true or false", "code": "bad_request"}
+    held = chat.folder_chats_by_session(name)
+    if not isinstance(session, str) or not (session in held or chat.conversation_exists(fs[name], session)):
+        return 404, {"error": "This conversation no longer exists on the PC.", "code": "unknown_session"}
+    if on and session in held:
+        d = held[session][0]
+        if chat.runner_state(d)["busy"]:
+            return 409, {"error": "Claude is working in this session; archive it once it's done.", "code": "busy"}
+        chat.stop_runner(d)
+    chat.set_archived(session, on)
+    return 200, {"ok": True, "archived": on}
 
 
 def chat_post(path, req):
@@ -509,6 +580,8 @@ class Handler(BaseHTTPRequestHandler):
         url = urllib.parse.urlsplit(self.path)
         q = urllib.parse.parse_qs(url.query)
         try:
+            if url.path == "/api/v1/sessions":
+                return self._json(*sessions_list(q))
             if url.path == "/api/v1/chats":
                 folder = (q.get("folder") or [None])[0]
                 return self._json(200, {"chats": chat.list_chats(folder)})
@@ -562,6 +635,8 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if self.path == "/api/v1/mode":
                 return self._json(*set_mode(req))
+            if self.path == "/api/v1/sessions/archive":
+                return self._json(*session_archive(req))
             if self.path.startswith("/api/v1/chat/"):
                 return self._json(*chat_post(self.path, req))
         except chat.ChatError as e:

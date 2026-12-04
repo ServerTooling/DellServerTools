@@ -21,13 +21,14 @@ for d in (ROOT / "myproject", ROOT / "other", ROOT / ".hidden", HOME / ".claude"
     d.mkdir(parents=True, exist_ok=True)
 (HOME / ".claude" / "settings.json").write_text(json.dumps({"model": "claude-sonnet-5-5", "effortLevel": "high"}))
 
-# Stands in for claude-rc.sh: records its arguments; `check` reports "down" (exit 3).
+# Stands in for claude-rc.sh: records its arguments; `check` reports "down" (exit 3), or "ok" while RC_UP exists.
 FAKE_RC = TMP / "fake-claude-rc"
 CALLS = TMP / "calls"
+RC_UP = TMP / "rc-up"
 FAKE_RC.write_text(f"""#!/usr/bin/env bash
 echo "$*" >> {CALLS}
 case "$1" in
-  check) echo down; exit 3 ;;
+  check) if [ -e {TMP / "rc-up"} ]; then echo ok; exit 0; fi; echo down; exit 3 ;;
   log) echo "line one"; echo "line two" ;;
   *) echo "claude-rc: did $1" ;;
 esac

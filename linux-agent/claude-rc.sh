@@ -62,6 +62,18 @@ die()  { echo "claude-rc: $*" >&2; exit 1; }
 note() { echo "claude-rc: $*"; }
 
 # screen session name for a folder: claude-rc-<folder name>
+# Does an in-app chat of the app (rc-web/chat.py) hold the folder's newest Claude conversation? Then Remote Control
+# starts a new one instead of --continue, so two Claudes never write one conversation (they run side by side).
+newest_held_by_chat() {
+  local slug newest id
+  slug="$(printf '%s' "$1" | sed 's/[^A-Za-z0-9]/-/g')"
+  newest="$(ls -t "$HOME/.claude/projects/$slug/"*.jsonl 2>/dev/null | head -1)"
+  [[ -n "$newest" ]] || return 1
+  id="$(basename "$newest" .jsonl)"
+  [[ "$id" =~ ^[0-9a-f-]{36}$ ]] || return 1
+  grep -qsF "\"sessionId\": \"$id\"" "$STATE_DIR"/chats/*/meta.json
+}
+
 session_for() { printf 'claude-rc-%s' "$(basename "$1" | tr -c 'A-Za-z0-9._\n-' '_')"; }
 screen_pid()  { screen -ls 2>/dev/null | sed -n "s/^[[:space:]]*\([0-9]*\)\.$1[[:space:]].*/\1/p" | head -1; }
 
@@ -272,6 +284,8 @@ case "$cmd" in
     if [[ "${CLAUDE_RC_NEW:-0}" == 1 ]]; then fresh=1
     elif [[ -n "$MODE" && "$MODE" != "$last_mode" ]]; then
       fresh=1; note "permission mode $last_mode -> $MODE: starting a new session."
+    elif newest_held_by_chat "$dir"; then
+      fresh=1; note "the newest conversation here belongs to an in-app chat: starting a new session."
     fi
     launch "$dir" "$name" "$log" "$fresh" "${extra[@]}"
     sleep 5

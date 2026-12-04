@@ -117,10 +117,11 @@ One per subfolder of `~/repos` (or each `RC_WEB_ROOTS` entry), hidden folders ex
   conversation; once every conversation in the folder has ended or been archived it is the folder's Remote Control
   link (`https://claude.ai/code?environment=…`), which starts a new one.
 - `screen`: what's on its terminal now (empty when `down`).
-- `mode` (agent 1.2.0+): `rc` (Remote Control) or `app` (in-app chats, below; then `health` is `down`, `link`
-  `null`). A missing `mode` means `rc`.
+- `mode` (agent 1.2.0+): `rc` (Remote Control) or `app` (the older either/or in-app mode, below; then `health` is
+  `down`, `link` `null`). A missing `mode` means `rc`. With feature `sessions` (1.4.0+) in-app chats run next to
+  Remote Control whatever `mode` says, and starting Remote Control clears `app`.
 - `trusted` (1.2.0+): the user accepted Claude's folder trust question here (`hasTrustDialogAccepted` in
-  `~/.claude.json`, for the folder or a parent). In-app mode needs it.
+  `~/.claude.json`, for the folder or a parent). In-app chats need it.
 
 ### Defaults
 
@@ -134,13 +135,15 @@ below); Remote Control sessions keep whatever the Claude app sets.
 ### `GET /api/v1/info`
 
 ```json
-{"agentVersion": "1.2.0", "apiVersion": 1, "hostname": "mypc",
+{"agentVersion": "1.4.0", "apiVersion": 1, "hostname": "mypc",
  "defaults": {"model": "Claude's default", "effort": "default"}, "user": "Me",
- "features": ["chat", "permission_mode"], "capabilities": {"ffmpeg": true, "whisper": false}}
+ "features": ["chat", "permission_mode", "sessions"], "capabilities": {"ffmpeg": true, "whisper": false}}
 ```
 
 `features` (1.2.0+) lists optional parts of the API; a client hides in-app chat unless it holds `chat`, and the
-chat's permission mode picker unless it holds `permission_mode` (1.3.0+).
+chat's permission mode picker unless it holds `permission_mode` (1.3.0+). `sessions` (1.4.0+): several chats per
+folder next to Remote Control, the sessions list and archive (`GET sessions`, `chat/start` with `chat`, `session` or
+`takeOver`); without it a client shows the older either/or mode switch.
 `capabilities`: what the PC adds to audio/video attachments (`ffmpeg`: frames and 16 kHz audio; `whisper`:
 a transcript, when `whisper-cli`/`whisper-cpp` and `WHISPER_MODEL` exist).
 
@@ -260,15 +263,18 @@ verify (nothing changes); **409** `busy` while another update runs.
 
 ## In-app chats (agent 1.2.0+, feature `chat`)
 
-A folder runs either Remote Control (`mode: rc`, the Claude apps drive it) or in-app chats (`mode: app`: this
-app chats with Claude Code directly), never both. In-app, the agent runs a headless Claude Code
+In-app chats (this app chats with Claude Code directly) run next to Remote Control (1.4.0+, feature `sessions`):
+a folder can have Remote Control running (the Claude apps drive it) and several in-app chats, each its own Claude
+conversation, so two Claudes never write one conversation (they share the folder's files, like two terminals).
+Remote Control (re)started by claude-rc starts a new conversation when the folder's newest one belongs to an in-app
+chat. Before 1.4.0 a folder ran one or the other (`POST mode`). In-app, the agent runs a headless Claude Code
 (`claude -p`, stream-json) per chat in its own process (`rc-web/chat_runner.py`, in a systemd user scope), so a
 chat keeps going while the agent restarts or updates, and its history lives on the PC
 (`~/.cache/claude-rc/chats/<id>/`). Claude's permission questions come to the app (Allow once / Deny). Each chat
 has a permission mode the app picks (1.3.0+, like the Claude app's mode sheet); model and effort stay whatever the
 user's Claude settings say.
 
-### `POST /api/v1/mode`
+### `POST /api/v1/mode` (the older either/or mode; 1.4.0+ clients don't use it)
 
 ```json
 {"folder": "myproject", "mode": "app"}
@@ -288,19 +294,53 @@ Response **200**: `{"code": <claude-rc exit code>, "output": "…", "status": <f
 
 ```json
 {"id": "0123456789abcdef", "folder": "myproject", "title": "first words of the first message",
- "created": 1700000000, "updated": 1700000100, "continued": true, "permissionMode": "default",
+ "created": 1700000000, "updated": 1700000100, "lastUsed": 1700000100, "continued": true, "permissionMode": "default",
  "running": true, "busy": false}
 ```
 
-`continued`: it carries on a conversation that existed before (e.g. the Remote Control one). `running`: its
+`continued`: it carries on a conversation that existed before (e.g. the Remote Control one). `lastUsed` (1.4.0+):
+when the app last opened it or sent to it (Claude's own events don't count). `running`: its
 runner is up (it sleeps after 20 idle minutes and wakes with the next message, same conversation). `busy`:
 Claude is working on a turn. `permissionMode` (1.3.0+): the mode Claude is in, see `chat/permission_mode`.
 
 ### `POST /api/v1/chat/start`
 
-`{"folder": "myproject", "new": false}` → **200** `{"chat": <chat>}` with its runner started. Without `new`, the
-folder's newest chat; the very first chat in a folder continues the folder's newest Claude conversation.
-`"new": true` always starts a new conversation. **409** `not_in_app`; **429** `too_many_chats` (4 running).
+`{"folder": "myproject", "new": false}` → **200** `{"chat": <chat>}` with its runner started (and marked used).
+At most one of:
+
+- nothing: the chat used last (`lastUsed`); the very first chat in a folder continues the folder's newest Claude
+  conversation, unless Remote Control is running there (then a new one).
+- `"new": true`: a new conversation, next to the others.
+- `"chat": "<id>"` (1.4.0+): that chat; **404** `unknown_chat` if it doesn't exist or belongs to another folder.
+- `"session": "<conversation uuid>"` (1.4.0+): a conversation of the folder from `GET sessions`: its chat, or a new
+  chat resuming it (`claude --resume`). **404** `unknown_session`; **409** `remote_control_session` when it is the
+  newest conversation and Remote Control is running (it is probably Remote Control's): ask, then `takeOver`.
+- `"takeOver": true` (1.4.0+, may come with `session`): stops the folder's Remote Control first, then continues
+  `session` or the folder's newest conversation here (the older "move into the app").
+
+Opening an archived conversation unarchives it. At 4 running chats the longest-unused idle one is put to sleep
+first (it wakes with its next message); **429** `too_many_chats` only when all 4 are working. **409**
+`not_trusted`; before 1.4.0 **409** `not_in_app`.
+
+### `GET /api/v1/sessions?folder=myproject` (1.4.0+, feature `sessions`)
+
+Every Claude conversation in the folder, newest first, at most 200: what `claude --resume` lists there (Remote
+Control, terminal and in-app ones), plus in-app chats with no conversation file yet. `&archived=1`: only the
+archived ones.
+
+```json
+{"sessions": [{"session": "<uuid>", "title": "Fix the login bug", "updated": 1700000100, "archived": false,
+               "chat": "0123456789abcdef", "running": true, "busy": false}]}
+```
+
+`title`: the conversation's custom or summary title, else its first prompt (an in-app chat's own title wins).
+`chat`: the in-app chat on it, or `null`. Open one with `chat/start` and `session`.
+
+### `POST /api/v1/sessions/archive` (1.4.0+)
+
+`{"folder": "myproject", "session": "<uuid>", "archived": true}` hides a conversation from the sessions list
+(`false` brings it back). Nothing is deleted; an idle chat on it is put to sleep. **200** `{"ok": true,
+"archived": true}`, **404** `unknown_session`, **409** `busy` (Claude is working in it).
 
 ### `POST /api/v1/chat/send`
 
@@ -320,7 +360,7 @@ folder's newest chat; the very first chat in a folder continues the folder's new
 - `text` at most 100 000 characters; empty only with files.
 
 **200** `{"ok": true, "duplicate": false, "seq": 12}`. Messages sent while Claude works are queued in order.
-**400** `bad_request` / `unknown_file`, **409** `not_in_app`, **429** `too_many_chats`, **503** `runner_failed`,
+**400** `bad_request` / `unknown_file`, **409** `not_in_app` (before 1.4.0), **429** `too_many_chats`, **503** `runner_failed`,
 **507** `chat_full` (50 MB of history: start a new chat).
 
 ### `GET /api/v1/chat/events?chat=<id>&after=<seq>&wait=<s>[&pn=<n>&pl=<len>]`
@@ -376,7 +416,7 @@ removes the chat and its files from the PC. **200** `{"ok": true}`.
 Nothing else is accepted (**400** `bad_request`): never `bypassPermissions` or `dontAsk`, which skip the checks.
 A running Claude switches at once (stream-json `set_permission_mode`), even mid-turn; one that can't is restarted
 in the new mode once its turn ends, resuming the conversation. A stopped one starts in it with the next message.
-The change shows as a `mode` event. **200** `{"ok": true, "mode": "acceptEdits"}`, **409** `not_in_app`,
+The change shows as a `mode` event. **200** `{"ok": true, "mode": "acceptEdits"}`, **409** `not_in_app` (before 1.4.0),
 **429** `too_many_chats`, **503** `runner_failed`.
 
 ### `POST /api/v1/upload?chat=<id>&upload=<uploadId>&name=<name>&offset=<n>&total=<bytes>`
