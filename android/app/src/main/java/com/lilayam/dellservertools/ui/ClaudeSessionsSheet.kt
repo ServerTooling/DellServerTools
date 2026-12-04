@@ -1,6 +1,13 @@
 package com.lilayam.dellservertools.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -63,9 +70,12 @@ fun SessionsSheet(
     onDismiss: () -> Unit,
     canMove: Boolean = false,
     onMove: (ClaudeSession) -> Unit = {},
+    canRename: Boolean = false,
+    onRename: (ClaudeSession, String) -> Unit = { _, _ -> },
 ) {
     val c = Blueprint.colors
     var askMove by remember { mutableStateOf<ClaudeSession?>(null) }
+    var askRename by remember { mutableStateOf<ClaudeSession?>(null) }
     val now = System.currentTimeMillis() / 1000
     val date = DateFormat.getDateInstance(DateFormat.MEDIUM)
     ModalBottomSheet(onDismissRequest = onDismiss, containerColor = c.background, modifier = Modifier.testTag("sessions-sheet")) {
@@ -96,7 +106,9 @@ fun SessionsSheet(
                         SessionRow(s, current = s.chat != null && s.chat == currentChat,
                             ago = SessionText.ago(s.updated, now) { date.format(Date(it * 1000)) },
                             canMove = canMove && !s.archived && !s.remoteControl, moving = state.moving == s.session,
-                            onOpen = { onOpen(s) }, onArchive = { onArchive(s, !s.archived) }, onMove = { askMove = s })
+                            canRename = canRename && !s.archived,
+                            onOpen = { onOpen(s) }, onArchive = { onArchive(s, !s.archived) }, onMove = { askMove = s },
+                            onRename = { askRename = s })
                     }
                 }
             }
@@ -108,6 +120,44 @@ fun SessionsSheet(
     askMove?.let { s ->
         MoveToRemoteControlDialog(SessionText.title(s), onConfirm = { askMove = null; onMove(s) }, onDismiss = { askMove = null })
     }
+    askRename?.let { s ->
+        RenameSessionDialog(s.title, onSave = { askRename = null; onRename(s, it) }, onDismiss = { askRename = null })
+    }
+}
+
+/** The longest name the agent takes (API.md, `sessions/rename`). */
+const val MAX_SESSION_TITLE = 80
+
+/** Asks for a session's new name; the PC writes it where Claude keeps it, so the Claude app and terminal show it too. */
+@Composable
+fun RenameSessionDialog(current: String, onSave: (String) -> Unit, onDismiss: () -> Unit) {
+    var text by remember { mutableStateOf(TextFieldValue(current, TextRange(0, current.length))) }
+    val name = text.text.trim().replace(Regex("\\s+"), " ")
+    val ok = name.isNotEmpty() && name.length <= MAX_SESSION_TITLE
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        modifier = Modifier.testTag("rename-dialog"),
+        title = { Text("Rename session") },
+        text = {
+            Column {
+                OutlinedTextField(
+                    value = text,
+                    onValueChange = { text = it.copy(text = it.text.replace('\n', ' ')) },
+                    singleLine = true,
+                    placeholder = { Text("Name") },
+                    isError = name.length > MAX_SESSION_TITLE,
+                    supportingText = { Text("${name.length}/$MAX_SESSION_TITLE · shows in the Claude app and terminal too") },
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = { if (ok) onSave(name) }),
+                    modifier = Modifier.fillMaxWidth().testTag("rename-field"),
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onSave(name) }, enabled = ok, modifier = Modifier.testTag("rename-save")) { Text("Rename") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss, modifier = Modifier.testTag("rename-cancel")) { Text("Cancel") } },
+    )
 }
 
 /** Asks before a session moves to Remote Control: its in-app chat stops there. */
@@ -129,8 +179,8 @@ fun MoveToRemoteControlDialog(title: String, onConfirm: () -> Unit, onDismiss: (
 
 @Composable
 private fun SessionRow(
-    s: ClaudeSession, current: Boolean, ago: String, canMove: Boolean, moving: Boolean,
-    onOpen: () -> Unit, onArchive: () -> Unit, onMove: () -> Unit,
+    s: ClaudeSession, current: Boolean, ago: String, canMove: Boolean, moving: Boolean, canRename: Boolean,
+    onOpen: () -> Unit, onArchive: () -> Unit, onMove: () -> Unit, onRename: () -> Unit,
 ) {
     val c = Blueprint.colors
     val shape = RoundedCornerShape(3.dp)
@@ -160,6 +210,11 @@ private fun SessionRow(
             )
             Text(tags.joinToString(" · "), color = if (s.busy) c.okText else c.muted, fontFamily = BlueprintFonts.mono,
                 fontSize = 11.sp, modifier = Modifier.padding(top = 2.dp))
+        }
+        if (canRename) {
+            IconButton(onClick = onRename, modifier = Modifier.testTag("session-rename-${s.session}")) {
+                Icon(Icons.Outlined.Edit, "Rename", tint = c.muted)
+            }
         }
         if (canMove) {
             IconButton(onClick = onMove, enabled = !s.busy && !moving, modifier = Modifier.testTag("session-move-${s.session}")) {

@@ -94,7 +94,7 @@ The agent compares in constant time and remembers each `(device, nonce)` for 130
 
 ### Folder status
 
-One per subfolder of `~/repos` (or each `RC_WEB_ROOTS` entry), hidden folders excluded. 1.5.1+ also leaves out
+One per subfolder of `~/repos` (or each `RC_WEB_ROOTS` entry), hidden folders excluded. 1.6.1+ also leaves out
 linked git worktrees (a folder whose `.git` file points into another repository's `.git/worktrees/`, e.g.
 `~/repos/myproject-feature`): the repository they belong to lists them under `folders[].worktrees` in `GET stats`.
 A linked worktree marked to start at boot is still listed, so the app can see and turn off what boot starts:
@@ -140,7 +140,7 @@ below); Remote Control sessions keep whatever the Claude app sets.
 ```json
 {"agentVersion": "1.4.0", "apiVersion": 1, "hostname": "mypc",
  "defaults": {"model": "Claude's default", "effort": "default"}, "user": "Me",
- "features": ["chat", "permission_mode", "sessions", "move_to_remote_control"], "capabilities": {"ffmpeg": true, "whisper": false}}
+ "features": ["chat", "permission_mode", "sessions", "move_to_remote_control", "rename_session"], "capabilities": {"ffmpeg": true, "whisper": false}}
 ```
 
 `features` (1.2.0+) lists optional parts of the API; a client hides in-app chat unless it holds `chat`, and the
@@ -340,7 +340,9 @@ archived ones.
                "chat": "0123456789abcdef", "running": true, "busy": false}]}
 ```
 
-`title`: the conversation's custom or summary title, else its first prompt (an in-app chat's own title wins).
+`title`: the conversation's custom title (its latest rename: `sessions/rename` or Claude's `/rename`), else an
+in-app chat's title (a name given before its conversation existed, else its first prompt), else the
+conversation's summary title or first prompt. Chats' `title` follows the same rule.
 `chat`: the in-app chat on it, or `null`. Open one with `chat/start` and `session`. `remoteControl` (1.5.0+):
 Remote Control is running on it (it was moved there with `sessions/remote_control`); open it with `takeOver`.
 
@@ -349,6 +351,14 @@ Remote Control is running on it (it was moved there with `sessions/remote_contro
 `{"folder": "myproject", "session": "<uuid>", "archived": true}` hides a conversation from the sessions list
 (`false` brings it back). Nothing is deleted; an idle chat on it is put to sleep. **200** `{"ok": true,
 "archived": true}`, **404** `unknown_session`, **409** `busy` (Claude is working in it).
+
+### `POST /api/v1/sessions/rename` (1.6.0+, feature `rename_session`)
+
+`{"folder": "myproject", "session": "<uuid>", "title": "Tailscale setup"}` names a conversation. The name is
+appended to Claude's transcript as a `custom-title` entry, as Claude Code's `/rename` does, so `claude --resume`
+and Remote Control show it too; an in-app chat whose conversation doesn't exist yet keeps it until it does. Works
+while Claude is working. `title`: 1 to 80 characters after runs of whitespace become one space, no control
+characters. **200** `{"ok": true, "title": "Tailscale setup"}`, **400** `bad_title`, **404** `unknown_session`.
 
 ### `POST /api/v1/sessions/remote_control` (1.5.0+, feature `move_to_remote_control`)
 

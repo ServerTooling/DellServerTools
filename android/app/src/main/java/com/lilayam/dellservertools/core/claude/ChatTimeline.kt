@@ -6,7 +6,15 @@ package com.lilayam.dellservertools.core.claude
  * the rest stays in the chat for later.
  */
 object SpokenText {
+    /** Cap for the no-tags fallback: untagged reply text read aloud should stay brief. */
     const val MAX_CHARS = 300
+
+    /**
+     * Safety cap for a `<spoken>` part. Claude chose those words to be said, and "one or two short sentences" often
+     * runs to 300-450 characters, so it is spoken whole; this only guards against a runaway part.
+     */
+    const val MAX_SPOKEN_CHARS = 1000
+    private val SENTENCE_END = Regex("[.!?](?=\\s|$)")
     private val SPOKEN = Regex("<spoken>(.*?)</spoken>", RegexOption.DOT_MATCHES_ALL)
     private val TAGS = Regex("</?spoken>")
 
@@ -25,15 +33,19 @@ object SpokenText {
 
     /**
      * What to say for a turn's reply blocks: the first `<spoken>` part; failing that (Claude forgot), the first one
-     * or two sentences of the reply as plain words. Never more than [MAX_CHARS], cut at a word.
+     * or two sentences of the reply as plain words.
+     *
+     * A `<spoken>` part is spoken whole up to [MAX_SPOKEN_CHARS]; past that it is cut at the last sentence end
+     * before the cap, so the listener never hears half a sentence. The fallback is held to [MAX_CHARS], cut at a
+     * word. A word cut (only when no sentence end is near enough) ends with "…".
      */
     fun forSpeech(blocks: List<String>): String {
-        blocks.firstNotNullOfOrNull(::extract)?.let { return cap(it) }
+        blocks.firstNotNullOfOrNull(::extract)?.let { return capSpoken(it) }
         val plain = plainWords(blocks.joinToString("\n"))
         if (plain.isEmpty()) return ""
         val sentences = Regex("(?<=[.!?])\\s+").split(plain).filter { it.isNotBlank() }
         val two = sentences.take(2).joinToString(" ")
-        return cap(if (two.length <= MAX_CHARS) two else sentences.first())
+        return cap(if (two.length <= MAX_CHARS) two else sentences.first(), MAX_CHARS)
     }
 
     /** Markdown, code and links turned into words a voice can read. */
@@ -48,11 +60,18 @@ object SpokenText {
         return collapse(TAGS.replace(t, ""))
     }
 
-    private fun cap(s: String): String {
-        if (s.length <= MAX_CHARS) return s
-        val cut = s.substring(0, MAX_CHARS)
+    private fun capSpoken(s: String): String {
+        if (s.length <= MAX_SPOKEN_CHARS) return s
+        // Matched against the whole string so "3.14" cut after "3." does not count as a sentence end.
+        val end = SENTENCE_END.findAll(s).map { it.range.first }.takeWhile { it < MAX_SPOKEN_CHARS }.lastOrNull()
+        return if (end != null && end >= MAX_SPOKEN_CHARS / 2) s.substring(0, end + 1) else cap(s, MAX_SPOKEN_CHARS)
+    }
+
+    private fun cap(s: String, max: Int): String {
+        if (s.length <= max) return s
+        val cut = s.substring(0, max)
         val space = cut.lastIndexOf(' ')
-        return (if (space > MAX_CHARS / 2) cut.substring(0, space) else cut).trimEnd(',', ';', ':') + "…"
+        return (if (space > max / 2) cut.substring(0, space) else cut).trimEnd(',', ';', ':') + "…"
     }
 
     private fun collapse(s: String) = s.replace(Regex("\\s+"), " ").trim()

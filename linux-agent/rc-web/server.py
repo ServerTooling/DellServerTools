@@ -214,7 +214,7 @@ def claude_defaults():
 def agent_info(user=None):
     return {"agentVersion": agent_update.installed_version(), "apiVersion": API_VERSION,
             "hostname": socket.gethostname(), "defaults": claude_defaults(), "user": user,
-            "features": ["chat", "permission_mode", "sessions", "move_to_remote_control"], "capabilities": chat_runner.capabilities()}
+            "features": ["chat", "permission_mode", "sessions", "move_to_remote_control", "rename_session"], "capabilities": chat_runner.capabilities()}
 
 
 DISK_SIZES = stats.DiskSizes()
@@ -478,6 +478,23 @@ def session_to_remote_control(req):
     return 200, {"code": code, "output": out, "status": status(name, path)}
 
 
+def session_rename(req):
+    """POST sessions/rename (1.6.0+): gives a conversation a name, the one `claude --resume`, Remote Control and the
+    app show. Works while Claude is working: the name is appended to its transcript as Claude's own /rename does."""
+    fs = folders()
+    name, session = req.get("folder"), req.get("session")
+    if not isinstance(name, str) or name not in fs:
+        return 400, {"error": "unknown folder", "code": "unknown_folder"}
+    title = chat.clean_title(req.get("title"))
+    if title is None:
+        return 400, {"error": f"Give a name of 1 to {chat.MAX_TITLE} characters on one line.", "code": "bad_title"}
+    held = chat.folder_chats_by_session(name)
+    if not isinstance(session, str) or not (session in held or chat.conversation_exists(fs[name], session)):
+        return 404, {"error": "This conversation no longer exists on the PC.", "code": "unknown_session"}
+    chat.rename_session(fs[name], session, title, held[session][0] if session in held else None)
+    return 200, {"ok": True, "title": title}
+
+
 def session_archive(req):
     """POST sessions/archive: hides a conversation from the sessions list (or brings it back). Nothing is deleted;
     an idle chat on it is put to sleep."""
@@ -701,6 +718,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(*set_mode(req))
             if self.path == "/api/v1/sessions/archive":
                 return self._json(*session_archive(req))
+            if self.path == "/api/v1/sessions/rename":
+                return self._json(*session_rename(req))
             if self.path == "/api/v1/sessions/remote_control":
                 return self._json(*session_to_remote_control(req))
             if self.path.startswith("/api/v1/chat/"):
