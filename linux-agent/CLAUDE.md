@@ -43,4 +43,6 @@ bash -n claude-rc.sh install.sh build-release.sh
 - The repository is public (see "Public repository" in the root `CLAUDE.md`): never put real hostnames, tailnet
   names, logins, paths or private repo names in code, tests, docs, commit messages or PR text: use `mypc`,
   `~/repos/myproject`, `owner@example.com`, `example-org/example-repo`.
-- Release: bump `VERSION`, merge, then push tag `linux-agent-v<VERSION>` (`.github/workflows/linux-agent-release.yml`).
+- Release: bump `VERSION` and merge. Every push to main that touches `linux-agent/` publishes `linux-agent-v<VERSION>`
+  if it doesn't exist yet, creating the tag itself (`.github/workflows/linux-agent-release.yml`); no hand-pushed tag
+  needed. A merge without a `VERSION` bump publishes nothing.
