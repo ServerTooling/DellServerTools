@@ -4,7 +4,9 @@ import android.Manifest
 import android.os.Build
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.onFirst
@@ -262,7 +264,7 @@ class ClaudeChatE2ETest : E2ETest() {
         pairAndOpen()
         switchToInApp()
         waitForTag("chat-mode")
-        compose.onNodeWithTag("chat-mode", useUnmergedTree = true).assertTextContains("Manual", substring = true)
+        compose.onNodeWithTag("chat-mode").assertContentDescriptionEquals("Permission mode: Manual")
         press("chat-mode")
         waitForTag("mode-sheet")
         compose.onNodeWithText("Automatically accept all file edits").assertExists()
@@ -272,7 +274,7 @@ class ClaudeChatE2ETest : E2ETest() {
         waitForText("Mode: Accept edits")
         assertEquals(listOf("acceptEdits"), agent.chat.modes)
         waitUntil(10_000) {
-            compose.onAllNodes(hasTestTag("chat-mode") and hasText("Accept edits", substring = true), useUnmergedTree = true)
+            compose.onAllNodes(hasTestTag("chat-mode") and hasContentDescription("Permission mode: Accept edits"))
                 .fetchSemanticsNodes().isNotEmpty()
         }
 
@@ -296,7 +298,7 @@ class ClaudeChatE2ETest : E2ETest() {
         press("mode-option-plan")
         waitUntil(10_000) { agent.chat.modes.toList() == listOf("plan") }
         waitUntil(10_000) {
-            compose.onAllNodes(hasTestTag("speak-mode") and hasText("Plan", substring = true), useUnmergedTree = true)
+            compose.onAllNodes(hasTestTag("speak-mode") and hasContentDescription("Permission mode: Plan"))
                 .fetchSemanticsNodes().isNotEmpty()
         }
     }
