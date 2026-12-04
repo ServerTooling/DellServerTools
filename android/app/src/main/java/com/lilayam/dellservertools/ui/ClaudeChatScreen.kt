@@ -4,7 +4,6 @@ import android.Manifest
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -36,6 +35,16 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.Checklist
+import androidx.compose.material.icons.outlined.EditNote
+import androidx.compose.material.icons.outlined.PanTool
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.ui.graphics.vector.ImageVector
+import com.lilayam.dellservertools.core.claude.PermissionMode
 import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Mic
@@ -77,7 +86,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.lilayam.dellservertools.core.ServerProfile
@@ -120,20 +128,23 @@ fun ClaudeChatScreen(profile: ServerProfile, screen: Screen.ClaudeChat, vms: App
     // Leaving the screen ends speak mode (mic off, service stopped); the chat keeps running on the PC.
     DisposableEffect(Unit) { onDispose { vm.stopSpeaking() } }
 
+    // Speak mode starts only once the mic is allowed: the view model waits in needsMic, this asks, then answers it.
     val micPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { granted ->
-        if (granted[Manifest.permission.RECORD_AUDIO] == false) {
-            vms.servers.showMessage("Speak mode needs the microphone permission.")
-            vm.stopSpeaking()
-        }
+        vm.micAnswered(granted[Manifest.permission.RECORD_AUDIO] == true)
     }
-    LaunchedEffect(state.speaking) {
-        if (state.speaking && !hasMic(context)) {
-            val perms = buildList {
-                add(Manifest.permission.RECORD_AUDIO)
-                if (Build.VERSION.SDK_INT >= 33) add(Manifest.permission.POST_NOTIFICATIONS)
-            }
-            micPermission.launch(perms.toTypedArray())
+    LaunchedEffect(state.needsMic) {
+        if (!state.needsMic) return@LaunchedEffect
+        val fake = ClaudeChatViewModel.askMicForTests
+        if (fake != null) {
+            vm.micAnswered(fake())
+            return@LaunchedEffect
         }
+        val perms = buildList {
+            add(Manifest.permission.RECORD_AUDIO)
+            if (Build.VERSION.SDK_INT >= 33) add(Manifest.permission.POST_NOTIFICATIONS)
+        }
+        // No activity to show the dialog (it can't happen in the app, but never crash over it): stay in typing.
+        runCatching { micPermission.launch(perms.toTypedArray()) }.onFailure { vm.micAnswered(false) }
     }
 
     val c = Blueprint.colors
@@ -162,14 +173,11 @@ fun ClaudeChatScreen(profile: ServerProfile, screen: Screen.ClaudeChat, vms: App
         }
         when {
             state.chat == null -> Connecting(state, vm)
-            state.speaking -> SpeakPanel(screen.folder, state.host, state.voice, vm)
+            state.speaking -> SpeakPanel(state, screen.folder, state.host, state.voice, state.needsMic, vm)
             else -> ChatPanel(state, vm, context)
         }
     }
 }
-
-private fun hasMic(context: Context) =
-    ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
 
 // ---------------------------------------------------------------------- connecting
 
@@ -240,6 +248,11 @@ private fun ChatPanel(state: ClaudeChatUiState, vm: ClaudeChatViewModel, context
                     is ChatItem.SharedFile -> FileCard(item.file, item.caption, state.downloads[item.file.fileId]) {
                         vm.download(item.file) { f -> openFile(context, f, item.file.mime) }
                     }
+                    is ChatItem.ModeChange -> Text(
+                        item.text, color = if (item.requested != null) c.warnText else c.muted, fontSize = 12.sp,
+                        fontFamily = BlueprintFonts.mono, textAlign = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth().testTag("chat-mode-change"),
+                    )
                     is ChatItem.Ended -> Text(
                         if (item.interrupted) "Stopped." else "Claude couldn't finish: ${item.error ?: "unknown error"}",
                         color = if (item.interrupted) c.muted else c.badText, fontSize = 13.sp,
@@ -474,15 +487,91 @@ private fun Composer(state: ClaudeChatUiState, vm: ClaudeChatViewModel, busy: Bo
                 ) { Icon(Icons.AutoMirrored.Filled.Send, "Send") }
             }
         }
-        Text("Files stay on the PC; they're downloaded only when you open them.", color = c.muted, fontSize = 10.sp,
-            modifier = Modifier.padding(start = 8.dp))
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = 8.dp, top = 2.dp)) {
+            if (state.canPickMode) {
+                ModePicker(state, vm, "chat-mode")
+                Spacer(Modifier.size(10.dp))
+            }
+            Text("Files stay on the PC; they're downloaded only when you open them.", color = c.muted, fontSize = 10.sp,
+                lineHeight = 13.sp, modifier = Modifier.weight(1f))
+        }
+    }
+}
+
+// ---------------------------------------------------------------------- permission mode
+
+private val PermissionMode.icon: ImageVector
+    get() = when (this) {
+        PermissionMode.MANUAL -> Icons.Outlined.PanTool
+        PermissionMode.ACCEPT_EDITS -> Icons.Outlined.EditNote
+        PermissionMode.PLAN -> Icons.Outlined.Checklist
+        PermissionMode.AUTO -> Icons.Outlined.AutoAwesome
+    }
+
+/** The chat's permission mode as a chip; tapping it opens "Select mode", like the Claude app's mode sheet. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ModePicker(state: ClaudeChatUiState, vm: ClaudeChatViewModel, tag: String) {
+    val c = Blueprint.colors
+    var open by remember { mutableStateOf(false) }
+    val mode = state.mode
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .border(1.dp, c.line, RoundedCornerShape(3.dp))
+            .clickable { open = true }
+            .padding(horizontal = 8.dp, vertical = 5.dp)
+            .semantics { contentDescription = "Permission mode: ${mode.label}" }
+            .testTag(tag),
+    ) {
+        Icon(mode.icon, null, tint = c.accentText, modifier = Modifier.size(14.dp))
+        Text(" ${mode.label}", color = c.text, fontFamily = BlueprintFonts.mono, fontSize = 11.sp, maxLines = 1)
+        if (state.pendingMode != null) {
+            CircularProgressIndicator(Modifier.padding(start = 6.dp).size(10.dp), color = c.muted, strokeWidth = 1.5.dp)
+        } else {
+            Icon(Icons.Filled.ArrowDropDown, null, tint = c.muted, modifier = Modifier.size(16.dp))
+        }
+    }
+    if (open) {
+        ModalBottomSheet(onDismissRequest = { open = false }, containerColor = c.background,
+            modifier = Modifier.testTag("mode-sheet")) {
+            Column(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, bottom = 28.dp)) {
+                Text("Select mode", color = c.text, fontFamily = BlueprintFonts.sans, fontWeight = FontWeight.Bold,
+                    fontSize = 20.sp, modifier = Modifier.padding(bottom = 4.dp))
+                Text("How Claude asks before it acts in this chat. You can change it at any time, even mid-turn.",
+                    color = c.muted, fontSize = 13.sp, modifier = Modifier.padding(bottom = 12.dp))
+                PermissionMode.entries.forEach { m ->
+                    val selected = m == mode
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 3.dp)
+                            .background(if (selected) c.card else Color.Transparent, RoundedCornerShape(3.dp))
+                            .border(1.dp, if (selected) c.accentText else c.line, RoundedCornerShape(3.dp))
+                            .clickable { open = false; vm.setPermissionMode(m) }
+                            .padding(horizontal = 14.dp, vertical = 12.dp)
+                            .semantics { role = Role.RadioButton }
+                            .testTag("mode-option-${m.wire}"),
+                    ) {
+                        Icon(m.icon, null, tint = if (selected) c.accentText else c.muted, modifier = Modifier.size(22.dp))
+                        Column(Modifier.weight(1f).padding(start = 14.dp)) {
+                            Text(m.label, color = c.text, fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+                            Text(m.description, color = c.muted, fontSize = 13.sp)
+                        }
+                        if (selected) Icon(Icons.Filled.Check, "Selected", tint = c.accentText, modifier = Modifier.size(20.dp))
+                    }
+                }
+            }
+        }
     }
 }
 
 // ---------------------------------------------------------------------- speak mode
 
 @Composable
-private fun SpeakPanel(folder: String, host: String, v: VoiceState, vm: ClaudeChatViewModel) {
+private fun SpeakPanel(state: ClaudeChatUiState, folder: String, host: String, v: VoiceState, needsMic: Boolean,
+                       vm: ClaudeChatViewModel) {
     val c = Blueprint.colors
     val scope = rememberCoroutineScope()
     val word = when (v.phase) {
@@ -508,7 +597,11 @@ private fun SpeakPanel(folder: String, host: String, v: VoiceState, vm: ClaudeCh
             .padding(20.dp)
             .testTag("speak-panel"),
     ) {
-        Text("$folder · $host", color = c.muted, fontFamily = BlueprintFonts.mono, fontSize = 12.sp)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("$folder · $host", color = c.muted, fontFamily = BlueprintFonts.mono, fontSize = 12.sp,
+                maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+            if (state.canPickMode) ModePicker(state, vm, "speak-mode")
+        }
         Spacer(Modifier.height(24.dp))
         Text(word, color = tone, fontFamily = BlueprintFonts.sans, fontWeight = FontWeight.Bold, fontSize = 44.sp,
             modifier = Modifier.testTag("speak-state"))
@@ -551,8 +644,13 @@ private fun SpeakPanel(folder: String, host: String, v: VoiceState, vm: ClaudeCh
             }
             VoicePhase.IDLE -> {
                 if (v.said.isNotBlank()) Text("“${v.said}”", color = c.muted, fontSize = 16.sp, modifier = Modifier.testTag("speak-said"))
-                Text("Hold the mic to talk, or tap it to keep it open.", color = c.muted, fontSize = 13.sp,
-                    modifier = Modifier.padding(top = 10.dp))
+                if (needsMic) {
+                    Text("Allow the microphone to talk with Claude.", color = c.muted, fontSize = 13.sp,
+                        modifier = Modifier.padding(top = 10.dp).testTag("speak-needs-mic"))
+                } else {
+                    Text("Hold the mic to talk, or tap it to keep it open.", color = c.muted, fontSize = 13.sp,
+                        modifier = Modifier.padding(top = 10.dp))
+                }
             }
         }
         v.error?.let { Text(it, color = c.badText, fontSize = 13.sp, modifier = Modifier.padding(top = 10.dp).testTag("speak-error")) }

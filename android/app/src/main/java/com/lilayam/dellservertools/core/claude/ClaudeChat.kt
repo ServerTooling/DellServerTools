@@ -28,7 +28,25 @@ data class ClaudeChatInfo(
     val continued: Boolean,
     val running: Boolean,
     val busy: Boolean,
+    /** The mode Claude is in (agent 1.3.0+); null from an older agent. */
+    val permissionMode: PermissionMode? = null,
 )
+
+/**
+ * A chat's permission mode, the four the Claude app's mode sheet offers (`linux-agent/API.md`,
+ * `chat/permission_mode`). Nothing that skips permission checks (bypassPermissions, dontAsk) is ever offered.
+ */
+enum class PermissionMode(val wire: String, val label: String, val description: String) {
+    MANUAL("default", "Manual", "Always ask before making changes"),
+    ACCEPT_EDITS("acceptEdits", "Accept edits", "Automatically accept all file edits"),
+    PLAN("plan", "Plan", "Create a plan before making changes"),
+    AUTO("auto", "Auto", "Claude handles permission decisions"),
+    ;
+
+    companion object {
+        fun fromWire(s: String?): PermissionMode? = entries.firstOrNull { it.wire == s }
+    }
+}
 
 data class ChatFile(val fileId: String, val name: String, val size: Long, val mime: String) {
     val isImage: Boolean get() = mime.startsWith("image/")
@@ -62,6 +80,10 @@ sealed interface ChatEvent {
 
     data class Status(override val seq: Long, override val time: Double, val state: String) : ChatEvent
 
+    /** The permission mode changed: [requested] when Claude is in another mode than asked (Auto not available). */
+    data class ModeChanged(override val seq: Long, override val time: Double, val mode: String, val requested: String?) :
+        ChatEvent
+
     /** A type this app doesn't know (a newer agent): kept for its seq, never shown. */
     data class Unknown(override val seq: Long, override val time: Double, val type: String) : ChatEvent
 }
@@ -89,6 +111,7 @@ object ClaudeChatJson {
         continued = o.optBoolean("continued"),
         running = o.optBoolean("running"),
         busy = o.optBoolean("busy"),
+        permissionMode = PermissionMode.fromWire(o.optString("permissionMode")),
     )
 
     fun chats(o: JSONObject): List<ClaudeChatInfo> = o.optJSONArray("chats").objects().map(::chat)
@@ -113,6 +136,8 @@ object ClaudeChatJson {
             "turn_end" -> ChatEvent.TurnEnd(seq, t, o.optBoolean("ok"), o.optBoolean("interrupted"),
                 if (o.isNull("error")) null else o.optString("error").takeIf { it.isNotEmpty() })
             "status" -> ChatEvent.Status(seq, t, o.optString("state"))
+            "mode" -> ChatEvent.ModeChanged(seq, t, o.optString("mode"),
+                if (o.isNull("requested")) null else o.optString("requested").takeIf { it.isNotEmpty() })
             else -> ChatEvent.Unknown(seq, t, type)
         }
     }
@@ -149,6 +174,7 @@ object ClaudeChatJson {
             is ChatEvent.TurnEnd -> o.put("type", "turn_end").put("ok", e.ok).put("interrupted", e.interrupted)
                 .put("error", e.error ?: JSONObject.NULL)
             is ChatEvent.Status -> o.put("type", "status").put("state", e.state)
+            is ChatEvent.ModeChanged -> o.put("type", "mode").put("mode", e.mode).put("requested", e.requested ?: JSONObject.NULL)
             is ChatEvent.Unknown -> o.put("type", e.type)
         }
         return o

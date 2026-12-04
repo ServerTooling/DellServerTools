@@ -20,16 +20,18 @@ class ClaudeChatJsonTest {
           {"seq": 7, "t": 1700000006, "type": "file", "fileId": "f", "name": "r.txt", "size": 9, "mime": "", "caption": "Report"},
           {"seq": 8, "t": 1700000007, "type": "assistant", "text": "<spoken>Yes.</spoken> Details."},
           {"seq": 9, "t": 1700000008, "type": "turn_end", "ok": false, "interrupted": false, "error": "crashed"},
-          {"seq": 10, "t": 1700000009, "type": "something_new", "x": 1}
-        ], "last": 10, "more": true, "partial": {"n": 2, "text": "typing"},
+          {"seq": 10, "t": 1700000009, "type": "something_new", "x": 1},
+          {"seq": 11, "t": 1700000010, "type": "mode", "mode": "acceptEdits"},
+          {"seq": 12, "t": 1700000011, "type": "mode", "mode": "default", "requested": "auto"}
+        ], "last": 12, "more": true, "partial": {"n": 2, "text": "typing"},
         "chat": {"id": "0123456789abcdef", "folder": "myproject", "title": "Hi", "created": 1, "updated": 2,
-                 "continued": true, "running": true, "busy": false}}
+                 "continued": true, "permissionMode": "default", "running": true, "busy": false}}
     """)
 
     @Test
     fun `every event type parses`() {
         val p = ClaudeChatJson.events(page)
-        assertEquals(10, p.events.size)
+        assertEquals(12, p.events.size)
         val u = p.events[0] as ChatEvent.User
         assertEquals("Hi, hello, can you hear me?", u.text)
         assertTrue(u.voice)
@@ -40,6 +42,9 @@ class ClaudeChatJsonTest {
         assertEquals("application/octet-stream", (p.events[6] as ChatEvent.FileShared).file.mime)
         assertEquals("crashed", (p.events[8] as ChatEvent.TurnEnd).error)
         assertEquals(ChatEvent.Unknown(10, 1700000009.0, "something_new"), p.events[9])
+        assertEquals(ChatEvent.ModeChanged(11, 1700000010.0, "acceptEdits", null), p.events[10])
+        assertEquals(ChatEvent.ModeChanged(12, 1700000011.0, "default", "auto"), p.events[11])
+        assertEquals(PermissionMode.MANUAL, p.chat?.permissionMode)
         assertEquals(ChatPartial(2, "typing"), p.partial)
         assertTrue(p.more)
         assertEquals("myproject", p.chat?.folder)
@@ -78,5 +83,17 @@ class ClaudeChatJsonTest {
         assertTrue(info.hasChat)
         assertTrue(info.ffmpeg)
         assertEquals(false, ClaudeHostJson.info(JSONObject("""{"agentVersion": "1.1.0", "apiVersion": 1}""")).hasChat)
+        assertEquals(false, info.hasPermissionMode)
+        assertTrue(ClaudeHostJson.info(JSONObject("""{"agentVersion": "1.3.0", "apiVersion": 1,
+            "features": ["chat", "permission_mode"]}""")).hasPermissionMode)
+    }
+
+    @Test
+    fun `permission modes are the Claude app's four, and nothing else is read`() {
+        assertEquals(listOf("default", "acceptEdits", "plan", "auto"), PermissionMode.entries.map { it.wire })
+        assertEquals(listOf("Manual", "Accept edits", "Plan", "Auto"), PermissionMode.entries.map { it.label })
+        for (bad in listOf("bypassPermissions", "dontAsk", "manual", "", null)) assertNull(PermissionMode.fromWire(bad))
+        val older = ClaudeChatJson.chat(JSONObject("""{"id": "c", "folder": "f", "title": "", "created": 1, "updated": 1}"""))
+        assertNull(older.permissionMode, "an agent before 1.3.0 has no mode")
     }
 }

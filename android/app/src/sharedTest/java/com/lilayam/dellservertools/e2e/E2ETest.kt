@@ -67,6 +67,9 @@ abstract class E2ETest {
     }
 
     private fun deleteAppData() {
+        // A save the last test's app made with apply() can still be queued; written after the delete below, it
+        // would bring that test's devices back into the next one. Let it land first, then delete.
+        runCatching { Class.forName("android.app.QueuedWork").getMethod("waitToFinish").invoke(null) }
         listOf("profiles", "secrets", "trust").forEach {
             context.getSharedPreferences(it, Context.MODE_PRIVATE).edit().clear().commit()
             context.deleteSharedPreferences(it)

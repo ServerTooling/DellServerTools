@@ -1,12 +1,16 @@
 package com.lilayam.dellservertools.ui
 
+import android.Manifest
 import android.app.Application
 import android.content.Context
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.provider.OpenableColumns
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.lilayam.dellservertools.core.claude.CachedChat
+import com.lilayam.dellservertools.core.claude.ChatEvent
 import com.lilayam.dellservertools.core.claude.ChatCache
 import com.lilayam.dellservertools.core.claude.ChatFile
 import com.lilayam.dellservertools.core.claude.ChatSync
@@ -15,6 +19,7 @@ import com.lilayam.dellservertools.core.claude.ChatUploader
 import com.lilayam.dellservertools.core.claude.ClaudeApiException
 import com.lilayam.dellservertools.core.claude.ClaudeChatInfo
 import com.lilayam.dellservertools.core.claude.ClaudeHostClient
+import com.lilayam.dellservertools.core.claude.PermissionMode
 import com.lilayam.dellservertools.core.claude.chatApi
 import com.lilayam.dellservertools.core.voice.SpeechIn
 import com.lilayam.dellservertools.core.voice.SpeechOut
@@ -62,9 +67,19 @@ data class ClaudeChatUiState(
     /** Files being downloaded, by file id, with the bytes so far. */
     val downloads: Map<String, Long> = emptyMap(),
     val speaking: Boolean = false,
+    /** Speak mode is waiting for the microphone permission; the screen asks for it, then [ClaudeChatViewModel.micAnswered]. */
+    val needsMic: Boolean = false,
+    /** The PC's agent takes a permission mode per chat (1.3.0+): the mode picker shows. */
+    val canPickMode: Boolean = false,
+    /** A mode just picked, shown until the PC's `mode` event (after [pendingAfter]) confirms it. */
+    val pendingMode: PermissionMode? = null,
+    val pendingAfter: Long = 0,
     val voice: VoiceState = VoiceState(),
     val message: String? = null,
-)
+) {
+    /** The chat's permission mode as the screen shows it. */
+    val mode: PermissionMode get() = pendingMode ?: chat?.permissionMode ?: PermissionMode.MANUAL
+}
 
 /** The phone's copy of each chat, in app-private files (history survives app restarts and lost connections). */
 class FileChatCache(context: Context) : ChatCache {
@@ -115,7 +130,8 @@ class ClaudeChatViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             val result = withContext(Dispatchers.IO) {
                 runCatching {
-                    client.info()
+                    val info = client.info()
+                    _state.update { it.copy(canPickMode = info.hasPermissionMode) }
                     step(0, "Agent reached over Tailscale")
                     addStep("Starting Claude in ~/repos/$folder")
                     client.startChat(folder, new)
@@ -148,7 +164,15 @@ class ClaudeChatViewModel(app: Application) : AndroidViewModel(app) {
         s.onEvents = { events -> voice?.onEvents(events) }
         _state.update { it.copy(connecting = false, error = null, chat = chat, sync = s.state.value) }
         syncJob = viewModelScope.launch {
-            launch { s.state.collectLatest { st -> _state.update { it.copy(sync = st, chat = st.chat ?: it.chat) } } }
+            launch {
+                s.state.collectLatest { st ->
+                    _state.update {
+                        val confirmed = it.pendingMode != null &&
+                            st.events.any { e -> e is ChatEvent.ModeChanged && e.seq > it.pendingAfter }
+                        it.copy(sync = st, chat = st.chat ?: it.chat, pendingMode = if (confirmed) null else it.pendingMode)
+                    }
+                }
+            }
         }
         s.start(viewModelScope)
     }
@@ -191,6 +215,19 @@ class ClaudeChatViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             withContext(Dispatchers.IO) { runCatching { c.interrupt(chat) } }
                 .onFailure { e -> _state.update { it.copy(message = "Couldn't stop Claude: ${describe(e)}") } }
+        }
+    }
+
+    /** Switches the chat's permission mode (the Claude app's mode sheet); Claude follows at once, even mid-turn. */
+    fun setPermissionMode(mode: PermissionMode) {
+        val c = client ?: return
+        val chat = sync?.chatId ?: return
+        if (mode == _state.value.mode) return  // the PC logs no event for an unchanged mode
+        _state.update { it.copy(pendingMode = mode, pendingAfter = it.sync.lastSeq) }
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) { runCatching { c.setPermissionMode(chat, mode) } }.onFailure { e ->
+                _state.update { it.copy(pendingMode = null, message = "Couldn't change the mode: ${describe(e)}") }
+            }
         }
     }
 
@@ -299,6 +336,32 @@ class ClaudeChatViewModel(app: Application) : AndroidViewModel(app) {
             _state.update { it.copy(speaking = true) }
             return
         }
+        // Nothing touches the mic before the permission is granted: on Android 14 a microphone foreground service
+        // started without it throws and takes the app down (both the chat's mic button and a folder's SPEAK did).
+        if (!micGranted(getApplication())) {
+            _state.update { it.copy(speaking = true, needsMic = true) }
+            return
+        }
+        startVoice()
+    }
+
+    /** The answer to the screen's mic permission request. */
+    fun micAnswered(granted: Boolean) {
+        if (!_state.value.needsMic) return
+        _state.update { it.copy(needsMic = false) }
+        if (!_state.value.speaking) return
+        if (granted) {
+            startVoice()
+        } else {
+            stopSpeaking()
+            _state.update {
+                it.copy(message = "Speak mode needs the microphone. Allow it for this app in the phone's settings, or keep typing.")
+            }
+        }
+    }
+
+    private fun startVoice() {
+        if (voice != null || sync == null) return
         val (input, output) = speechFactory(getApplication())
         speechOut = output
         val v = VoiceController(input, output, object : VoiceChat {
@@ -333,7 +396,7 @@ class ClaudeChatViewModel(app: Application) : AndroidViewModel(app) {
         voiceJob = null
         VoiceService.onMediaButton = null
         if (startService) VoiceService.stop(getApplication())
-        _state.update { it.copy(speaking = false, voice = VoiceState()) }
+        _state.update { it.copy(speaking = false, needsMic = false, voice = VoiceState()) }
     }
 
     fun voiceInput(i: VoiceInput) {
@@ -382,6 +445,16 @@ class ClaudeChatViewModel(app: Application) : AndroidViewModel(app) {
         /** The speech engines; tests replace them with scripted ones. */
         @Volatile
         var speechFactory: (Application) -> Pair<SpeechIn, SpeechOut> = { app -> AndroidSpeechIn(app) to AndroidSpeechOut(app) }
+
+        /** Whether the app may use the mic; tests decide it themselves. */
+        @Volatile
+        var micGranted: (Context) -> Boolean = { c ->
+            ContextCompat.checkSelfPermission(c, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+        }
+
+        /** Answers the mic permission request instead of the system dialog, in tests. Null: the real dialog. */
+        @Volatile
+        var askMicForTests: (() -> Boolean)? = null
 
         /** Off in Robolectric tests, which can't run a foreground service. */
         @Volatile

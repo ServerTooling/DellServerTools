@@ -32,8 +32,10 @@ bash -n claude-rc.sh install.sh build-release.sh
 - Security model, all of it, always: listen on 127.0.0.1 only; Tailscale owner check (`Tailscale-User-Login`) in
   front of everything; `/api/v1` signed by a paired device (except `/pair`); POSTs need
   `X-Requested-With: claude-rc-web`; actions take only a listed folder name, an allowlisted key/action, or a validated
-  GitHub `owner/repo`. Never pass paths or commands from a request to a shell. Never offer `bypassPermissions`
-  (or any permission mode/model/effort) through the API: the Claude app sets those per session.
+  GitHub `owner/repo`. Never pass paths or commands from a request to a shell. Never offer `bypassPermissions` or
+  `dontAsk` (anything that skips permission checks), a model or an effort through the API. The only permission modes
+  are an in-app chat's four (`chat.PERMISSION_MODES`: `default`, `acceptEdits`, `plan`, `auto`, the Claude app's
+  mode sheet); Remote Control sessions keep what the Claude app sets.
 - Never log or print secrets, signatures or pairing codes (except `claude-rc pair` printing its code).
 - `API.md` is the contract with the app (`android/.../core/claude/`). Change both sides and their tests together;
   bump `API_VERSION` only for breaking changes.

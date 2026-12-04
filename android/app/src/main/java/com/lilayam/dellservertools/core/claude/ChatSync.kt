@@ -74,11 +74,16 @@ data class ChatSyncState(
     /** The last poll reached the PC. */
     val connected: Boolean = false,
     val error: String? = null,
+    /** A poll or a send couldn't reach the PC since it last answered. */
+    val unreachable: Boolean = false,
 ) {
     val lastSeq: Long get() = events.lastOrNull()?.seq ?: 0
 
-    /** The PC is out of reach after it answered, a poll failed or a message waits; not while the first poll is on its way. */
-    val reconnecting: Boolean get() = !connected && (error != null || lastSeq > 0 || outgoing.isNotEmpty())
+    /**
+     * The PC couldn't be reached since it last answered. Never just because the first poll is on its way, even with a
+     * history from the phone's cache on screen: a reopened chat isn't reconnecting.
+     */
+    val reconnecting: Boolean get() = !connected && (unreachable || error != null)
     val view: ChatView get() = ChatTimeline.build(events, partial, outgoing)
 }
 
@@ -168,7 +173,7 @@ class ChatSync(
                 _state.update { it.copy(error = e.message) }
                 return false
             } catch (e: IOException) {
-                _state.update { it.copy(connected = false) }
+                _state.update { it.copy(connected = false, unreachable = true) }
                 return false
             }
         }
@@ -179,10 +184,12 @@ class ChatSync(
         var failures = 0
         while (currentCoroutineContextActive()) {
             try {
-                pollOnce()
+                // Until the PC has answered (first poll, or after a failure) ask without waiting: a long poll with
+                // nothing new would keep "Reconnecting" on screen for its whole wait while the PC is fine.
+                pollOnce(if (_state.value.connected) waitSeconds else 0)
                 failures = 0
             } catch (e: IOException) {
-                _state.update { it.copy(connected = false, error = e.message) }
+                _state.update { it.copy(connected = false, unreachable = true, error = e.message) }
                 if (e is ClaudeApiException && e.httpStatus in 400..499 && e.code != "busy") {
                     _state.update { it.copy(error = e.message) }
                 }
@@ -214,7 +221,7 @@ class ChatSync(
             val events = s.events + fresh
             val confirmed = events.filterIsInstance<ChatEvent.User>().map { it.id }.toHashSet()
             s.copy(events = events, partial = page.partial, chat = page.chat ?: s.chat, connected = true, error = null,
-                outgoing = s.outgoing.filterNot { it.id in confirmed })
+                unreachable = false, outgoing = s.outgoing.filterNot { it.id in confirmed })
         }
         if (fresh.isNotEmpty()) {
             persist()

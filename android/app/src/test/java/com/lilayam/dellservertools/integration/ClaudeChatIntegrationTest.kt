@@ -8,6 +8,7 @@ import com.lilayam.dellservertools.core.claude.ChatUploader
 import com.lilayam.dellservertools.core.claude.ClaudeApiException
 import com.lilayam.dellservertools.core.claude.ClaudeHostClient
 import com.lilayam.dellservertools.core.claude.ClaudeMode
+import com.lilayam.dellservertools.core.claude.PermissionMode
 import com.lilayam.dellservertools.core.claude.ClaudeSigner
 import com.lilayam.dellservertools.core.claude.chatApi
 import com.lilayam.dellservertools.core.voice.VoiceChat
@@ -219,5 +220,23 @@ class ClaudeChatIntegrationTest {
         assertFalse(client.chats().single().running)
         client.deleteChat(chat)
         assertTrue(client.chats().isEmpty())
+    }
+
+    @Test
+    fun `the permission mode changes per chat and Auto that isn't available says so`() {
+        val chat = inApp()
+        assertTrue(client.info().hasPermissionMode)
+        assertEquals(PermissionMode.MANUAL, client.events(chat, 0, 0).chat?.permissionMode)
+        client.setPermissionMode(chat, PermissionMode.ACCEPT_EDITS)
+        val p = client.events(chat, 0, 0)
+        assertEquals(ChatEvent.ModeChanged(p.last, p.events.last().time, "acceptEdits", null), p.events.last())
+        assertEquals(PermissionMode.ACCEPT_EDITS, p.chat?.permissionMode)
+
+        agent.chat.autoAvailable = false
+        client.setPermissionMode(chat, PermissionMode.AUTO)
+        val q = client.events(chat, p.last, 0)
+        assertEquals("auto", (q.events.single() as ChatEvent.ModeChanged).requested)
+        assertEquals(PermissionMode.MANUAL, q.chat?.permissionMode)
+        assertEquals(listOf("acceptEdits", "auto"), agent.chat.modes)
     }
 }

@@ -85,4 +85,18 @@ class ChatTimelineTest {
         val v = ChatTimeline.build(listOf(user("a1b2c3d4", "go"), end(ok = false, interrupted = true)), null, emptyList())
         assertEquals(ChatItem.Ended("e2", true, null), v.items[1])
     }
+
+    @Test
+    fun `mode changes show as lines and the latest one is the chat's mode`() {
+        val v = ChatTimeline.build(listOf(
+            user("a1b2c3d4", "go"), end(),
+            ChatEvent.ModeChanged(++seq, 0.0, "acceptEdits", null),
+            ChatEvent.ModeChanged(++seq, 0.0, "default", "auto"),
+            ChatEvent.ModeChanged(++seq, 0.0, "bypassPermissions", null),  // never shown, never taken as the mode
+        ), null, emptyList())
+        val lines = v.items.filterIsInstance<ChatItem.ModeChange>()
+        assertEquals(listOf("Mode: Accept edits", "Auto isn't available here, so Claude is in Manual"), lines.map { it.text })
+        assertEquals(PermissionMode.MANUAL, v.mode)
+        assertNull(ChatTimeline.build(listOf(user("a1b2c3d4", "go")), null, emptyList()).mode)
+    }
 }

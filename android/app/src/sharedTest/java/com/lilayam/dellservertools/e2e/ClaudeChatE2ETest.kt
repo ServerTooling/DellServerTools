@@ -4,9 +4,14 @@ import android.Manifest
 import android.os.Build
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -38,6 +43,8 @@ class ClaudeChatE2ETest : E2ETest() {
         speech = ScriptedSpeech(autoFinish = false)
         ClaudeChatViewModel.speechFactory = { _ -> speech.input to speech.output }
         ClaudeChatViewModel.startService = false
+        ClaudeChatViewModel.micGranted = { true }
+        ClaudeChatViewModel.askMicForTests = null
         // On a device, speak mode asks for the mic: grant it, or the system dialog covers the app for this and later tests.
         if (Build.FINGERPRINT != "robolectric") {
             val ui = InstrumentationRegistry.getInstrumentation().uiAutomation
@@ -51,7 +58,11 @@ class ClaudeChatE2ETest : E2ETest() {
         agent.close()
         speech.close()
         ClaudeChatViewModel.startService = true
+        ClaudeChatViewModel.micGranted = realMicGranted
+        ClaudeChatViewModel.askMicForTests = null
     }
+
+    private val realMicGranted = ClaudeChatViewModel.micGranted
 
     private fun waitForTag(tag: String, timeoutMs: Long = 20_000) =
         waitUntil(timeoutMs) { compose.onAllNodes(hasTestTag(tag)).fetchSemanticsNodes().isNotEmpty() }
@@ -64,6 +75,9 @@ class ClaudeChatE2ETest : E2ETest() {
 
     private fun pairAndOpen() {
         launch()
+        // The add button can be below Robolectric's small screen once the home list has a few devices.
+        waitUntil { compose.onAllNodes(hasScrollToNodeAction()).fetchSemanticsNodes().isNotEmpty() }
+        compose.onAllNodes(hasScrollToNodeAction()).onFirst().performScrollToNode(hasTestTag("add-linux-claude"))
         waitForText("Linux PC (Claude)")
         tap("add-linux-claude")
         waitForText("Pairing code")
@@ -72,8 +86,11 @@ class ClaudeChatE2ETest : E2ETest() {
         type("field-port", agent.port.toString(), replace = true)
         type("field-pair-code", "123456")
         tap("save")
-        waitForText("Linux · Claude · 127.0.0.1:${agent.port}")
-        // Its own card: another test's PC can still be on the list.
+        // Its own card (another test's PC can still be on the list), scrolled to on Robolectric's small screen.
+        val card = hasText("Linux · Claude · 127.0.0.1:${agent.port}", substring = true)
+        waitUntil {
+            runCatching { compose.onAllNodes(hasScrollToNodeAction()).onFirst().performScrollToNode(card) }.isSuccess
+        }
         compose.onNodeWithText("Linux · Claude · 127.0.0.1:${agent.port}").performClick()
         waitForText("Claude · Linux PC")
     }
@@ -191,5 +208,108 @@ class ClaudeChatE2ETest : E2ETest() {
         send("now typed")
         waitForText("You said: now typed")
         assertEquals(listOf(true, true, false), agent.chat.sent.map { it.voice })
+    }
+
+    /** The mic isn't allowed yet: speak mode asks first, and opens the mic only once it's granted. */
+    @Test
+    fun speakAsksForTheMicFirst() {
+        ClaudeChatViewModel.micGranted = { false }
+        var asked = 0
+        ClaudeChatViewModel.askMicForTests = {
+            asked++
+            assertEquals("nothing touches the mic before the answer", 0, speech.input.starts)
+            true
+        }
+        pairAndOpen()
+        switchToInApp()
+        tap("chat-speak")
+        waitForTag("speak-panel")
+        press("speak-mic")
+        settleUntil { speech.input.listening }
+        assertEquals(1, asked)
+    }
+
+    /** The mic is refused from the chat's mic button: no crash, a message, and back to typing in the same chat. */
+    @Test
+    fun speakWithoutTheMicFromTheChat() {
+        ClaudeChatViewModel.micGranted = { false }
+        ClaudeChatViewModel.askMicForTests = { false }
+        pairAndOpen()
+        switchToInApp()
+        tap("chat-speak")
+        waitForText("Speak mode needs the microphone", substring = true)
+        waitForTag("chat-input")
+        assertEquals(0, speech.input.starts)
+        send("still typing")
+        waitForText("You said: still typing")
+    }
+
+    /** The mic is refused after a folder's SPEAK button: the chat opens for typing instead of the app quitting. */
+    @Test
+    fun speakWithoutTheMicFromTheFolder() {
+        ClaudeChatViewModel.micGranted = { false }
+        ClaudeChatViewModel.askMicForTests = { false }
+        pairAndOpen()
+        switchToInApp()
+        compose.onNodeWithContentDescription("Back").performClick()
+        tapInDeck("speak-myproject")
+        waitForText("Speak mode needs the microphone", substring = true)
+        waitForTag("chat-input")
+        assertEquals(0, speech.input.starts)
+    }
+
+    /** Like the Claude app's mode sheet: pick a permission mode for this chat; the PC confirms it in the timeline. */
+    @Test
+    fun pickAPermissionModeForTheChat() {
+        pairAndOpen()
+        switchToInApp()
+        waitForTag("chat-mode")
+        compose.onNodeWithTag("chat-mode").assertContentDescriptionEquals("Permission mode: Manual")
+        press("chat-mode")
+        waitForTag("mode-sheet")
+        compose.onNodeWithText("Automatically accept all file edits").assertExists()
+        assertTrue("never a mode that skips the checks",
+            compose.onAllNodes(hasText("bypass", substring = true, ignoreCase = true)).fetchSemanticsNodes().isEmpty())
+        press("mode-option-acceptEdits")
+        waitForText("Mode: Accept edits")
+        assertEquals(listOf("acceptEdits"), agent.chat.modes)
+        waitUntil(10_000) {
+            compose.onAllNodes(hasTestTag("chat-mode") and hasContentDescription("Permission mode: Accept edits"))
+                .fetchSemanticsNodes().isNotEmpty()
+        }
+
+        // Auto isn't offered by every account: the chat says which mode Claude is in instead.
+        agent.chat.autoAvailable = false
+        press("chat-mode")
+        waitForTag("mode-option-auto")
+        press("mode-option-auto")
+        waitForText("Auto isn't available here, so Claude is in Manual")
+        assertEquals(listOf("acceptEdits", "auto"), agent.chat.modes)
+    }
+
+    @Test
+    fun pickAPermissionModeWhileSpeaking() {
+        pairAndOpen()
+        switchToInApp()
+        tap("chat-speak")
+        waitForTag("speak-mode")
+        press("speak-mode")
+        waitForTag("mode-option-plan")
+        press("mode-option-plan")
+        waitUntil(10_000) { agent.chat.modes.toList() == listOf("plan") }
+        waitUntil(10_000) {
+            compose.onAllNodes(hasTestTag("speak-mode") and hasContentDescription("Permission mode: Plan"))
+                .fetchSemanticsNodes().isNotEmpty()
+        }
+    }
+
+    /** An agent before 1.3.0 can't take a mode: no picker. */
+    @Test
+    fun noModePickerOnAnOlderAgent() {
+        agent.hasPermissionMode = false
+        pairAndOpen()
+        switchToInApp()
+        waitForTag("chat-input")
+        assertTrue(compose.onAllNodes(hasTestTag("chat-mode"), useUnmergedTree = true).fetchSemanticsNodes().isEmpty())
     }
 }

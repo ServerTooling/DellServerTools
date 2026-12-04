@@ -39,7 +39,8 @@ claude-rc devices list | revoke NAME   # paired phones; revoke a lost one
 `start` is safe to run over and over: it never starts a second session for a folder, leaves a healthy or waiting one
 alone, and restarts a dead or disconnected one, reattaching to the same Remote Control session when it can.
 Permission mode, model and effort are chosen per session in the Claude app; from a shell you can still start in a
-given mode with `CLAUDE_RC_MODE=auto claude-rc start DIR`.
+given mode with `CLAUDE_RC_MODE=auto claude-rc start DIR`. In-app chats have their own permission mode (Manual, Accept
+edits, Plan or Auto), picked per chat in the phone app; nothing that skips permission checks is offered.
 
 ## Updates
 

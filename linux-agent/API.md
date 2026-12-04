@@ -126,7 +126,8 @@ One per subfolder of `~/repos` (or each `RC_WEB_ROOTS` entry), hidden folders ex
 
 `{"model": "claude-sonnet-5-5", "effort": "high"}`: what new sessions get from
 `~/.claude/settings.json` (`"Claude's default"` / `"default"` when unset). Informational only;
-the app never sets permission mode, model or effort.
+the app never sets model or effort. In-app chats have a permission mode the app picks (`chat/permission_mode`,
+below); Remote Control sessions keep whatever the Claude app sets.
 
 ## Endpoints
 
@@ -135,10 +136,11 @@ the app never sets permission mode, model or effort.
 ```json
 {"agentVersion": "1.2.0", "apiVersion": 1, "hostname": "mypc",
  "defaults": {"model": "Claude's default", "effort": "default"}, "user": "Me",
- "features": ["chat"], "capabilities": {"ffmpeg": true, "whisper": false}}
+ "features": ["chat", "permission_mode"], "capabilities": {"ffmpeg": true, "whisper": false}}
 ```
 
-`features` (1.2.0+) lists optional parts of the API; a client hides in-app chat unless it holds `chat`.
+`features` (1.2.0+) lists optional parts of the API; a client hides in-app chat unless it holds `chat`, and the
+chat's permission mode picker unless it holds `permission_mode` (1.3.0+).
 `capabilities`: what the PC adds to audio/video attachments (`ffmpeg`: frames and 16 kHz audio; `whisper`:
 a transcript, when `whisper-cli`/`whisper-cpp` and `WHISPER_MODEL` exist).
 
@@ -262,8 +264,9 @@ A folder runs either Remote Control (`mode: rc`, the Claude apps drive it) or in
 app chats with Claude Code directly), never both. In-app, the agent runs a headless Claude Code
 (`claude -p`, stream-json) per chat in its own process (`rc-web/chat_runner.py`, in a systemd user scope), so a
 chat keeps going while the agent restarts or updates, and its history lives on the PC
-(`~/.cache/claude-rc/chats/<id>/`). Claude's permission questions come to the app (Allow once / Deny); permission
-mode, model and effort stay whatever the user's Claude settings say.
+(`~/.cache/claude-rc/chats/<id>/`). Claude's permission questions come to the app (Allow once / Deny). Each chat
+has a permission mode the app picks (1.3.0+, like the Claude app's mode sheet); model and effort stay whatever the
+user's Claude settings say.
 
 ### `POST /api/v1/mode`
 
@@ -285,12 +288,13 @@ Response **200**: `{"code": <claude-rc exit code>, "output": "…", "status": <f
 
 ```json
 {"id": "0123456789abcdef", "folder": "myproject", "title": "first words of the first message",
- "created": 1700000000, "updated": 1700000100, "continued": true, "running": true, "busy": false}
+ "created": 1700000000, "updated": 1700000100, "continued": true, "permissionMode": "default",
+ "running": true, "busy": false}
 ```
 
 `continued`: it carries on a conversation that existed before (e.g. the Remote Control one). `running`: its
 runner is up (it sleeps after 20 idle minutes and wakes with the next message, same conversation). `busy`:
-Claude is working on a turn.
+Claude is working on a turn. `permissionMode` (1.3.0+): the mode Claude is in, see `chat/permission_mode`.
 
 ### `POST /api/v1/chat/start`
 
@@ -343,6 +347,7 @@ Every event has `seq`, `t` (Unix time, fractional) and `type`:
 | `file` | `fileId`, `name`, `size`, `mime`, `caption` | Claude shared a file; download with `GET /api/v1/file` |
 | `turn_end` | `ok`, `interrupted`, `error`? | Claude finished (or was stopped, or failed) |
 | `status` | `state`: `ready`, `starting`, `idle`, `asleep`, `stopped` | the runner or Claude started or stopped |
+| `mode` | `mode`, `requested`? | the permission mode changed (1.3.0+): picked in the app, or by Claude (leaving plan mode); `requested` when Claude is in another mode than asked (e.g. `auto` isn't available, so `default`) |
 
 Unknown types and fields: ignore. History is kept until the chat is deleted.
 
@@ -356,6 +361,23 @@ removes the chat and its files from the PC. **200** `{"ok": true}`.
 
 `{"chat": "<id>", "id": "<permission id>", "allow": true}`: Allow once (`true`) or Deny. The first answer wins
 (from any phone); later ones get **409** `already_answered`.
+
+### `POST /api/v1/chat/permission_mode` (1.3.0+, feature `permission_mode`)
+
+`{"chat": "<id>", "mode": "acceptEdits"}` sets the chat's permission mode, the four the Claude app offers:
+
+| `mode` | Claude app | Means |
+| --- | --- | --- |
+| `default` | Manual | ask before making changes |
+| `acceptEdits` | Accept edits | file edits go through without asking |
+| `plan` | Plan | make a plan before changing anything |
+| `auto` | Auto | Claude decides what needs asking (needs an account and model that offer it) |
+
+Nothing else is accepted (**400** `bad_request`): never `bypassPermissions` or `dontAsk`, which skip the checks.
+A running Claude switches at once (stream-json `set_permission_mode`), even mid-turn; one that can't is restarted
+in the new mode once its turn ends, resuming the conversation. A stopped one starts in it with the next message.
+The change shows as a `mode` event. **200** `{"ok": true, "mode": "acceptEdits"}`, **409** `not_in_app`,
+**429** `too_many_chats`, **503** `runner_failed`.
 
 ### `POST /api/v1/upload?chat=<id>&upload=<uploadId>&name=<name>&offset=<n>&total=<bytes>`
 

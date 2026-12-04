@@ -108,6 +108,11 @@ def result(sid, ok=True, text=""):
 def main():
     log("argv", sys.argv[1:])
     sid = arg("--session-id") or arg("--resume") or str(uuid.uuid4())
+    # Like Claude Code: Auto may not be available for the account (then it starts in default), and an older
+    # Claude Code can't change the mode while it runs.
+    no_auto = bool(os.environ.get("FAKE_CLAUDE_NO_AUTO"))
+    mode_of = lambda m: "default" if (m == "auto" and no_auto) else m
+    mode = mode_of(arg("--permission-mode") or "default")
     mcp_config = arg("--mcp-config")
     replies = {}
     if os.environ.get("FAKE_CLAUDE_REPLIES"):
@@ -122,8 +127,20 @@ def main():
             msg = json.loads(line)
             log("stdin", msg)
             if msg.get("type") == "control_request":
-                if msg["request"].get("subtype") == "interrupt":
+                sub = msg["request"].get("subtype")
+                if sub == "interrupt":
                     interrupt.set()
+                if sub == "set_permission_mode":
+                    if os.environ.get("FAKE_CLAUDE_NO_MODE_CONTROL"):
+                        emit({"type": "control_response", "response": {
+                            "subtype": "error", "request_id": msg.get("request_id"), "error": "unsupported"}})
+                        continue
+                    new = mode_of(msg["request"].get("mode"))
+                    emit({"type": "control_response", "response": {
+                        "subtype": "success", "request_id": msg.get("request_id"), "response": {"mode": new}}})
+                    emit({"type": "system", "subtype": "status", "status": None, "permissionMode": new,
+                          "session_id": sid})
+                    continue
                 emit({"type": "control_response",
                       "response": {"subtype": "success", "request_id": msg.get("request_id")}})
                 continue
@@ -144,7 +161,8 @@ def main():
         if msg is None:
             return 0
         if first:
-            emit({"type": "system", "subtype": "init", "session_id": sid, "cwd": os.getcwd(), "tools": []})
+            emit({"type": "system", "subtype": "init", "session_id": sid, "cwd": os.getcwd(), "tools": [],
+                  "permissionMode": mode})
             first = False
         interrupt.clear()
         text, images = user_text(msg["message"]["content"])

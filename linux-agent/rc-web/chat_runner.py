@@ -7,13 +7,15 @@ agent restarts or updates. The runner:
     agent reads to answer long polls; history therefore survives the phone, the agent and the runner going away;
   * writes the reply being typed right now to partial.json (replaced, never appended);
   * takes commands on a unix socket (`sock`, mode 600) as one JSON line in, one JSON line out:
-      send {id, text, voice, files}   interrupt   permission {id, allow}   stop   ping
+      send {id, text, voice, files}   interrupt   permission {id, allow}   mode {mode}   stop   ping
     and, from chat_mcp.py (the MCP server Claude starts): ask {tool, input}, share {path, caption};
   * starts Claude when a message arrives and resumes the same conversation (--resume) after Claude or the runner
     exited; exits by itself after CHAT_IDLE_SECONDS without work.
 
 Nothing from a request reaches a shell: Claude gets the message on stdin as JSON, and every process is started
-with an argv list. Permission mode, model and effort are never set here: the user's Claude settings own them.
+with an argv list. The chat's permission mode is one of PERMISSION_MODES, chosen per chat in the app like the Claude
+app's mode picker; anything that skips permission checks (bypassPermissions, dontAsk) is never set. Model and effort
+are never set here: the user's Claude settings own them.
 
 Usage: chat_runner.py CHAT_DIR      (CHAT_DIR holds meta.json, written by chat.py)
 """
@@ -40,6 +42,10 @@ MAX_INLINE_IMAGE = 3_750_000          # the API's per-image limit, before base64
 INLINE_IMAGE_TYPES = {"image/png", "image/jpeg", "image/gif", "image/webp"}
 PARTIAL_EVERY = 0.15
 PREPROCESS_TIMEOUT = 600
+
+# The modes a chat can be in, as the Claude app offers them: Manual (ask before changes), Accept edits, Plan, Auto
+# (Claude decides). Never bypassPermissions or dontAsk: those skip the checks altogether.
+PERMISSION_MODES = ("default", "acceptEdits", "plan", "auto")
 
 # Every user message starts with one of these lines, so Claude follows the mode the user is in *now*: a chat can
 # switch between speaking and typing at any message (the system prompt is fixed when Claude starts).
@@ -149,11 +155,30 @@ class Runner:
         self.queue_cv = threading.Condition(self.lock)
         self.stopping = False
         self.partial = {"text": "", "n": 0, "written": 0.0}
+        self.mode_requests = {}     # control request id -> the mode asked of a running Claude
+        self.restart_for_mode = False
 
     # ------------------------------------------------------------------ meta
 
     def save_meta(self):
         write_atomic(self.meta_path, json.dumps(self.meta, indent=1))
+
+    def mode(self):
+        m = self.meta.get("permissionMode")
+        return m if m in PERMISSION_MODES else "default"
+
+    def apply_mode(self, mode, requested=None):
+        """Records the mode Claude is in now; logs a `mode` event when it changed (with what was asked, if Claude
+        is in another one, e.g. auto isn't available for this account and it started in default)."""
+        if mode not in PERMISSION_MODES:
+            return
+        with self.lock:
+            if mode == self.mode() and (requested is None or requested == mode):
+                return
+            self.meta["permissionMode"] = mode
+            self.save_meta()
+        fields = {"requested": requested} if requested and requested != mode else {}
+        self.log.append("mode", mode=mode, **fields)
 
     # ------------------------------------------------------------------ Claude
 
@@ -166,7 +191,7 @@ class Runner:
              "--include-partial-messages", "--mcp-config", self.mcp_config(),
              "--permission-prompt-tool", "mcp__claude_rc__approve",
              "--allowedTools", "mcp__claude_rc__share_file",
-             "--append-system-prompt", SYSTEM_PROMPT]
+             "--append-system-prompt", SYSTEM_PROMPT, "--permission-mode", self.mode()]
         sid = self.meta["sessionId"]
         a += ["--resume", sid] if self.meta.get("started") else ["--session-id", sid]
         return a
@@ -212,6 +237,14 @@ class Runner:
                 if not self.meta.get("started"):
                     self.meta["started"] = True
                     self.save_meta()
+                asked = self.mode()
+            self.apply_mode(msg.get("permissionMode"), requested=asked)
+            return
+        if t == "system" and msg.get("subtype") == "status" and msg.get("permissionMode"):
+            self.apply_mode(msg["permissionMode"])  # changed by us, or by Claude (leaving plan mode)
+            return
+        if t == "control_response":
+            self.on_control_response(msg.get("response") or {})
             return
         if msg.get("parent_tool_use_id"):
             return  # a subagent's own messages: its Task tool line already shows it
@@ -254,6 +287,48 @@ class Runner:
             if not ok and not interrupted:
                 fields["error"] = str(msg.get("result") or msg.get("subtype") or "error")[:500]
             self.log.append("turn_end", **fields)
+            self.restart_if_idle()
+
+    def on_control_response(self, r):
+        with self.lock:
+            mode = self.mode_requests.pop(r.get("request_id"), None)
+        if mode is None:
+            return
+        if r.get("subtype") == "success":
+            self.apply_mode((r.get("response") or {}).get("mode") or mode)
+            return
+        # A Claude Code that can't change the mode while it runs: restart it in the new mode once it's idle; the
+        # next message resumes the same conversation.
+        self.apply_mode(mode)
+        with self.lock:
+            self.restart_for_mode = True
+        self.restart_if_idle()
+
+    def restart_if_idle(self):
+        with self.lock:
+            if not self.restart_for_mode or self.pending or self.asks:
+                return
+            self.restart_for_mode = False
+            proc = self.proc
+        if proc and proc.poll() is None:
+            terminate(proc)
+
+    def set_mode(self, req):
+        mode = req.get("mode")
+        if mode not in PERMISSION_MODES:
+            return {"ok": False, "code": "bad_mode", "error": "mode: one of " + ", ".join(PERMISSION_MODES)}
+        with self.lock:
+            running = bool(self.proc and self.proc.poll() is None)
+            rid = uuid.uuid4().hex
+            if running:
+                self.mode_requests[rid] = mode
+        if running and self.write_claude({"type": "control_request", "request_id": rid,
+                                          "request": {"subtype": "set_permission_mode", "mode": mode}}):
+            return {"ok": True, "mode": mode}
+        with self.lock:
+            self.mode_requests.pop(rid, None)
+        self.apply_mode(mode)  # Claude isn't running: it starts in this mode with the next message
+        return {"ok": True, "mode": mode}
 
     def on_claude_exit(self, proc):
         self.clear_partial()
@@ -469,6 +544,8 @@ class Runner:
             return self.interrupt()
         if op == "permission":
             return self.answer(req)
+        if op == "mode":
+            return self.set_mode(req)
         if op == "ask":
             return self.ask(req, conn)
         if op == "share":
