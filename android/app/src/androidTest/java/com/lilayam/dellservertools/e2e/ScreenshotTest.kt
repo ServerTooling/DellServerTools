@@ -20,8 +20,12 @@ import com.lilayam.dellservertools.testing.FakeClaudeHost
 import com.lilayam.dellservertools.testing.ScriptedSpeech
 import com.lilayam.dellservertools.ui.ClaudeChatViewModel
 import java.io.File
+import android.Manifest
+import android.os.Build
+import androidx.test.rule.GrantPermissionRule
 import org.junit.After
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 
@@ -35,6 +39,13 @@ import org.junit.runner.RunWith
 class ScreenshotTest : ProxmoxE2ETestBase() {
     private lateinit var agent: FakeClaudeHost
     private val theme = InstrumentationRegistry.getArguments().getString("theme") ?: "light"
+
+    /** Speak mode asks for the mic (and notifications); a system dialog would hide the app from the test. */
+    @get:Rule
+    val permissions: GrantPermissionRule = GrantPermissionRule.grant(
+        *listOfNotNull(Manifest.permission.RECORD_AUDIO, Manifest.permission.POST_NOTIFICATIONS.takeIf { Build.VERSION.SDK_INT >= 33 })
+            .toTypedArray(),
+    )
 
     @Before
     fun startAgent() {
