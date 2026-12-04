@@ -78,12 +78,30 @@ def allowed_logins():
     return allowed
 
 
+def linked_worktree(path):
+    """True if `path` is a linked git worktree (`git worktree add`): its `.git` is a file pointing into
+    another repository's `.git/worktrees/` (or a bare `repo.git/worktrees/`). Submodules (`.git/modules/`) and
+    normal repositories are not. Reads one line, no git subprocess: this runs for every folder on every list."""
+    try:
+        with open(Path(path) / ".git", encoding="utf-8", errors="replace") as f:
+            line = f.readline(4096)
+    except OSError:  # no .git, or a .git directory (a normal repository)
+        return False
+    if not line.startswith("gitdir:"):
+        return False
+    gitdir = Path(path) / line[len("gitdir:"):].strip()  # an absolute gitdir replaces the folder part
+    return gitdir.parent.name == "worktrees" and gitdir.parent.parent.name != "modules"
+
+
 def folders():
+    """{name: path} of the project folders: every non-hidden subfolder of each root, except linked worktrees
+    (the repository they belong to lists them, with sizes, in GET stats) unless marked to start at boot, so
+    the app still shows one it would otherwise start out of sight."""
     out = {}
     for root in ROOTS:
         if root.is_dir():
             for p in sorted(root.iterdir()):
-                if p.is_dir() and not p.name.startswith("."):
+                if p.is_dir() and not p.name.startswith(".") and (not linked_worktree(p) or autostart_on(p)):
                     out[p.name] = p
     return out
 
