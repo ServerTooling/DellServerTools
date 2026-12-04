@@ -151,7 +151,7 @@ class ScreenshotTest : ProxmoxE2ETestBase() {
             compose.onNodeWithTag("chat-speak").performClick()
             waitForTag("speak-panel")
             shot("12-speak-idle")
-            compose.onNodeWithTag("speak-mic").performTouchInput { click() }
+            compose.onNodeWithTag("speak-mic", useUnmergedTree = true).performTouchInput { click() }
             waitUntil { speech.input.listening }
             shot("13-speak-listening")
             agent.chat.replies += "<spoken>Yes, I can hear you. The build passed on the last run.</spoken> Details on screen."

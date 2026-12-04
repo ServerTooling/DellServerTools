@@ -66,7 +66,8 @@ class ClaudeChatE2ETest : E2ETest() {
         type("field-pair-code", "123456")
         tap("save")
         waitForText("Linux · Claude · 127.0.0.1:${agent.port}")
-        compose.onNodeWithText("Workstation").performClick()
+        // Its own card: another test's PC can still be on the list.
+        compose.onNodeWithText("Linux · Claude · 127.0.0.1:${agent.port}").performClick()
         waitForText("Claude · Linux PC")
     }
 
@@ -97,7 +98,7 @@ class ClaudeChatE2ETest : E2ETest() {
         // A permission question: allowed once from its card.
         send("needs permission")
         waitForTag("permission-allow")
-        compose.onNodeWithText("Bash: npm test", substring = true).assertExists()
+        compose.onNodeWithText("npm test").assertExists()  // the command, without the tool name
         tap("permission-allow")
         waitForText("npm test: 12 passed.")
         assertTrue(agent.chat.answers.single().endsWith(" allow"))
@@ -127,7 +128,7 @@ class ClaudeChatE2ETest : E2ETest() {
         waitForTag("speak-panel")
 
         // Hands-free: tap the mic, the user speaks, the words go to Claude exactly, the spoken part is said.
-        compose.onNodeWithTag("speak-mic").performTouchInput { click() }
+        compose.onNodeWithTag("speak-mic", useUnmergedTree = true).performTouchInput { click() }
         waitUntil { speech.input.listening }
         speech.input.say("Hi, hello, can you hear me?")
         waitUntil { speech.output.spoken.isNotEmpty() }
