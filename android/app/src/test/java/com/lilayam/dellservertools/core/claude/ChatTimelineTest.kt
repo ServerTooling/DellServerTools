@@ -19,8 +19,45 @@ class ChatTimelineTest {
         assertNull(SpokenText.extract("<spoken> </spoken>"))
         assertEquals("You said: hi", SpokenText.details("<spoken>Yes.</spoken> You said: hi"))
         assertEquals("Yes. You said: hi", SpokenText.display("<spoken>Yes.</spoken> You said: hi"))
-        val long = SpokenText.forSpeech(listOf("<spoken>" + "word ".repeat(100) + "</spoken>"))
-        assertTrue(long.length <= SpokenText.MAX_CHARS + 1 && long.endsWith("…"), long)
+        // 500 chars, one sentence: under the spoken cap, so spoken whole.
+        val words = "word ".repeat(100).trim()
+        assertEquals(words, SpokenText.forSpeech(listOf("<spoken>$words</spoken>")))
+    }
+
+    @Test
+    fun `a two-sentence spoken part of about 420 chars is spoken whole`() {
+        val first = "I moved the build cache onto the faster disk and reran the whole suite, which now finishes " +
+            "in about four minutes instead of eleven, and nothing else in the pipeline needed to change for that."
+        val second = "The one failure left is the flaky upload test, which times out on the slow mirror; I would " +
+            "like to retry it twice on the other mirror before we treat it as a real bug, so tell me if that " +
+            "plan is alright with you."
+        val spoken = "$first $second"
+        assertTrue(spoken.length in 400..450, "length ${spoken.length}")
+        assertEquals(spoken, SpokenText.forSpeech(listOf("<spoken>$spoken</spoken> Details follow.")))
+    }
+
+    @Test
+    fun `an over-cap spoken part is cut at a sentence end, without an ellipsis`() {
+        val sentence = "This sentence is padding to push the spoken part well past its safety cap of characters. "
+        val spoken = sentence.repeat(15).trim()
+        assertTrue(spoken.length > SpokenText.MAX_SPOKEN_CHARS)
+        val said = SpokenText.forSpeech(listOf("<spoken>$spoken</spoken>"))
+        assertTrue(said.length <= SpokenText.MAX_SPOKEN_CHARS, "length ${said.length}")
+        assertTrue(said.endsWith("characters."), said)
+        assertFalse(said.endsWith("…"), said)
+        assertTrue(spoken.startsWith(said))
+    }
+
+    @Test
+    fun `a single giant spoken sentence still gets a word cut with an ellipsis`() {
+        val said = SpokenText.forSpeech(listOf("<spoken>" + "word ".repeat(300) + "</spoken>"))
+        assertTrue(said.length <= SpokenText.MAX_SPOKEN_CHARS + 1 && said.endsWith("word…"), said)
+    }
+
+    @Test
+    fun `the untagged fallback stays capped at the short limit`() {
+        val said = SpokenText.forSpeech(listOf("word ".repeat(100)))
+        assertTrue(said.length <= SpokenText.MAX_CHARS + 1 && said.endsWith("…"), said)
     }
 
     @Test
