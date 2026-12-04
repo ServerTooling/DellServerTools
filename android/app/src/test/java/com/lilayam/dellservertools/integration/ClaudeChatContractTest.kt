@@ -176,4 +176,25 @@ class ClaudeChatContractTest {
         assertEquals(first, c.startChat("myproject", ChatTarget.Session(mine.session)).id)
         assertTrue(c.sessions("myproject").any { it.session == mine.session })
     }
+
+    @Test
+    fun `reactions on the real agent - 👍 answers Claude with the quoted message, a heart waits for the next message`() {
+        val c = agent.client
+        val id = chat()
+        assertTrue(c.info().hasReactions)
+        c.sendMessage(id, "msg-react-1", "should I deploy", voice = false)
+        waitFor("the reply") { c.events(id, 0, 0).events.any { it is ChatEvent.TurnEnd } }
+        val reply = c.events(id, 0, 0).events.filterIsInstance<ChatEvent.Assistant>().single()
+        assertTrue(c.react(id, reply.seq, "👍"))
+        waitFor("the answer turn") { c.events(id, 0, 0).events.count { it is ChatEvent.TurnEnd } == 2 }
+        val answer = c.events(id, 0, 0).events.filterIsInstance<ChatEvent.User>().last()
+        assertEquals("👍", answer.emoji)
+        assertEquals("[Reaction] 👍 on your message: \"You said: should I deploy\"" to false, agent.claudeHeard().last())
+
+        val second = c.events(id, 0, 0).events.filterIsInstance<ChatEvent.Assistant>().last()
+        assertEquals(false, c.react(id, second.seq, "❤️"))
+        c.sendMessage(id, "msg-react-2", "next", voice = false)
+        waitFor("the third turn") { c.events(id, 0, 0).events.count { it is ChatEvent.TurnEnd } == 3 }
+        assertTrue(agent.claudeHeard().last().first.startsWith("[Reactions since your last turn: ❤️ on "))
+    }
 }

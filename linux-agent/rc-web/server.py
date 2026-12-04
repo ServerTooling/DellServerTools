@@ -196,7 +196,8 @@ def claude_defaults():
 def agent_info(user=None):
     return {"agentVersion": agent_update.installed_version(), "apiVersion": API_VERSION,
             "hostname": socket.gethostname(), "defaults": claude_defaults(), "user": user,
-            "features": ["chat", "permission_mode", "sessions", "move_to_remote_control"], "capabilities": chat_runner.capabilities()}
+            "features": ["chat", "permission_mode", "sessions", "move_to_remote_control", "reactions"],
+            "capabilities": chat_runner.capabilities()}
 
 
 DISK_SIZES = stats.DiskSizes()
@@ -492,6 +493,8 @@ def chat_post(path, req):
         return 200, chat.interrupt(cid)
     if sub == "permission":
         return 200, chat.answer_permission(cid, req)
+    if sub == "react":
+        return 200, chat.react(cid, req, ENV)
     if sub == "permission_mode":
         return 200, chat.set_permission_mode(cid, req, ENV)
     if sub == "stop":

@@ -80,6 +80,9 @@ data class ClaudeHostInfo(
 
     /** A session can be moved to Remote Control (agent 1.5.0+, `sessions/remote_control`). */
     val hasMoveToRemoteControl: Boolean get() = "move_to_remote_control" in features
+
+    /** Claude's messages take emoji reactions (agent 1.6.0+, `chat/react`). */
+    val hasReactions: Boolean get() = "reactions" in features
 }
 
 data class ClaudeFolders(val folders: List<ClaudeFolder>, val defaults: ClaudeDefaults, val user: String?)
@@ -223,6 +226,15 @@ class ClaudeHostClient(
     /** Allow once ([allow]) or Deny; [ClaudeApiException] `already_answered` if someone was first. */
     fun answerPermission(chat: String, id: String, allow: Boolean) {
         request("POST", "/api/v1/chat/permission", JSONObject().put("chat", chat).put("id", id).put("allow", allow))
+    }
+
+    /**
+     * Reacts to Claude's message [seq] (an `assistant` event) with [emoji], one of [Reactions.ALL], replacing any
+     * reaction before; null removes it. Returns whether it went to Claude as an answer (a turn).
+     */
+    fun react(chat: String, seq: Long, emoji: String?): Boolean {
+        val body = JSONObject().put("chat", chat).put("seq", seq).put("emoji", emoji ?: JSONObject.NULL)
+        return JSONObject(request("POST", "/api/v1/chat/react", body)).optBoolean("answer")
     }
 
     fun stopChat(chat: String) {

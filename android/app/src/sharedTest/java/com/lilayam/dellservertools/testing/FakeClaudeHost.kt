@@ -67,6 +67,10 @@ class FakeClaudeHost : Closeable {
     @Volatile
     var hasMoveToRemoteControl = false
 
+    /** With [hasChat]: an agent 1.6.0+ whose chats take emoji reactions (`reactions`, `chat/react`). */
+    @Volatile
+    var hasReactions = false
+
     private data class Folder(
         var health: String,
         var autostart: Boolean,
@@ -287,6 +291,7 @@ class FakeClaudeHost : Closeable {
                     chat.setMode(req.optString("chat"), req.optString("mode"))
                     json(200, JSONObject().put("ok", true).put("mode", req.optString("mode")))
                 }
+                route == "/api/v1/chat/react" && method == "POST" && hasReactions -> json(200, chat.react(req))
                 route == "/api/v1/chat/permission" && method == "POST" -> {
                     chat.answer(req.optString("chat"), req.optString("id"), req.optBoolean("allow"))
                     ok()
@@ -372,7 +377,8 @@ class FakeClaudeHost : Closeable {
         .put("defaults", defaults()).put("user", "Me").apply {
             if (hasChat) {
                 put("features", JSONArray(listOfNotNull("chat", "permission_mode".takeIf { hasPermissionMode },
-                    "sessions".takeIf { hasSessions }, "move_to_remote_control".takeIf { hasMoveToRemoteControl })))
+                    "sessions".takeIf { hasSessions }, "move_to_remote_control".takeIf { hasMoveToRemoteControl },
+                    "reactions".takeIf { hasReactions })))
                 put("capabilities", JSONObject().put("ffmpeg", false).put("whisper", false))
             }
         }

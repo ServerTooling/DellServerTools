@@ -306,4 +306,34 @@ class ClaudeChatIntegrationTest {
         val refused = assertThrows<ClaudeApiException> { client.moveToRemoteControl("myproject", empty.session!!) }
         assertEquals("empty_session", refused.code)
     }
+
+    @Test
+    fun `reactions - 👍 on the latest reply answers Claude, others stay silent, replace, remove and refusals`() {
+        agent.hasReactions = true
+        assertTrue(client.info().hasReactions)
+        val id = inApp()
+        client.sendMessage(id, "msg-react-1", "should I deploy", voice = false)
+        waitFor("the reply") { client.events(id, 0, 0).events.any { it is ChatEvent.TurnEnd } }
+        val reply = client.events(id, 0, 0).events.filterIsInstance<ChatEvent.Assistant>().single()
+
+        assertFalse(client.react(id, reply.seq, "❤️"), "a heart never starts a turn")
+        assertTrue(client.react(id, reply.seq, "👍"), "👍 on the latest reply answers it")
+        waitFor("the answer turn") { client.events(id, 0, 0).events.count { it is ChatEvent.TurnEnd } == 2 }
+        val evs = client.events(id, 0, 0).events
+        val answer = evs.filterIsInstance<ChatEvent.User>().last()
+        assertEquals(Triple("👍", reply.seq, false), Triple(answer.emoji, answer.target, answer.voice))
+        assertEquals("[Reaction] 👍 on your message: \"You said: should I deploy\"", agent.chat.sent.last().text)
+        assertEquals(listOf("❤️", "👍"), evs.filterIsInstance<ChatEvent.Reaction>().map { it.emoji })
+
+        // Now an older reply: 👍 is silent; removing it is a null emoji.
+        assertFalse(client.react(id, reply.seq, "👎"))
+        client.react(id, reply.seq, null)
+        assertEquals(listOf("${reply.seq} ❤️", "${reply.seq} 👍", "${reply.seq} 👎", "${reply.seq} none"), agent.chat.reactions)
+        assertEquals(2, client.events(id, 0, 0).events.count { it is ChatEvent.TurnEnd })
+
+        val user = evs.filterIsInstance<ChatEvent.User>().first()
+        assertEquals("unknown_message", assertThrows<ClaudeApiException> { client.react(id, user.seq, "👍") }.code)
+        assertEquals("bad_request", assertThrows<ClaudeApiException> { client.react(id, reply.seq, "🤡") }.code)
+        assertTrue(agent.refused.isEmpty(), agent.refused.toString())
+    }
 }
