@@ -172,6 +172,9 @@ class AndroidSpeechOut(context: Context) : SpeechOut {
         }
     }
 
+    /** Same voice as a reply; the reply's [speak] flushes it (QUEUE_FLUSH), so it never talks over one. */
+    override fun status(text: String, onDone: () -> Unit) = speak(text, onDone)
+
     override fun stop() {
         main.post {
             queued = null

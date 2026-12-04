@@ -58,7 +58,16 @@ VOICE_LINE = ("[Voice mode: the user is driving and hears your reply through tex
 TYPED_LINE = "[Typed mode: the user is reading on a phone screen. Answer normally; don't use <spoken> tags.]"
 SYSTEM_PROMPT = ("You are being used from the DellServerTools phone app. When you create or change a file the user "
                  "should open on the phone (a report, image, log, archive), call the share_file tool with its path. "
-                 "Each user message starts with a [Voice mode …] or [Typed mode …] line: follow the latest one.")
+                 "Each user message starts with a [Voice mode …] or [Typed mode …] line: follow the latest one. "
+                 # The user talks to this chat from a phone, often driving: a turn that codes for minutes leaves them
+                 # unanswered, and their next message waits behind it. Helpers do the work; this chat stays free.
+                 "Stay available to talk: answer every message within seconds. Do quick questions and short lookups "
+                 "yourself, but hand any task that needs more (coding, tests, builds, research, long reads) to a "
+                 "background agent (the Agent tool with run_in_background), tell the user in a sentence what you "
+                 "started, and end your turn. Don't wait for it or poll it: you are told when it finishes, and then "
+                 "you give the user the result. Run at most 3 background agents at once: when 3 are running, queue "
+                 "further work, tell the user it is queued, and start it when one finishes. While helpers work, "
+                 "answer new messages at once; when asked how things are going, check on them.")
 
 
 def clean_env():
@@ -246,6 +255,7 @@ class Runner:
         self.proc = None
         self.pending = 0            # messages handed to Claude whose turn hasn't ended
         self.interrupted = False
+        self.background = 0         # background agents/commands Claude has running; they wake it when they finish
         self.asks = {}
         self.last_activity = time.time()
         self.queue = []
@@ -351,6 +361,16 @@ class Runner:
         if t == "system" and msg.get("subtype") == "status" and msg.get("permissionMode"):
             self.apply_mode(msg["permissionMode"])  # changed by us, or by Claude (leaving plan mode)
             return
+        if t == "system" and msg.get("subtype") == "background_tasks_changed":
+            tasks = [x for x in msg.get("tasks") or [] if isinstance(x, dict)]
+            with self.lock:
+                changed = len(tasks) != self.background
+                self.background = len(tasks)
+                self.last_activity = time.time()
+            if changed:
+                self.log.append("background", count=len(tasks),
+                                tasks=[str(x.get("description") or "")[:120] for x in tasks if not x.get("parent_task_id")])
+            return
         if t == "control_response":
             self.on_control_response(msg.get("response") or {})
             return
@@ -384,14 +404,19 @@ class Runner:
             return
         if t == "result":
             self.clear_partial()
+            # A turn Claude started by itself when a background task finished: it answers no message of ours.
+            woke = (msg.get("origin") or {}).get("kind") == "task-notification"
             with self.lock:
-                interrupted = self.interrupted
-                self.pending = max(0, self.pending - 1)
-                if self.pending == 0:
-                    self.interrupted = False
+                interrupted = self.interrupted and not woke
+                if not woke:
+                    self.pending = max(0, self.pending - 1)
+                    if self.pending == 0:
+                        self.interrupted = False
                 self.last_activity = time.time()
             ok = not msg.get("is_error") and msg.get("subtype") == "success"
             fields = {"ok": ok and not interrupted, "interrupted": interrupted}
+            if woke:
+                fields["woke"] = True
             if not ok and not interrupted:
                 fields["error"] = str(msg.get("result") or msg.get("subtype") or "error")[:500]
             self.log.append("turn_end", **fields)
@@ -414,7 +439,7 @@ class Runner:
 
     def restart_if_idle(self):
         with self.lock:
-            if not self.restart_for_mode or self.pending or self.asks:
+            if not self.restart_for_mode or self.pending or self.asks or self.background:
                 return
             self.restart_for_mode = False
             proc = self.proc
@@ -681,7 +706,8 @@ class Runner:
         while True:
             time.sleep(min(5, max(1, IDLE_SECONDS / 4)))
             with self.lock:
-                idle = (self.pending == 0 and not self.asks and not self.queue
+                # Background work would die with Claude, and its result with it.
+                idle = (self.pending == 0 and not self.asks and not self.queue and not self.background
                         and time.time() - self.last_activity > IDLE_SECONDS)
             if idle:
                 self.stop("asleep")

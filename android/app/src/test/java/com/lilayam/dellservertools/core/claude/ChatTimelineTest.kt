@@ -136,4 +136,22 @@ class ChatTimelineTest {
         assertEquals(PermissionMode.MANUAL, v.mode)
         assertNull(ChatTimeline.build(listOf(user("a1b2c3d4", "go")), null, emptyList()).mode)
     }
+
+    @Test
+    fun `a turn Claude starts by itself shows its reply but closes none of the user's messages`() {
+        val woke = ChatEvent.TurnEnd(++seq, 0.0, true, false, null, woke = true)
+        val v = ChatTimeline.build(listOf(user("a1b2c3d4", "run the tests"), said("Started them in the background."),
+            end(), user("b2c3d4e5", "and the docs?"), said("The tests pass."), woke), null, emptyList())
+        assertTrue(v.busy)  // "and the docs?" is still waiting for its own reply
+        assertEquals("The tests pass.", (v.items.last() as ChatItem.Reply).text)
+    }
+
+    @Test
+    fun `woke is read from the turn_end event`() {
+        val e = ClaudeChatJson.event(org.json.JSONObject(
+            """{"seq": 3, "t": 1, "type": "turn_end", "ok": true, "interrupted": false, "woke": true}"""))
+        assertTrue((e as ChatEvent.TurnEnd).woke)
+        val plain = ClaudeChatJson.event(org.json.JSONObject("""{"seq": 4, "t": 1, "type": "turn_end", "ok": true}"""))
+        assertFalse((plain as ChatEvent.TurnEnd).woke)
+    }
 }

@@ -244,4 +244,75 @@ class VoiceControllerTest {
         speech.output.finish()  // a late "done" from the engine starts nothing
         assertEquals(1, speech.input.starts)
     }
+
+    @Test
+    fun `the phone says it heard the moment the words go to Claude`() {
+        voice.input(VoiceInput.MicPressed)
+        speech.input.say("run the tests")
+        assertEquals(listOf(VoiceStateMachine.SAY_HEARD), speech.output.statuses)
+        assertTrue(speech.output.spoken.isEmpty())  // a status line, not a reply
+    }
+
+    @Test
+    fun `while Claude works it says still working now and then, and stops once the reply comes`() {
+        val timers = mutableListOf<Pair<Long, () -> Unit>>()
+        voice = VoiceController(speech.input, speech.output, chat, timer = { ms, block -> timers += ms to block })
+        voice.input(VoiceInput.MicPressed)
+        speech.input.say("run the tests")
+        assertEquals(listOf(VoiceController.FIRST_UPDATE_MS), timers.map { it.first })
+        timers.last().second()
+        assertEquals("Still working.", speech.output.statuses.last())
+        assertEquals(VoiceController.UPDATE_EVERY_MS, timers.last().first)
+        voice.onEvents(listOf(user("msg1"), ChatEvent.Tool(++seq, 0.0, "t1", "Bash", "Bash: npm test")))
+        timers.last().second()
+        assertEquals("Still working, running a command.", speech.output.statuses.last())
+        val pending = timers.last().second
+        voice.onEvents(listOf(assistant("<spoken>All pass.</spoken>"), end()))
+        val said = speech.output.statuses.size
+        pending()  // a timer from before the reply: ignored
+        assertEquals(said, speech.output.statuses.size)
+        assertEquals(listOf("All pass."), speech.output.spoken)
+    }
+
+    @Test
+    fun `a status line being said stops before the mic opens`() {
+        val timers = mutableListOf<() -> Unit>()
+        voice = VoiceController(speech.input, speech.output, chat, timer = { _, block -> timers += block })
+        voice.input(VoiceInput.MicPressed)
+        speech.input.say("run the tests")
+        speech.output.finishStatus()
+        timers.last()()
+        assertEquals("Still working.", speech.output.statusSaying)
+        voice.input(VoiceInput.MicPressed)
+        assertEquals(VoicePhase.LISTENING, state().phase)
+        assertTrue(speech.echoRisks.isEmpty(), speech.echoRisks.toString())
+    }
+
+    @Test
+    fun `when handed-off work finishes, what Claude says by itself is spoken`() {
+        voice.input(VoiceInput.MicPressed)
+        speech.input.say("run the tests")
+        voice.onEvents(listOf(user("msg1"), assistant("<spoken>I started the tests in the background.</spoken>"), end()))
+        speech.output.finish()
+        assertEquals(VoicePhase.IDLE, state().phase)
+        voice.onEvents(listOf(assistant("<spoken>The tests finished: all pass.</spoken>"),
+            ChatEvent.TurnEnd(++seq, 0.0, true, false, null, woke = true)))
+        assertEquals("The tests finished: all pass.", speech.output.spoken.last())
+        speech.output.finish()
+        assertEquals(VoicePhase.IDLE, state().phase)
+    }
+
+    @Test
+    fun `a woke turn in between never takes the reply of a message still waiting`() {
+        voice.input(VoiceInput.MicPressed)
+        speech.input.say("and the docs?")
+        // Claude was busy reporting a background result when this message came in: that turn ends first.
+        voice.onEvents(listOf(user("msg1"), assistant("<spoken>The tests pass.</spoken>"),
+            ChatEvent.TurnEnd(++seq, 0.0, true, false, null, woke = true)))
+        assertEquals(listOf("The tests pass."), speech.output.spoken)
+        speech.output.finish()
+        assertEquals(VoicePhase.THINKING, state().phase)  // still waiting for the docs answer
+        voice.onEvents(listOf(assistant("<spoken>Docs done.</spoken>"), end()))
+        assertEquals(listOf("The tests pass.", "Docs done."), speech.output.spoken)
+    }
 }

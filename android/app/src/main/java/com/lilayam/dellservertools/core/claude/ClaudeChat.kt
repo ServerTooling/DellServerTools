@@ -120,8 +120,9 @@ sealed interface ChatEvent {
 
     data class FileShared(override val seq: Long, override val time: Double, val file: ChatFile, val caption: String) : ChatEvent
 
+    /** [woke]: a turn Claude started by itself when background work finished; it answers no [User] message. */
     data class TurnEnd(override val seq: Long, override val time: Double, val ok: Boolean, val interrupted: Boolean,
-                       val error: String?) : ChatEvent
+                       val error: String?, val woke: Boolean = false) : ChatEvent
 
     data class Status(override val seq: Long, override val time: Double, val state: String) : ChatEvent
 
@@ -195,7 +196,7 @@ object ClaudeChatJson {
                 o.optBoolean("auto"))
             "file" -> ChatEvent.FileShared(seq, t, file(o), o.optString("caption"))
             "turn_end" -> ChatEvent.TurnEnd(seq, t, o.optBoolean("ok"), o.optBoolean("interrupted"),
-                if (o.isNull("error")) null else o.optString("error").takeIf { it.isNotEmpty() })
+                if (o.isNull("error")) null else o.optString("error").takeIf { it.isNotEmpty() }, o.optBoolean("woke"))
             "status" -> ChatEvent.Status(seq, t, o.optString("state"))
             "mode" -> ChatEvent.ModeChanged(seq, t, o.optString("mode"),
                 if (o.isNull("requested")) null else o.optString("requested").takeIf { it.isNotEmpty() })

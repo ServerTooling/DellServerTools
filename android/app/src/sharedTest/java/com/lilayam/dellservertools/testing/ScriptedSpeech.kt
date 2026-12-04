@@ -46,6 +46,7 @@ class ScriptedSpeech(
         @Synchronized
         override fun start(listener: SpeechIn.Listener) {
             if (output.speaking) echoRisks += "listened while saying: ${output.current}"
+            output.statusSaying?.let { echoRisks += "listened while saying: $it" }
             starts++
             log += "listen"
             this.listener = listener
@@ -108,8 +109,35 @@ class ScriptedSpeech(
         val speaking: Boolean get() = current != null
         private var onDone: (() -> Unit)? = null
 
+        /** Status lines ("Got it.", "Still working."), kept apart from [spoken] and [log]: replies are what tests read. */
+        val statuses = CopyOnWriteArrayList<String>()
+
+        @Volatile
+        var statusSaying: String? = null
+            private set
+        private var statusDone: (() -> Unit)? = null
+
+        @Synchronized
+        override fun status(text: String, onDone: () -> Unit) {
+            statuses += text
+            statusSaying = text
+            statusDone = onDone
+            if (autoFinish) finishStatus()
+        }
+
+        /** The current status line ends. */
+        @Synchronized
+        fun finishStatus() {
+            val done = statusDone ?: return
+            statusDone = null
+            statusSaying = null
+            later(done)
+        }
+
         @Synchronized
         override fun speak(text: String, onDone: () -> Unit) {
+            statusSaying = null  // flushed, like Android's QUEUE_FLUSH
+            statusDone = null
             spoken += text
             log += "speak: $text"
             current = text
@@ -129,6 +157,8 @@ class ScriptedSpeech(
 
         @Synchronized
         override fun stop() {
+            statusSaying = null
+            statusDone = null
             if (current == null) return
             current = null
             onDone = null

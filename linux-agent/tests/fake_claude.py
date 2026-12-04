@@ -11,6 +11,8 @@ What it does with a user message (the text after the agent's mode line):
   * "share"       writes report.txt in the folder and calls share_file;
   * "slow"        streams for ~10 s, stopping early on an interrupt control_request;
   * "crash"       exits in the middle of the turn;
+  * "background"  starts a background task and ends the turn; ~1 s later (FAKE_CLAUDE_BG_SECONDS) the task finishes
+                  and Claude starts a turn by itself to report it, as Claude Code does for a task notification;
   * otherwise: in voice mode "<spoken>Yes, I can hear you.</spoken> You said: …", typed "You said: …".
 Every argv and stdin message goes to FAKE_CLAUDE_LOG (JSON lines), when set.
 """
@@ -105,6 +107,25 @@ def result(sid, ok=True, text=""):
           "result": text, "session_id": sid})
 
 
+def background_job(sid, voice):
+    """A background task: running, then done, then the turn Claude starts by itself to give its result."""
+    task = {"task_id": "a" + uuid.uuid4().hex[:16], "task_type": "local_agent", "description": "Run the tests"}
+    emit({"type": "system", "subtype": "background_tasks_changed", "tasks": [task], "session_id": sid})
+    time.sleep(float(os.environ.get("FAKE_CLAUDE_BG_SECONDS", "1")))
+    emit({"type": "system", "subtype": "task_notification", "task_id": task["task_id"], "status": "completed",
+          "summary": "All tests pass.", "session_id": sid})
+    emit({"type": "system", "subtype": "background_tasks_changed", "tasks": [], "session_id": sid})
+    with turn_lock:
+        emit({"type": "system", "subtype": "init", "session_id": sid, "cwd": os.getcwd(), "tools": []})
+        say = "The tests finished: all pass."
+        reply_text(f"<spoken>{say}</spoken>" if voice else say, sid)
+        emit({"type": "result", "subtype": "success", "is_error": False, "result": say, "session_id": sid,
+              "origin": {"kind": "task-notification", "producer": "session-task"}})
+
+
+turn_lock = threading.Lock()
+
+
 def main():
     log("argv", sys.argv[1:])
     sid = arg("--session-id") or arg("--resume") or str(uuid.uuid4())
@@ -153,13 +174,19 @@ def main():
 
     threading.Thread(target=read_stdin, daemon=True).start()
     first = True
+    held = False
     while True:
+        if held:  # the last turn is over
+            turn_lock.release()
+            held = False
         with cv:
             while not queue:
                 cv.wait()
             msg = queue.pop(0)
         if msg is None:
             return 0
+        turn_lock.acquire()  # one turn at a time, like Claude Code: a background task's turn waits for this one
+        held = True
         if first:
             emit({"type": "system", "subtype": "init", "session_id": sid, "cwd": os.getcwd(), "tools": [],
                   "permissionMode": mode})
@@ -205,6 +232,11 @@ def main():
             else:
                 reply_text("Done slowly.", sid)
                 result(sid, True, "Done slowly.")
+        elif "background" in said_first.lower():
+            say = "I started the tests in the background."
+            reply_text(f"<spoken>{say}</spoken>" if voice else say, sid)
+            threading.Thread(target=background_job, args=(sid, voice), daemon=True).start()
+            result(sid, True, say)
         elif "crash" in said_first.lower():
             emit({"type": "stream_event", "session_id": sid, "parent_tool_use_id": None,
                   "event": {"type": "content_block_start", "index": 0, "content_block": {"type": "text"}}})
