@@ -42,6 +42,7 @@ Run from `android/` (needs JDK 17 and Android SDK platform 35; `./gradlew` boots
 
 ```bash
 ./gradlew testDebugUnitTest                 # unit + integration + E2E (Robolectric) — what CI gates on
+./gradlew testDebugUnitTest -PtestForks=4   # override parallel test JVMs (default: cores/3, clamped 2..10)
 ./gradlew assembleDebug                     # APK: app/build/outputs/apk/debug/app-debug.apk
 ./gradlew connectedDebugAndroidTest         # E2E on a device/emulator (manual CI job only)
 ./gradlew testDebugUnitTest --tests 'com.lilayam.dellservertools.core.proxmox.LxcRequestTest'   # single test class
