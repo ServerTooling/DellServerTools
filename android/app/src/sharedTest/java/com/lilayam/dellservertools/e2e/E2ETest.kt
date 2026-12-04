@@ -84,6 +84,11 @@ abstract class E2ETest {
         s.moveToState(Lifecycle.State.RESUMED)
     }
 
+    /** Rebuilds the activity, as a rotation or a theme change does (view models survive, screens compose again). */
+    protected fun recreate() {
+        (scenario ?: error("launch() first")).recreate()
+    }
+
     protected fun launch(intent: Intent? = null) {
         closeScenario()
         scenario = if (intent == null) {

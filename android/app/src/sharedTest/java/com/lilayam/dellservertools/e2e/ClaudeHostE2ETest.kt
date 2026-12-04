@@ -169,6 +169,9 @@ class ClaudeHostE2ETest : E2ETest() {
         agent.staleInfoAfterUpdate = 2
         compose.onNodeWithTag("claude-update").performClick()
         waitUntil { agent.updates == 1 }
+        // The screen is rebuilt while the agent restarts (rotation, the app recreated): the update still finishes,
+        // instead of staying on "Restarting…" with the old version shown.
+        recreate()
         waitForText("Now running agent 1.1.0.", timeoutMs = 30_000)
         assertEquals(0, agent.staleInfoAfterUpdate)
         waitForText("Agent 1.1.0 · API v1")
