@@ -118,6 +118,22 @@ class ClaudeChatE2ETest : E2ETest() {
         assertEquals(1, agent.chat.interrupts)
     }
 
+    /**
+     * Waits for the speech engines, running the main looper each round. Speak mode hops back to the main thread from
+     * background threads, and under Robolectric only an idle pass runs those posts; a plain waitUntil never would.
+     */
+    private fun settleUntil(timeoutMs: Long = 20_000, condition: () -> Boolean) {
+        val end = System.currentTimeMillis() + timeoutMs
+        while (true) {
+            compose.waitForIdle()
+            if (condition()) return
+            if (System.currentTimeMillis() > end) {
+                throw AssertionError("still waiting; speech log=${speech.log}, mic starts=${speech.input.starts}")
+            }
+            Thread.sleep(20)
+        }
+    }
+
     @Test
     fun speakWithClaude() {
         pairAndOpen()
@@ -127,15 +143,9 @@ class ClaudeChatE2ETest : E2ETest() {
 
         // Hands-free: tap the mic, the user speaks, the words go to Claude exactly, the spoken part is said.
         compose.onNodeWithTag("speak-mic").performClick()
-        try {
-            waitUntil { speech.input.listening }
-        } catch (e: Throwable) {
-            // Say what the screen and the engines were doing, so a CI failure explains itself.
-            val panel = runCatching { compose.onNodeWithTag("speak-panel").fetchSemanticsNode().config.toString() }.getOrDefault("?")
-            throw AssertionError("mic never opened; speech log=${speech.log}, starts=${speech.input.starts}, panel=$panel", e)
-        }
+        settleUntil { speech.input.listening }
         speech.input.say("Hi, hello, can you hear me?")
-        waitUntil { speech.output.spoken.isNotEmpty() }
+        settleUntil { speech.output.spoken.isNotEmpty() }
         assertEquals("Hi, hello, can you hear me?", agent.chat.sent.single().text)
         assertTrue(agent.chat.sent.single().voice)
         assertEquals(listOf("Yes, I can hear you."), speech.output.spoken)
@@ -143,7 +153,7 @@ class ClaudeChatE2ETest : E2ETest() {
 
         // Cut in while Claude talks: the voice stops, the mic opens, never while it was talking.
         tap("speak-cut-in")
-        waitUntil { speech.input.listening }
+        settleUntil { speech.input.listening }
         assertTrue(speech.log.contains("stop"))
 
         // A permission question, asked out loud and answered with the big button.
@@ -151,7 +161,7 @@ class ClaudeChatE2ETest : E2ETest() {
         waitForTag("speak-yes")
         compose.onNodeWithTag("speak-question").assertTextContains("Allow it? Say yes or no.", substring = true)
         tap("speak-yes")
-        waitUntil { speech.output.spoken.lastOrNull() == "Done, all 12 tests pass." }
+        settleUntil { speech.output.spoken.lastOrNull() == "Done, all 12 tests pass." }
         assertTrue(speech.echoRisks.isEmpty())
 
         // Back to typing in the same chat: the spoken turns are there, with what was said out loud.
