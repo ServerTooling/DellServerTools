@@ -130,9 +130,19 @@ class ClaudeHostE2ETest : E2ETest() {
         waitIdle()
         compose.onNodeWithTag("autostart-myproject").assertIsOn()
 
-        // Log shows its output.
+        // Log shows its output, and a second tap folds it away again.
         tapInDeck("log-myproject")
         waitForText("line one\nline two")
+        compose.onNodeWithTag("log-myproject").assertTextEquals("HIDE LOG")
+        tapInDeck("log-myproject")
+        waitUntil { compose.onAllNodes(hasTestTag("output-myproject")).fetchSemanticsNodes().isEmpty() }
+        compose.onNodeWithTag("log-myproject").assertTextEquals("LOG")
+        // Another action's output replaces the log, so Log fetches it again rather than folding.
+        tapInDeck("log-myproject")
+        waitForText("line one\nline two")
+        tapInDeck("restart-myproject")
+        waitIdle()
+        compose.onNodeWithTag("log-myproject").assertTextEquals("LOG")
 
         // A waiting folder shows its terminal and the answer buttons.
         showInDeck("feed-waiting-one")
