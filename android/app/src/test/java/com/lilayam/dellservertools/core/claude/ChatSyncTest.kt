@@ -142,7 +142,7 @@ class ChatSyncTest {
     }
 
     @Test
-    fun `a chat that is just opening is connecting; reconnecting needs a failure, history or a waiting message`() {
+    fun `a chat that is just opening is connecting, and reconnecting needs a failure, history or a waiting message`() {
         assertFalse(ChatSyncState().reconnecting, "a chat that is just opening is connecting, not reconnecting")
         assertFalse(ChatSyncState(connected = true, error = null).reconnecting)
         assertTrue(ChatSyncState(error = "timeout").reconnecting)
