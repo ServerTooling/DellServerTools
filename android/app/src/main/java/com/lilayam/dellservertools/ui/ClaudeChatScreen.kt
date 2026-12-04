@@ -4,7 +4,6 @@ import android.Manifest
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -77,7 +76,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.lilayam.dellservertools.core.ServerProfile
@@ -120,20 +118,23 @@ fun ClaudeChatScreen(profile: ServerProfile, screen: Screen.ClaudeChat, vms: App
     // Leaving the screen ends speak mode (mic off, service stopped); the chat keeps running on the PC.
     DisposableEffect(Unit) { onDispose { vm.stopSpeaking() } }
 
+    // Speak mode starts only once the mic is allowed: the view model waits in needsMic, this asks, then answers it.
     val micPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { granted ->
-        if (granted[Manifest.permission.RECORD_AUDIO] == false) {
-            vms.servers.showMessage("Speak mode needs the microphone permission.")
-            vm.stopSpeaking()
-        }
+        vm.micAnswered(granted[Manifest.permission.RECORD_AUDIO] == true)
     }
-    LaunchedEffect(state.speaking) {
-        if (state.speaking && !hasMic(context)) {
-            val perms = buildList {
-                add(Manifest.permission.RECORD_AUDIO)
-                if (Build.VERSION.SDK_INT >= 33) add(Manifest.permission.POST_NOTIFICATIONS)
-            }
-            micPermission.launch(perms.toTypedArray())
+    LaunchedEffect(state.needsMic) {
+        if (!state.needsMic) return@LaunchedEffect
+        val fake = ClaudeChatViewModel.askMicForTests
+        if (fake != null) {
+            vm.micAnswered(fake())
+            return@LaunchedEffect
         }
+        val perms = buildList {
+            add(Manifest.permission.RECORD_AUDIO)
+            if (Build.VERSION.SDK_INT >= 33) add(Manifest.permission.POST_NOTIFICATIONS)
+        }
+        // No activity to show the dialog (it can't happen in the app, but never crash over it): stay in typing.
+        runCatching { micPermission.launch(perms.toTypedArray()) }.onFailure { vm.micAnswered(false) }
     }
 
     val c = Blueprint.colors
@@ -162,14 +163,11 @@ fun ClaudeChatScreen(profile: ServerProfile, screen: Screen.ClaudeChat, vms: App
         }
         when {
             state.chat == null -> Connecting(state, vm)
-            state.speaking -> SpeakPanel(screen.folder, state.host, state.voice, vm)
+            state.speaking -> SpeakPanel(screen.folder, state.host, state.voice, state.needsMic, vm)
             else -> ChatPanel(state, vm, context)
         }
     }
 }
-
-private fun hasMic(context: Context) =
-    ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
 
 // ---------------------------------------------------------------------- connecting
 
@@ -482,7 +480,7 @@ private fun Composer(state: ClaudeChatUiState, vm: ClaudeChatViewModel, busy: Bo
 // ---------------------------------------------------------------------- speak mode
 
 @Composable
-private fun SpeakPanel(folder: String, host: String, v: VoiceState, vm: ClaudeChatViewModel) {
+private fun SpeakPanel(folder: String, host: String, v: VoiceState, needsMic: Boolean, vm: ClaudeChatViewModel) {
     val c = Blueprint.colors
     val scope = rememberCoroutineScope()
     val word = when (v.phase) {
@@ -551,8 +549,13 @@ private fun SpeakPanel(folder: String, host: String, v: VoiceState, vm: ClaudeCh
             }
             VoicePhase.IDLE -> {
                 if (v.said.isNotBlank()) Text("“${v.said}”", color = c.muted, fontSize = 16.sp, modifier = Modifier.testTag("speak-said"))
-                Text("Hold the mic to talk, or tap it to keep it open.", color = c.muted, fontSize = 13.sp,
-                    modifier = Modifier.padding(top = 10.dp))
+                if (needsMic) {
+                    Text("Allow the microphone to talk with Claude.", color = c.muted, fontSize = 13.sp,
+                        modifier = Modifier.padding(top = 10.dp).testTag("speak-needs-mic"))
+                } else {
+                    Text("Hold the mic to talk, or tap it to keep it open.", color = c.muted, fontSize = 13.sp,
+                        modifier = Modifier.padding(top = 10.dp))
+                }
             }
         }
         v.error?.let { Text(it, color = c.badText, fontSize = 13.sp, modifier = Modifier.padding(top = 10.dp).testTag("speak-error")) }

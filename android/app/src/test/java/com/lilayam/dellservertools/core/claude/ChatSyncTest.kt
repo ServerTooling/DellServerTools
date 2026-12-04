@@ -1,7 +1,9 @@
 package com.lilayam.dellservertools.core.claude
 
 import java.io.IOException
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -18,8 +20,12 @@ class ChatSyncTest {
         var refuse: ClaudeApiException? = null
         var pageSize = 500
         val asked = mutableListOf<Long>()
+        val waits = mutableListOf<Int>()
+        var stopAfterPolls = Int.MAX_VALUE
 
         override fun events(chat: String, after: Long, waitSeconds: Int, seen: ChatPartial?): ChatEventsPage {
+            waits += waitSeconds
+            if (waits.size > stopAfterPolls) throw CancellationException("test over")
             if (down) throw IOException("no route")
             asked += after
             val fresh = events.filter { it.seq > after }
@@ -142,10 +148,49 @@ class ChatSyncTest {
     }
 
     @Test
-    fun `a chat that is just opening is connecting, and reconnecting needs a failure, history or a waiting message`() {
+    fun `reconnecting needs a failure, never just a first poll on its way`() {
         assertFalse(ChatSyncState().reconnecting, "a chat that is just opening is connecting, not reconnecting")
+        assertFalse(ChatSyncState(events = listOf(ChatEvent.Assistant(1, 0.0, "cached reply"))).reconnecting,
+            "a reopened chat showing its cached history isn't reconnecting")
+        assertFalse(ChatSyncState(outgoing = listOf(OutgoingMessage("m1", "hi", false, emptyList()))).reconnecting)
         assertFalse(ChatSyncState(connected = true, error = null).reconnecting)
         assertTrue(ChatSyncState(error = "timeout").reconnecting)
-        assertTrue(ChatSyncState(outgoing = listOf(OutgoingMessage("m1", "hi", false, emptyList()))).reconnecting)
+        assertTrue(ChatSyncState(unreachable = true).reconnecting)
+    }
+
+    @Test
+    fun `a failed send says reconnecting until the PC answers again`() = runBlocking {
+        val s = sync()
+        s.enqueue("hi", voice = false)
+        api.down = true
+        assertFalse(s.flushOnce())
+        assertTrue(s.state.value.reconnecting)
+        api.down = false
+        s.pollOnce(0)
+        assertFalse(s.state.value.reconnecting)
+        assertTrue(s.state.value.connected)
+    }
+
+    @Test
+    fun `the first poll and the one after a failure don't wait, so the PC is shown online at once`() = runBlocking {
+        api.events += ChatEvent.Assistant(1, 0.0, "cached reply")
+        sync().pollOnce(0)  // the phone's cache now has the history, as on a reopened chat
+        api.waits.clear()
+        api.stopAfterPolls = 3
+        val s = ChatSync(api, "0123456789abcdef", cache, io = Dispatchers.Unconfined, retryDelaysMs = listOf(1))
+        s.start(this)
+        // Each poll returns at once in this fake: first without waiting, then long polls once online.
+        delay(200)
+        s.stop()
+        assertEquals(listOf(0, 25, 25), api.waits.take(3))
+
+        api.waits.clear()
+        api.stopAfterPolls = 3
+        api.down = true
+        val again = ChatSync(api, "0123456789abcdef", cache, io = Dispatchers.Unconfined, retryDelaysMs = listOf(1))
+        again.start(this)
+        delay(200)
+        again.stop()
+        assertEquals(listOf(0, 0, 0), api.waits.take(3), "while the PC is unreachable every poll asks without waiting")
     }
 }

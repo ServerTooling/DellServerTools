@@ -1,5 +1,6 @@
 package com.lilayam.dellservertools.voice
 
+import android.Manifest
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -7,6 +8,7 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.media.session.MediaSession
 import android.media.session.PlaybackState
@@ -37,11 +39,9 @@ class VoiceService : Service() {
             .setContentIntent(open)
             .setOngoing(true)
             .build()
-        if (Build.VERSION.SDK_INT >= 30) {
-            startForeground(ID, notification,
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE or ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
-        } else {
-            startForeground(ID, notification)
+        if (!goForeground(notification)) {
+            stopSelf()
+            return
         }
         session = MediaSession(this, "claude-speak").apply {
             setCallback(object : MediaSession.Callback() {
@@ -67,6 +67,18 @@ class VoiceService : Service() {
         }
     }
 
+    /**
+     * Never lets a refused foreground start crash the app: Android 14 throws when the mic type is used without the
+     * mic permission (or from the background). Speech still plays without the mic type; with neither, the service
+     * stops and speak mode keeps working while the app is open.
+     */
+    private fun goForeground(notification: Notification): Boolean {
+        if (Build.VERSION.SDK_INT < 30) return runCatching { startForeground(ID, notification) }.isSuccess
+        val withMic = ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE or ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+        return runCatching { startForeground(ID, notification, withMic) }.isSuccess ||
+            runCatching { startForeground(ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK) }.isSuccess
+    }
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int = START_NOT_STICKY
 
     override fun onDestroy() {
@@ -85,7 +97,9 @@ class VoiceService : Service() {
         @Volatile
         var onMediaButton: (() -> Unit)? = null
 
+        /** Starts the service, only with the mic permission granted (without it Android 14 refuses the mic type). */
         fun start(context: Context) {
+            if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) return
             runCatching { context.startForegroundService(Intent(context, VoiceService::class.java)) }
         }
 

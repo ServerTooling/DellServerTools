@@ -1,9 +1,12 @@
 package com.lilayam.dellservertools.ui
 
+import android.Manifest
 import android.app.Application
 import android.content.Context
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.provider.OpenableColumns
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.lilayam.dellservertools.core.claude.CachedChat
@@ -62,6 +65,8 @@ data class ClaudeChatUiState(
     /** Files being downloaded, by file id, with the bytes so far. */
     val downloads: Map<String, Long> = emptyMap(),
     val speaking: Boolean = false,
+    /** Speak mode is waiting for the microphone permission; the screen asks for it, then [ClaudeChatViewModel.micAnswered]. */
+    val needsMic: Boolean = false,
     val voice: VoiceState = VoiceState(),
     val message: String? = null,
 )
@@ -299,6 +304,32 @@ class ClaudeChatViewModel(app: Application) : AndroidViewModel(app) {
             _state.update { it.copy(speaking = true) }
             return
         }
+        // Nothing touches the mic before the permission is granted: on Android 14 a microphone foreground service
+        // started without it throws and takes the app down (both the chat's mic button and a folder's SPEAK did).
+        if (!micGranted(getApplication())) {
+            _state.update { it.copy(speaking = true, needsMic = true) }
+            return
+        }
+        startVoice()
+    }
+
+    /** The answer to the screen's mic permission request. */
+    fun micAnswered(granted: Boolean) {
+        if (!_state.value.needsMic) return
+        _state.update { it.copy(needsMic = false) }
+        if (!_state.value.speaking) return
+        if (granted) {
+            startVoice()
+        } else {
+            stopSpeaking()
+            _state.update {
+                it.copy(message = "Speak mode needs the microphone. Allow it for this app in the phone's settings, or keep typing.")
+            }
+        }
+    }
+
+    private fun startVoice() {
+        if (voice != null || sync == null) return
         val (input, output) = speechFactory(getApplication())
         speechOut = output
         val v = VoiceController(input, output, object : VoiceChat {
@@ -333,7 +364,7 @@ class ClaudeChatViewModel(app: Application) : AndroidViewModel(app) {
         voiceJob = null
         VoiceService.onMediaButton = null
         if (startService) VoiceService.stop(getApplication())
-        _state.update { it.copy(speaking = false, voice = VoiceState()) }
+        _state.update { it.copy(speaking = false, needsMic = false, voice = VoiceState()) }
     }
 
     fun voiceInput(i: VoiceInput) {
@@ -382,6 +413,16 @@ class ClaudeChatViewModel(app: Application) : AndroidViewModel(app) {
         /** The speech engines; tests replace them with scripted ones. */
         @Volatile
         var speechFactory: (Application) -> Pair<SpeechIn, SpeechOut> = { app -> AndroidSpeechIn(app) to AndroidSpeechOut(app) }
+
+        /** Whether the app may use the mic; tests decide it themselves. */
+        @Volatile
+        var micGranted: (Context) -> Boolean = { c ->
+            ContextCompat.checkSelfPermission(c, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+        }
+
+        /** Answers the mic permission request instead of the system dialog, in tests. Null: the real dialog. */
+        @Volatile
+        var askMicForTests: (() -> Boolean)? = null
 
         /** Off in Robolectric tests, which can't run a foreground service. */
         @Volatile

@@ -7,6 +7,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -38,6 +39,8 @@ class ClaudeChatE2ETest : E2ETest() {
         speech = ScriptedSpeech(autoFinish = false)
         ClaudeChatViewModel.speechFactory = { _ -> speech.input to speech.output }
         ClaudeChatViewModel.startService = false
+        ClaudeChatViewModel.micGranted = { true }
+        ClaudeChatViewModel.askMicForTests = null
         // On a device, speak mode asks for the mic: grant it, or the system dialog covers the app for this and later tests.
         if (Build.FINGERPRINT != "robolectric") {
             val ui = InstrumentationRegistry.getInstrumentation().uiAutomation
@@ -51,7 +54,11 @@ class ClaudeChatE2ETest : E2ETest() {
         agent.close()
         speech.close()
         ClaudeChatViewModel.startService = true
+        ClaudeChatViewModel.micGranted = realMicGranted
+        ClaudeChatViewModel.askMicForTests = null
     }
+
+    private val realMicGranted = ClaudeChatViewModel.micGranted
 
     private fun waitForTag(tag: String, timeoutMs: Long = 20_000) =
         waitUntil(timeoutMs) { compose.onAllNodes(hasTestTag(tag)).fetchSemanticsNodes().isNotEmpty() }
@@ -191,5 +198,53 @@ class ClaudeChatE2ETest : E2ETest() {
         send("now typed")
         waitForText("You said: now typed")
         assertEquals(listOf(true, true, false), agent.chat.sent.map { it.voice })
+    }
+
+    /** The mic isn't allowed yet: speak mode asks first, and opens the mic only once it's granted. */
+    @Test
+    fun speakAsksForTheMicFirst() {
+        ClaudeChatViewModel.micGranted = { false }
+        var asked = 0
+        ClaudeChatViewModel.askMicForTests = {
+            asked++
+            assertEquals("nothing touches the mic before the answer", 0, speech.input.starts)
+            true
+        }
+        pairAndOpen()
+        switchToInApp()
+        tap("chat-speak")
+        waitForTag("speak-panel")
+        press("speak-mic")
+        settleUntil { speech.input.listening }
+        assertEquals(1, asked)
+    }
+
+    /** The mic is refused from the chat's mic button: no crash, a message, and back to typing in the same chat. */
+    @Test
+    fun speakWithoutTheMicFromTheChat() {
+        ClaudeChatViewModel.micGranted = { false }
+        ClaudeChatViewModel.askMicForTests = { false }
+        pairAndOpen()
+        switchToInApp()
+        tap("chat-speak")
+        waitForText("Speak mode needs the microphone", substring = true)
+        waitForTag("chat-input")
+        assertEquals(0, speech.input.starts)
+        send("still typing")
+        waitForText("You said: still typing")
+    }
+
+    /** The mic is refused after a folder's SPEAK button: the chat opens for typing instead of the app quitting. */
+    @Test
+    fun speakWithoutTheMicFromTheFolder() {
+        ClaudeChatViewModel.micGranted = { false }
+        ClaudeChatViewModel.askMicForTests = { false }
+        pairAndOpen()
+        switchToInApp()
+        compose.onNodeWithContentDescription("Back").performClick()
+        tapInDeck("speak-myproject")
+        waitForText("Speak mode needs the microphone", substring = true)
+        waitForTag("chat-input")
+        assertEquals(0, speech.input.starts)
     }
 }
