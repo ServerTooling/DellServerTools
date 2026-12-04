@@ -305,7 +305,11 @@ class ClaudeChatViewModel(app: Application) : AndroidViewModel(app) {
             override fun sendVoice(text: String): String = sync!!.enqueue(text, voice = true).id
             override fun interrupt() = this@ClaudeChatViewModel.interrupt()
             override fun answer(id: String, allow: Boolean) = this@ClaudeChatViewModel.answer(id, allow)
-        }, later = { ms, block -> viewModelScope.launch { delay(ms); block() } })
+        }, later = { ms, block ->
+            // Wait off the main looper, then act on it: engines want the main thread, and a delay posted to the
+            // main looper never fires under Robolectric's paused clock, so the mic would never open in tests.
+            viewModelScope.launch { withContext(Dispatchers.Default) { delay(ms) }; block() }
+        })
         v.seed(_state.value.sync.events)
         voice = v
         voiceJob = viewModelScope.launch { v.state.collectLatest { vs -> _state.update { it.copy(voice = vs) } } }
