@@ -21,6 +21,7 @@ import androidx.compose.ui.test.performScrollToNode
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextClearance
 import com.lilayam.dellservertools.testing.FakeClaudeHost
 import com.lilayam.dellservertools.testing.ScriptedSpeech
 import com.lilayam.dellservertools.ui.ClaudeChatViewModel
@@ -358,6 +359,54 @@ class ScreenshotTest : ProxmoxE2ETestBase() {
             waitForTag("session-$tailscale")
             waitForText("in Remote Control", substring = true)
             shot("28-session-in-remote-control")
+        } finally {
+            ClaudeChatViewModel.startService = true
+        }
+    }
+
+    @Test
+    fun claudeRenameScreens() {
+        agent.hasChat = true
+        agent.hasSessions = true
+        agent.hasMoveToRemoteControl = true
+        agent.hasRenameSession = true
+        val tailscale = agent.chat.addConversation("myproject", "install tailscale on this pc and log it in", 1_700_000_000L,
+            listOf("Install Tailscale on this PC and log it in" to "Tailscale is installed and this PC is logged in."))
+        agent.chat.addConversation("myproject", "Clean up old merged worktrees", 1_699_900_000L)
+        ClaudeChatViewModel.startService = false
+        try {
+            launch()
+            waitForText("Linux PC (Claude)")
+            tap("add-linux-claude")
+            waitForText("Pairing code")
+            type("field-name", "mypc")
+            type("field-host", "127.0.0.1")
+            type("field-port", agent.port.toString(), replace = true)
+            type("field-pair-code", "123456")
+            tap("save")
+            waitForText("Linux · Claude · 127.0.0.1:${agent.port}")
+            waitUntil(15_000) { compose.onAllNodesWithText("Paired with", substring = true).fetchSemanticsNodes().isEmpty() }
+            compose.onAllNodesWithText("mypc").onLast().performClick()
+            waitForText("Claude · Linux PC")
+            compose.onNodeWithTag("claude-folders").performScrollToNode(hasTestTag("sessions-myproject"))
+            compose.onNodeWithTag("sessions-myproject").performClick()
+            waitForTag("session-rename-$tailscale")
+            shot("29-sessions-rename-button")
+            compose.onNodeWithTag("session-rename-$tailscale").performClick()
+            waitForTag("rename-field")
+            compose.onNodeWithTag("rename-field").performTextClearance()
+            compose.onNodeWithTag("rename-field").performTextInput("Tailscale setup")
+            shot("30-rename-dialog")
+            compose.onNodeWithTag("rename-save").performClick()
+            waitUntil { agent.chat.renamedTitle(tailscale) == "Tailscale setup" }
+            waitForText("Tailscale setup")
+            shot("31-session-renamed")
+
+            compose.onNodeWithTag("session-$tailscale").performClick()
+            waitForText("Tailscale is installed and this PC is logged in.")
+            compose.onNodeWithTag("chat-more").performClick()
+            waitForTag("chat-rename")
+            shot("32-chat-menu")
         } finally {
             ClaudeChatViewModel.startService = true
         }

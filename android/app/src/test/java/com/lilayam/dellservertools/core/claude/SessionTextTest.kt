@@ -69,5 +69,7 @@ class SessionTextTest {
             "defaults": {}, "features": ["chat", "sessions", "move_to_remote_control"]}"""))
         assertTrue(info.hasMoveToRemoteControl)
         assertFalse(info.copy(features = setOf("chat", "sessions")).hasMoveToRemoteControl)
+        assertFalse(info.hasRenameSession)
+        assertTrue(info.copy(features = info.features + "rename_session").hasRenameSession)
     }
 }
