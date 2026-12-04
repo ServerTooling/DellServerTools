@@ -149,7 +149,7 @@ class ClaudeChatE2ETest : E2ETest() {
         assertEquals("Hi, hello, can you hear me?", agent.chat.sent.single().text)
         assertTrue(agent.chat.sent.single().voice)
         assertEquals(listOf("Yes, I can hear you."), speech.output.spoken)
-        compose.onNodeWithTag("speak-said").assertTextContains("Yes, I can hear you.")
+        compose.onNodeWithTag("speak-said", useUnmergedTree = true).assertTextContains("Yes, I can hear you.")
 
         // Cut in while Claude talks: the voice stops, the mic opens, never while it was talking.
         tap("speak-cut-in")
@@ -159,7 +159,7 @@ class ClaudeChatE2ETest : E2ETest() {
         // A permission question, asked out loud and answered with the big button.
         speech.input.say("run the permission check")
         waitForTag("speak-yes")
-        compose.onNodeWithTag("speak-question").assertTextContains("Allow it? Say yes or no.", substring = true)
+        compose.onNodeWithTag("speak-question", useUnmergedTree = true).assertTextContains("Allow it? Say yes or no.", substring = true)
         tap("speak-yes")
         settleUntil { speech.output.spoken.lastOrNull() == "Done, all 12 tests pass." }
         assertTrue(speech.echoRisks.isEmpty())
