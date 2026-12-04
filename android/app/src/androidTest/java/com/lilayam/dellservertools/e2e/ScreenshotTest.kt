@@ -121,6 +121,16 @@ class ScreenshotTest : ProxmoxE2ETestBase() {
         shot("4-claude")
         compose.onNodeWithTag("claude-folders").performScrollToNode(hasTestTag("folder-myproject"))
         shot("5-claude-folders")
+        // Log opens the folder's output; a second tap folds it away.
+        compose.onNodeWithTag("claude-folders").performScrollToNode(hasTestTag("log-myproject"))
+        tap("log-myproject")
+        waitForTag("output-myproject")
+        compose.onNodeWithTag("claude-folders").performScrollToNode(hasTestTag("output-myproject"))
+        shot("5a-claude-log-open")
+        compose.onNodeWithTag("claude-folders").performScrollToNode(hasTestTag("log-myproject"))
+        tap("log-myproject")
+        waitUntil { compose.onAllNodes(hasTestTag("output-myproject")).fetchSemanticsNodes().isEmpty() }
+        shot("5b-claude-log-folded")
         back()
 
         compose.onNodeWithText("Lab PVE").performClick()
