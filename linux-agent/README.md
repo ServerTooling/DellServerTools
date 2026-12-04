@@ -48,6 +48,8 @@ instead of continuing it, so two Claudes never write one conversation.
 "Move to Remote Control" in the app hands one conversation to Remote Control (`claude --resume <id>
 --remote-control`; by hand: `CLAUDE_RC_RESUME=<id> claude-rc start DIR`). An in-app chat opened on a conversation
 that began elsewhere shows its earlier turns from Claude Code's own record.
+Renaming a session in the app writes the name into Claude's transcript the way `/rename` does, so
+`claude --resume` and Remote Control show the same name.
 
 ## Updates
 
