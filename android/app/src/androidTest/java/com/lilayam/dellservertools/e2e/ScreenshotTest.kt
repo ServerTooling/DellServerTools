@@ -10,6 +10,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -46,7 +47,12 @@ class ScreenshotTest : ProxmoxE2ETestBase() {
     private fun shot(name: String) {
         compose.waitForIdle()
         Thread.sleep(600) // let ripples and the snackbar settle
-        val bitmap = compose.onRoot().captureToImage().asAndroidBitmap()
+        // A dialog is a second root: take the whole screen then, so the dialog shows over the dimmed page.
+        val bitmap = if (compose.onAllNodes(isRoot()).fetchSemanticsNodes().size > 1) {
+            InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot()
+        } else {
+            compose.onRoot().captureToImage().asAndroidBitmap()
+        }
         val dir = File(context.filesDir, "screenshots").apply { mkdirs() }
         File(dir, "$theme-$name.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
