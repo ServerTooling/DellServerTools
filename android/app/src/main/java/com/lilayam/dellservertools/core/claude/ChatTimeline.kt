@@ -96,6 +96,13 @@ sealed interface ChatItem {
 
     /** A turn that didn't finish normally. */
     data class Ended(override val key: String, val interrupted: Boolean, val error: String?) : ChatItem
+
+    /** The permission mode changed; [requested] when Claude couldn't use the mode asked for. */
+    data class ModeChange(override val key: String, val mode: PermissionMode, val requested: PermissionMode?) : ChatItem {
+        val text: String
+            get() = if (requested != null) "${requested.label} isn't available here, so Claude is in ${mode.label}"
+            else "Mode: ${mode.label}"
+    }
 }
 
 data class ToolCall(val id: String, val name: String, val summary: String, val done: Boolean, val error: Boolean)
@@ -126,6 +133,8 @@ fun verb(tool: String): ToolVerb = when (tool) {
 
 data class ChatView(
     val items: List<ChatItem>,
+    /** The mode Claude is in, from the latest `mode` event; null when the history has none. */
+    val mode: PermissionMode? = null,
     /** Claude is working on a turn (a message without its turn_end). */
     val busy: Boolean,
     /** The permission question waiting for an answer, if any. */
@@ -199,6 +208,10 @@ object ChatTimeline {
                     open = maxOf(0, open - 1)
                     if (!e.ok) items += ChatItem.Ended("e${e.seq}", e.interrupted, e.error)
                 }
+                is ChatEvent.ModeChanged -> PermissionMode.fromWire(e.mode)?.let { m ->
+                    flushTools(); flushReply()
+                    items += ChatItem.ModeChange("m${e.seq}", m, PermissionMode.fromWire(e.requested))
+                }
                 is ChatEvent.ToolDone, is ChatEvent.PermissionAnswer, is ChatEvent.Status, is ChatEvent.Unknown -> Unit
             }
         }
@@ -212,6 +225,8 @@ object ChatTimeline {
             items += ChatItem.Message("o${m.id}", m.text, m.voice, m.files, pending = !m.failed, failed = m.failed)
         }
         val openPermission = items.lastOrNull { it is ChatItem.Permission && it.open } as ChatItem.Permission?
-        return ChatView(items, open > 0 || outgoing.any { !it.failed && it.id !in confirmed }, openPermission)
+        val mode = events.lastOrNull { it is ChatEvent.ModeChanged && PermissionMode.fromWire(it.mode) != null }
+            ?.let { PermissionMode.fromWire((it as ChatEvent.ModeChanged).mode) }
+        return ChatView(items, mode, open > 0 || outgoing.any { !it.failed && it.id !in confirmed }, openPermission)
     }
 }

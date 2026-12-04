@@ -6,6 +6,7 @@ import com.lilayam.dellservertools.core.claude.ChatEvent
 import com.lilayam.dellservertools.core.claude.ChatSync
 import com.lilayam.dellservertools.core.claude.ChatUploader
 import com.lilayam.dellservertools.core.claude.ClaudeMode
+import com.lilayam.dellservertools.core.claude.PermissionMode
 import com.lilayam.dellservertools.core.claude.chatApi
 import com.lilayam.dellservertools.core.voice.VoiceChat
 import com.lilayam.dellservertools.core.voice.VoiceController
@@ -130,5 +131,23 @@ class ClaudeChatContractTest {
         val rest = ByteArrayOutputStream()
         c.download(id, shared.file.fileId, rest, from = 5)
         assertEquals("report\n", rest.toString())
+    }
+
+    @Test
+    fun `the permission mode reaches the real agent and Claude starts in it`() {
+        val c = agent.client
+        val id = chat()
+        assertTrue(c.info().hasPermissionMode)
+        c.setPermissionMode(id, PermissionMode.PLAN)
+        waitFor("the mode event") { c.events(id, 0, 0).events.any { it is ChatEvent.ModeChanged } }
+        assertEquals(PermissionMode.PLAN, c.events(id, 0, 0).chat?.permissionMode)
+        c.sendMessage(id, "msg-mode-1", "hello", voice = false)
+        waitFor("the turn") { c.events(id, 0, 0).events.any { it is ChatEvent.TurnEnd } }
+        // Live switch while Claude runs: no restart, and the agent reports the mode Claude is in.
+        c.setPermissionMode(id, PermissionMode.ACCEPT_EDITS)
+        waitFor("the live switch") {
+            c.events(id, 0, 0).events.filterIsInstance<ChatEvent.ModeChanged>().lastOrNull()?.mode == "acceptEdits"
+        }
+        assertEquals(PermissionMode.ACCEPT_EDITS, c.events(id, 0, 0).chat?.permissionMode)
     }
 }

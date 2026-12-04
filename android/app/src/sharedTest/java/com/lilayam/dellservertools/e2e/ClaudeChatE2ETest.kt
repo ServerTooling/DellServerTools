@@ -5,7 +5,9 @@ import android.os.Build
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -71,6 +73,9 @@ class ClaudeChatE2ETest : E2ETest() {
 
     private fun pairAndOpen() {
         launch()
+        // The add button can be below Robolectric's small screen once the home list has a few devices.
+        waitUntil { compose.onAllNodes(hasScrollToNodeAction()).fetchSemanticsNodes().isNotEmpty() }
+        compose.onAllNodes(hasScrollToNodeAction()).onFirst().performScrollToNode(hasTestTag("add-linux-claude"))
         waitForText("Linux PC (Claude)")
         tap("add-linux-claude")
         waitForText("Pairing code")
@@ -79,8 +84,11 @@ class ClaudeChatE2ETest : E2ETest() {
         type("field-port", agent.port.toString(), replace = true)
         type("field-pair-code", "123456")
         tap("save")
-        waitForText("Linux · Claude · 127.0.0.1:${agent.port}")
-        // Its own card: another test's PC can still be on the list.
+        // Its own card (another test's PC can still be on the list), scrolled to on Robolectric's small screen.
+        val card = hasText("Linux · Claude · 127.0.0.1:${agent.port}", substring = true)
+        waitUntil {
+            runCatching { compose.onAllNodes(hasScrollToNodeAction()).onFirst().performScrollToNode(card) }.isSuccess
+        }
         compose.onNodeWithText("Linux · Claude · 127.0.0.1:${agent.port}").performClick()
         waitForText("Claude · Linux PC")
     }
@@ -246,5 +254,60 @@ class ClaudeChatE2ETest : E2ETest() {
         waitForText("Speak mode needs the microphone", substring = true)
         waitForTag("chat-input")
         assertEquals(0, speech.input.starts)
+    }
+
+    /** Like the Claude app's mode sheet: pick a permission mode for this chat; the PC confirms it in the timeline. */
+    @Test
+    fun pickAPermissionModeForTheChat() {
+        pairAndOpen()
+        switchToInApp()
+        waitForTag("chat-mode")
+        compose.onNodeWithTag("chat-mode", useUnmergedTree = true).assertTextContains("Manual", substring = true)
+        press("chat-mode")
+        waitForTag("mode-sheet")
+        compose.onNodeWithText("Automatically accept all file edits").assertExists()
+        assertTrue("never a mode that skips the checks",
+            compose.onAllNodes(hasText("bypass", substring = true, ignoreCase = true)).fetchSemanticsNodes().isEmpty())
+        press("mode-option-acceptEdits")
+        waitForText("Mode: Accept edits")
+        assertEquals(listOf("acceptEdits"), agent.chat.modes)
+        waitUntil(10_000) {
+            compose.onAllNodes(hasTestTag("chat-mode") and hasText("Accept edits", substring = true), useUnmergedTree = true)
+                .fetchSemanticsNodes().isNotEmpty()
+        }
+
+        // Auto isn't offered by every account: the chat says which mode Claude is in instead.
+        agent.chat.autoAvailable = false
+        press("chat-mode")
+        waitForTag("mode-option-auto")
+        press("mode-option-auto")
+        waitForText("Auto isn't available here, so Claude is in Manual")
+        assertEquals(listOf("acceptEdits", "auto"), agent.chat.modes)
+    }
+
+    @Test
+    fun pickAPermissionModeWhileSpeaking() {
+        pairAndOpen()
+        switchToInApp()
+        tap("chat-speak")
+        waitForTag("speak-mode")
+        press("speak-mode")
+        waitForTag("mode-option-plan")
+        press("mode-option-plan")
+        waitUntil(10_000) { agent.chat.modes.toList() == listOf("plan") }
+        waitUntil(10_000) {
+            compose.onAllNodes(hasTestTag("speak-mode") and hasText("Plan", substring = true), useUnmergedTree = true)
+                .fetchSemanticsNodes().isNotEmpty()
+        }
+    }
+
+    /** An agent before 1.3.0 can't take a mode: no picker. */
+    @Test
+    fun noModePickerOnAnOlderAgent() {
+        agent.hasPermissionMode = false
+        pairAndOpen()
+        switchToInApp()
+        waitForTag("chat-input")
+        assertTrue(compose.onAllNodes(hasTestTag("chat-mode"), useUnmergedTree = true).fetchSemanticsNodes().isEmpty())
     }
 }

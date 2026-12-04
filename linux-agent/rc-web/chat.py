@@ -38,6 +38,8 @@ CHAT_ID = re.compile(r"[0-9a-f]{16}")
 FILE_ID = re.compile(r"[0-9a-f]{32}")
 MSG_ID = re.compile(r"[A-Za-z0-9_-]{8,64}")
 MAX_RUNNING = int(os.environ.get("CHAT_MAX_RUNNING", "4"))
+# Kept in step with chat_runner.PERMISSION_MODES (a test checks): never bypassPermissions or dontAsk.
+PERMISSION_MODES = ("default", "acceptEdits", "plan", "auto")
 MAX_TEXT = 100_000
 MAX_FILES_PER_MESSAGE = 10
 MAX_UPLOAD = 200 * 1024 * 1024
@@ -170,6 +172,7 @@ def chat_summary(d, meta, ping=True):
     st = runner_state(d) if ping else {"running": False, "busy": False}
     return {"id": meta["id"], "folder": meta["folder"], "title": meta.get("title") or "",
             "created": meta.get("created", 0), "updated": updated, "continued": bool(meta.get("continued")),
+            "permissionMode": meta.get("permissionMode") if meta.get("permissionMode") in PERMISSION_MODES else "default",
             **st}
 
 
@@ -305,6 +308,22 @@ def _runner_call(d, req):
         return call(d, req)
     except (OSError, ValueError):
         raise ChatError(503, "runner_failed", "The chat on the PC didn't answer; try again.")
+
+
+def set_permission_mode(chat_id, req, env):
+    """The chat's permission mode, picked in the app like the Claude app's mode sheet. Only PERMISSION_MODES:
+    never a mode that skips the checks (bypassPermissions, dontAsk)."""
+    d = chat_dir(chat_id)
+    mode = req.get("mode")
+    if mode not in PERMISSION_MODES:
+        raise ChatError(400, "bad_request", "mode: one of " + ", ".join(PERMISSION_MODES))
+    if not in_app(read_meta(d)["path"]):
+        raise ChatError(409, "not_in_app", "This folder is in Remote Control mode; switch it to In-app first.")
+    ensure_runner(d, env)  # the runner owns meta.json and the event log while it runs
+    r = _runner_call(d, {"op": "mode", "mode": mode})
+    if not r.get("ok"):
+        raise ChatError(400, "bad_request", r.get("error") or "couldn't change the mode")
+    return {"ok": True, "mode": mode}
 
 
 def interrupt(chat_id):

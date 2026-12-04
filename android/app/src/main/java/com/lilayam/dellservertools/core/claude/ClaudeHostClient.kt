@@ -71,6 +71,9 @@ data class ClaudeHostInfo(
     val whisper: Boolean = false,
 ) {
     val hasChat: Boolean get() = "chat" in features
+
+    /** In-app chats take a permission mode (agent 1.3.0+). */
+    val hasPermissionMode: Boolean get() = "permission_mode" in features
 }
 
 data class ClaudeFolders(val folders: List<ClaudeFolder>, val defaults: ClaudeDefaults, val user: String?)
@@ -173,6 +176,11 @@ class ClaudeHostClient(
 
     fun interrupt(chat: String) {
         request("POST", "/api/v1/chat/interrupt", JSONObject().put("chat", chat))
+    }
+
+    /** Sets the chat's permission mode; Claude switches at once (a `mode` event confirms it). */
+    fun setPermissionMode(chat: String, mode: PermissionMode) {
+        request("POST", "/api/v1/chat/permission_mode", JSONObject().put("chat", chat).put("mode", mode.wire))
     }
 
     /** Allow once ([allow]) or Deny; [ClaudeApiException] `already_answered` if someone was first. */

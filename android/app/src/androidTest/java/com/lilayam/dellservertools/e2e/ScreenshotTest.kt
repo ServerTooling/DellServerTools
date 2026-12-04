@@ -85,6 +85,8 @@ class ScreenshotTest : ProxmoxE2ETestBase() {
         File(dir, "$theme-$name.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
 
+    private val realMicGranted = ClaudeChatViewModel.micGranted
+
     private fun back() = compose.onNodeWithContentDescription("Back").performClick()
 
     @Test
@@ -214,9 +216,28 @@ class ScreenshotTest : ProxmoxE2ETestBase() {
             compose.onNodeWithTag("speak-keyboard").performClick()
             waitForTag("msg-spoken")
             shot("16-chat-after-voice")
+
+            hideKeyboard()
+            compose.onNodeWithTag("chat-mode").performClick()
+            waitForTag("mode-option-acceptEdits")
+            shot("17-mode-sheet")
+            compose.onNodeWithTag("mode-option-acceptEdits").performClick()
+            waitForText("Mode: Accept edits")
+            hideKeyboard()
+            shot("18-chat-mode-changed")
+
+            // The mic refused: speak mode doesn't start, a message says why, and the chat stays open for typing.
+            ClaudeChatViewModel.micGranted = { false }
+            ClaudeChatViewModel.askMicForTests = { false }
+            compose.onNodeWithTag("chat-speak").performClick()
+            waitForText("Speak mode needs the microphone", substring = true)
+            hideKeyboard()
+            shot("19-speak-mic-refused")
         } finally {
             speech.close()
             ClaudeChatViewModel.startService = true
+            ClaudeChatViewModel.micGranted = realMicGranted
+            ClaudeChatViewModel.askMicForTests = null
         }
     }
 }

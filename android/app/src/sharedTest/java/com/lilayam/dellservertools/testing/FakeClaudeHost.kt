@@ -56,6 +56,9 @@ class FakeClaudeHost : Closeable {
     @Volatile
     var hasChat = false
 
+    /** With [hasChat]: an agent 1.3.0+ whose chats take a permission mode (`features: [..., "permission_mode"]`). */
+    var hasPermissionMode = true
+
     private data class Folder(
         var health: String,
         var autostart: Boolean,
@@ -200,6 +203,10 @@ class FakeClaudeHost : Closeable {
                 route == "/api/v1/chat/interrupt" && method == "POST" -> { chat.interrupt(req.optString("chat")); ok() }
                 route == "/api/v1/chat/stop" && method == "POST" -> { chat.stop(req.optString("chat")); ok() }
                 route == "/api/v1/chat/delete" && method == "POST" -> { chat.delete(req.optString("chat")); ok() }
+                route == "/api/v1/chat/permission_mode" && method == "POST" && hasPermissionMode -> {
+                    chat.setMode(req.optString("chat"), req.optString("mode"))
+                    json(200, JSONObject().put("ok", true).put("mode", req.optString("mode")))
+                }
                 route == "/api/v1/chat/permission" && method == "POST" -> {
                     chat.answer(req.optString("chat"), req.optString("id"), req.optBoolean("allow"))
                     ok()
@@ -284,7 +291,7 @@ class FakeClaudeHost : Closeable {
     private fun info() = JSONObject().put("agentVersion", version).put("apiVersion", 1).put("hostname", "mypc")
         .put("defaults", defaults()).put("user", "Me").apply {
             if (hasChat) {
-                put("features", JSONArray(listOf("chat")))
+                put("features", JSONArray(if (hasPermissionMode) listOf("chat", "permission_mode") else listOf("chat")))
                 put("capabilities", JSONObject().put("ffmpeg", false).put("whisper", false))
             }
         }

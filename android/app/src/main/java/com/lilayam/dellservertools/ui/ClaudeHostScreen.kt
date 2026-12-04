@@ -563,7 +563,11 @@ private fun ModeSwitch(f: ClaudeFolder, busy: Boolean, vm: ClaudeHostViewModel, 
                         Text("1. Chats in this app stop for ${f.name}; their history stays here.")
                         Text("2. Remote Control starts and continues the same conversation in the Claude app.")
                     }
-                    Text("Model, effort and permission mode stay as set in the Claude app.", color = Deck.dim, fontSize = 12.sp)
+                    Text(
+                        if (toApp) "Pick each chat's permission mode from the chat. Model and effort stay as set in the Claude app."
+                        else "Model, effort and permission mode are set in the Claude app.",
+                        color = Deck.dim, fontSize = 12.sp,
+                    )
                 }
             },
             confirmButton = {

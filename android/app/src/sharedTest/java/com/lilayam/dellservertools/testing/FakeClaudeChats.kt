@@ -31,6 +31,13 @@ class FakeClaudeChats {
     @Volatile
     var interrupts = 0
 
+    /** Every permission mode the app asked for, in order. */
+    val modes = CopyOnWriteArrayList<String>()
+
+    /** False plays an account without Auto: asking for it leaves Claude in default, as Claude Code does. */
+    @Volatile
+    var autoAvailable = true
+
     /** The bytes of the file Claude shares for "share". */
     var sharedBytes: ByteArray = "line one of the report\nline two of the report\n".toByteArray()
 
@@ -44,6 +51,7 @@ class FakeClaudeChats {
         var permission: String? = null
         var permissionVoice = false
         var slow = false
+        var mode = "default"
         val queue = ArrayDeque<Sent>()
         val busy get() = permission != null || slow
     }
@@ -74,7 +82,7 @@ class FakeClaudeChats {
 
     private fun info(c: Chat) = JSONObject().put("id", c.id).put("folder", c.folder).put("title", c.title)
         .put("created", c.created).put("updated", c.events.lastOrNull()?.optLong("t") ?: c.created)
-        .put("continued", false).put("running", c.running).put("busy", c.busy)
+        .put("continued", false).put("running", c.running).put("busy", c.busy).put("permissionMode", c.mode)
 
     @Synchronized
     fun start(folder: String, new: Boolean): JSONObject {
@@ -179,6 +187,18 @@ class FakeClaudeChats {
         } else {
             finish(c, if (c.permissionVoice) "<spoken>OK, I won't run it.</spoken>" else "OK, I won't run it.")
         }
+    }
+
+    /** `chat/permission_mode`: only the four modes; the switch shows as a `mode` event, like the agent. */
+    @Synchronized
+    fun setMode(chatId: String, mode: String) {
+        val c = chat(chatId)
+        if (mode !in listOf("default", "acceptEdits", "plan", "auto")) throw Refused(400, "bad_request", "bad mode")
+        modes += mode
+        val actual = if (mode == "auto" && !autoAvailable) "default" else mode
+        if (actual == c.mode && actual == mode) return
+        c.mode = actual
+        emit(c, "mode", JSONObject().put("mode", actual).apply { if (actual != mode) put("requested", mode) })
     }
 
     @Synchronized

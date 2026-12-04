@@ -132,7 +132,8 @@ class ChatTest(unittest.TestCase):
         argv = [e["data"] for e in fake_log() if e["kind"] == "argv"][-1]
         for flag in ("-p", "--input-format", "--permission-prompt-tool", "--mcp-config"):
             self.assertIn(flag, argv)
-        for never in ("--permission-mode", "--model", "--effort", "--dangerously-skip-permissions"):
+        self.assertEqual("default", argv[argv.index("--permission-mode") + 1])
+        for never in ("--model", "--effort", "--dangerously-skip-permissions", "bypassPermissions", "dontAsk"):
             self.assertNotIn(never, argv)
 
     def test_voice_message_asks_for_a_spoken_part(self):
@@ -154,6 +155,85 @@ class ChatTest(unittest.TestCase):
         evs = self.events_until(cid, self.ended(2))
         replies = [e["text"] for e in evs if e["type"] == "assistant"]
         self.assertEqual(["<spoken>Yes, I can hear you.</spoken> You said: one", "You said: two"], replies)
+
+    # ------------------------------------------------------------------ permission mode
+
+    def set_mode(self, cid, mode):
+        return self.post("/api/v1/chat/permission_mode", {"chat": cid, "mode": mode})
+
+    def summary(self, cid):
+        return next(c for c in self.get("/api/v1/chats")[1]["chats"] if c["id"] == cid)
+
+    def test_permission_mode_takes_only_the_listed_modes(self):
+        self.assertEqual(("default", "acceptEdits", "plan", "auto"), chat.PERMISSION_MODES)
+        import chat_runner
+        self.assertEqual(chat.PERMISSION_MODES, chat_runner.PERMISSION_MODES)
+        cid = self.start()
+        self.assertEqual("default", self.summary(cid)["permissionMode"])
+        for bad in ("bypassPermissions", "dontAsk", "manual", "", None, 42, ["plan"]):
+            code, body = self.set_mode(cid, bad)
+            self.assertEqual((400, "bad_request"), (code, body["code"]), bad)
+        self.assertEqual("default", self.summary(cid)["permissionMode"])
+        self.assertFalse(any("bypass" in json.dumps(e) or "dontAsk" in json.dumps(e) for e in fake_log()))
+
+    def test_permission_mode_set_before_claude_starts_is_used_when_it_starts(self):
+        cid = self.start()
+        code, body = self.set_mode(cid, "acceptEdits")
+        self.assertEqual((200, "acceptEdits"), (code, body["mode"]), body)
+        self.assertEqual("acceptEdits", self.summary(cid)["permissionMode"])
+        self.send(cid, "hello")
+        evs = self.events_until(cid, self.ended())
+        self.assertEqual([("acceptEdits", None)], [(e["mode"], e.get("requested")) for e in evs if e["type"] == "mode"])
+        argv = [e["data"] for e in fake_log() if e["kind"] == "argv"][-1]
+        self.assertEqual("acceptEdits", argv[argv.index("--permission-mode") + 1])
+
+    def test_permission_mode_changes_while_claude_runs_without_a_restart(self):
+        cid = self.start()
+        self.send(cid, "hello")
+        evs = self.events_until(cid, self.ended())
+        starts = sum(1 for e in fake_log() if e["kind"] == "argv")
+        code, _ = self.set_mode(cid, "plan")
+        self.assertEqual(200, code)
+        evs = self.events_until(cid, lambda got: any(e["type"] == "mode" for e in got), after=evs[-1]["seq"])
+        self.assertEqual("plan", next(e for e in evs if e["type"] == "mode")["mode"])
+        asked = [e["data"]["request"] for e in fake_log()
+                 if e["kind"] == "stdin" and e["data"]["type"] == "control_request"]
+        self.assertIn({"subtype": "set_permission_mode", "mode": "plan"}, asked)
+        self.send(cid, "two")
+        self.events_until(cid, self.ended(2))
+        self.assertEqual(starts, sum(1 for e in fake_log() if e["kind"] == "argv"), "same Claude, no restart")
+        self.assertEqual("plan", self.summary(cid)["permissionMode"])
+
+    def test_auto_that_isnt_available_says_which_mode_claude_is_in(self):
+        server.ENV["FAKE_CLAUDE_NO_AUTO"] = "1"
+        try:
+            cid = self.start()
+            self.set_mode(cid, "auto")
+            self.send(cid, "hello")
+            evs = self.events_until(cid, self.ended())
+        finally:
+            server.ENV.pop("FAKE_CLAUDE_NO_AUTO", None)
+        modes = [e for e in evs if e["type"] == "mode"]
+        self.assertEqual("auto", modes[0]["mode"])
+        self.assertEqual(("default", "auto"), (modes[-1]["mode"], modes[-1]["requested"]))
+        self.assertEqual("default", self.summary(cid)["permissionMode"])
+
+    def test_an_older_claude_restarts_in_the_new_mode_and_resumes(self):
+        server.ENV["FAKE_CLAUDE_NO_MODE_CONTROL"] = "1"
+        try:
+            cid = self.start()
+            self.send(cid, "hello")
+            evs = self.events_until(cid, self.ended())
+            self.set_mode(cid, "acceptEdits")
+            self.events_until(cid, lambda got: any(e["type"] == "mode" for e in got), after=evs[-1]["seq"])
+            self.send(cid, "two")
+            self.events_until(cid, self.ended(2))
+        finally:
+            server.ENV.pop("FAKE_CLAUDE_NO_MODE_CONTROL", None)
+        argvs = [e["data"] for e in fake_log() if e["kind"] == "argv"]
+        last = argvs[-1]
+        self.assertEqual("acceptEdits", last[last.index("--permission-mode") + 1])
+        self.assertIn("--resume", last)
 
     def test_resending_the_same_id_does_not_duplicate(self):
         cid = self.start()
