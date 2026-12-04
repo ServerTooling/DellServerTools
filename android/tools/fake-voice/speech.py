@@ -5,7 +5,8 @@
   speech.py hear in.wav              print what the recognizer (Vosk, small en-us model) heard
   speech.py serve                    one JSON request per stdin line: {"say": text, "wav": path} or {"hear": path}
 
-The tests use `serve` so the model loads once. Set FAKE_VOICE_MODEL to the Vosk model folder (setup.sh).
+The tests use `serve` so the model loads once. Set FAKE_VOICE_MODEL to the Vosk model folder (setup.sh). The tools
+setup.sh installs user-locally sit next to it (bin/, site/) and are used before any system-wide ones.
 """
 import json
 import os
@@ -16,9 +17,20 @@ import wave
 
 sys.modules.setdefault("srt", types.ModuleType("srt"))  # vosk imports it only for subtitles
 
+# setup.sh's user-local install: DIR/vosk-model-…, DIR/bin (espeak-ng, mbrola, ffmpeg), DIR/site (vosk).
+_HOME = os.path.dirname(os.path.abspath(os.environ["FAKE_VOICE_MODEL"])) if os.environ.get("FAKE_VOICE_MODEL") else ""
+if _HOME and os.path.isdir(os.path.join(_HOME, "bin")):
+    os.environ["PATH"] = os.path.join(_HOME, "bin") + os.pathsep + os.environ.get("PATH", "")
+if _HOME and os.path.isdir(os.path.join(_HOME, "site")):
+    sys.path.insert(0, os.path.join(_HOME, "site"))
+
+
+def _has_us2():
+    return os.path.isdir("/usr/share/mbrola/us2") or bool(_HOME and os.path.isdir(os.path.join(_HOME, "root/usr/share/mbrola/us2")))
+
 
 def say(text, wav):
-    voice = "mb-us2" if os.path.isdir("/usr/share/mbrola/us2") else "en-us"
+    voice = "mb-us2" if _has_us2() else "en-us"
     raw = wav + ".raw.wav"
     subprocess.run(["espeak-ng", "-v", voice, "-s", "140", "-w", raw, "--", text], check=True,
                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)

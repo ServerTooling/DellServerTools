@@ -44,6 +44,9 @@ class AndroidSpeechIn(
             }
             val r = SpeechRecognizer.createSpeechRecognizer(context)
             recognizer = r
+            // Google's recognizer can send the whole transcript as a partial marked final_result and then an empty
+            // onResults: what was heard last is the answer then, not "nothing".
+            var lastHeard: String? = null
             r.setRecognitionListener(object : RecognitionListener {
                 override fun onReadyForSpeech(params: Bundle?) = Unit
                 override fun onBeginningOfSpeech() = Unit
@@ -53,11 +56,11 @@ class AndroidSpeechIn(
                 override fun onEvent(eventType: Int, params: Bundle?) = Unit
 
                 override fun onPartialResults(partialResults: Bundle?) {
-                    best(partialResults)?.let(listener::onPartial)
+                    best(partialResults)?.let { lastHeard = it; listener.onPartial(it) }
                 }
 
                 override fun onResults(results: Bundle?) {
-                    val text = best(results)
+                    val text = best(results)?.takeIf { it.isNotBlank() } ?: lastHeard
                     release()
                     if (text.isNullOrBlank()) listener.onNothing() else listener.onFinal(text)
                 }
