@@ -3,7 +3,9 @@ package com.lilayam.dellservertools.e2e
 import android.graphics.Bitmap
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -330,7 +332,8 @@ class ScreenshotTest : ProxmoxE2ETestBase() {
             compose.onAllNodesWithText("mypc").onLast().performClick()
             waitForText("Claude · Linux PC")
             compose.onNodeWithTag("claude-folders").performScrollToNode(hasTestTag("sessions-myproject"))
-            compose.onNodeWithTag("sessions-myproject").performClick()
+            // The move's snackbar can cover the button, so click through semantics rather than a touch.
+            compose.onNodeWithTag("sessions-myproject").performSemanticsAction(SemanticsActions.OnClick)
             waitForTag("session-$tailscale")
             compose.onNodeWithTag("session-$tailscale").performClick()
             waitForText("This PC now shows up in your tailnet as mypc.")
@@ -350,7 +353,8 @@ class ScreenshotTest : ProxmoxE2ETestBase() {
             waitUntil { compose.onAllNodes(hasTestTag("chat-sessions")).fetchSemanticsNodes().isEmpty() }
             compose.waitForIdle()
             compose.onNodeWithTag("claude-folders").performScrollToNode(hasTestTag("sessions-myproject"))
-            compose.onNodeWithTag("sessions-myproject").performClick()
+            // The move's snackbar can cover the button, so click through semantics rather than a touch.
+            compose.onNodeWithTag("sessions-myproject").performSemanticsAction(SemanticsActions.OnClick)
             waitForTag("session-$tailscale")
             waitForText("in Remote Control", substring = true)
             shot("28-session-in-remote-control")
