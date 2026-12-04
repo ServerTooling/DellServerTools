@@ -11,6 +11,9 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.isRoot
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -117,6 +120,17 @@ class ScreenshotTest : ProxmoxE2ETestBase() {
 
     private fun waitForTag(tag: String) = waitUntil { compose.onAllNodes(hasTestTag(tag)).fetchSemanticsNodes().isNotEmpty() }
 
+    /** A chat item: scrolled into the list (it may sit outside the composed part), with what the chat holds if it never shows. */
+    private fun waitForChatItem(tag: String) {
+        try {
+            waitUntil { runCatching { compose.onNodeWithTag("chat-list").performScrollToNode(hasTestTag(tag)) }.isSuccess }
+        } catch (e: Throwable) {
+            val texts = compose.onAllNodes(hasAnyAncestor(hasTestTag("chat-list")), useUnmergedTree = true)
+                .fetchSemanticsNodes().mapNotNull { it.config.getOrNull(SemanticsProperties.Text)?.joinToString() }
+            throw AssertionError("no $tag; sent=${agent.chat.sent.map { it.text }}, chat shows=$texts", e)
+        }
+    }
+
     /** In-app chat and speak mode, with scripted speech engines (nothing is heard or said on the device). */
     @Test
     fun claudeChatScreens() {
@@ -160,7 +174,7 @@ class ScreenshotTest : ProxmoxE2ETestBase() {
             compose.onNodeWithTag("permission-allow").performClick()
             waitForText("npm test: 12 passed.")
             send("Share the report")
-            waitForTag("file-report.txt")
+            waitForChatItem("file-report.txt")
             shot("11-chat-file")
 
             compose.onNodeWithTag("chat-speak").performClick()
