@@ -66,6 +66,7 @@ class FakeClaudeHost : Closeable {
     /** With [hasSessions]: an agent 1.5.0+ that moves a session to Remote Control (`move_to_remote_control`). */
     @Volatile
     var hasMoveToRemoteControl = false
+    var hasRenameSession = false
 
     private data class Folder(
         var health: String,
@@ -263,6 +264,11 @@ class FakeClaudeHost : Closeable {
                     json(200, JSONObject().put("ok", true).put("archived", req.optBoolean("archived", true)))
                 }
                 route == "/api/v1/chat/start" && method == "POST" && hasSessions -> startSession(req)
+                route == "/api/v1/sessions/rename" && method == "POST" && hasRenameSession -> {
+                    if (req.optString("folder") !in folders) return error(400, "unknown_folder", "unknown folder")
+                    val t = chat.rename(req.optString("folder"), req.optString("session"), req.opt("title") as? String)
+                    json(200, JSONObject().put("ok", true).put("title", t))
+                }
                 route == "/api/v1/sessions/remote_control" && method == "POST" && hasMoveToRemoteControl -> {
                     moves += req.toString()
                     val name = req.optString("folder")
@@ -372,7 +378,8 @@ class FakeClaudeHost : Closeable {
         .put("defaults", defaults()).put("user", "Me").apply {
             if (hasChat) {
                 put("features", JSONArray(listOfNotNull("chat", "permission_mode".takeIf { hasPermissionMode },
-                    "sessions".takeIf { hasSessions }, "move_to_remote_control".takeIf { hasMoveToRemoteControl })))
+                    "sessions".takeIf { hasSessions }, "move_to_remote_control".takeIf { hasMoveToRemoteControl },
+                    "rename_session".takeIf { hasRenameSession })))
                 put("capabilities", JSONObject().put("ffmpeg", false).put("whisper", false))
             }
         }

@@ -55,7 +55,8 @@ There is no lint task configured. Every push to `main` that touches `android/` (
 - `core/` is platform-independent logic that must stay unit-testable without Android: `JnlpParser`, `TerminalEmulator` (VT100), `SshShellSession` (JSch, host-key pinning), `QuickCommands`, `ServerProfile`. UI holds only wiring, no business logic.
 - `core/proxmox/`: `ProxmoxClient` (REST API; login/CSRF/ticket renewal/API tokens), `PinnedTls` (trust-on-first-use pinning of self-signed certs), `ProxmoxModels`, and one request/param builder per operation (`LxcRequest`, `VmRequest`, `GuestEdit`, `CloneRequest`). New Proxmox calls get a builder plus tests asserting the exact API params sent.
 - `core/claude/`: `ClaudeHostClient` (the claude-rc agent's v1 API on a Linux PC, over Tailscale) and `ClaudeSigner` (HMAC request signing per `linux-agent/API.md`). The pairing secret is a `SecretKind.CLAUDE_DEVICE` in `SecretStore`. A folder has several in-app sessions next to Remote Control (agent feature `sessions`: `ChatTarget`, the sessions
-  list of every conversation in the folder with archive and, agent 1.5.0+, "Move to Remote Control", `SessionList`/
+  list of every conversation in the folder with archive, agent 1.5.0+ "Move to Remote Control" and 1.6.0+ rename
+  (written into Claude's transcript as `/rename` does; in a chat both sit in the top bar's ⋮ menu), `SessionList`/
   `SessionsSheet`; chats opened on a conversation from elsewhere show its earlier turns as `history` events); with an older agent the card
   keeps the either/or mode switch. In-app chats have a permission mode picker with only the agent's four modes (Manual `default`, Accept edits, Plan, Auto, as in the Claude app); never offer `bypassPermissions`/`dontAsk` (anything that skips permission checks), a model or an effort control: the Claude app owns those.
 - `core/idrac/IdracWebClient`: fetches the iDRAC web console preview image. Other iDRAC functions (racadm, power, SOL `console com2`) go over SSH.

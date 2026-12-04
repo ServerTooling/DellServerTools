@@ -32,6 +32,8 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.Close
@@ -181,17 +183,41 @@ fun ClaudeChatScreen(profile: ServerProfile, screen: Screen.ClaudeChat, vms: App
                 }
             }
             if (state.chat != null) {
-                if (state.canMoveToRemoteControl && state.chat?.session != null) {
-                    IconButton(onClick = vm::askMoveToRemoteControl, enabled = state.chat?.busy != true,
-                        modifier = Modifier.testTag("chat-move-rc")) {
-                        Icon(Icons.Outlined.SettingsRemote, "Move to Remote Control")
-                    }
-                }
                 IconButton(onClick = vm::newChat, modifier = Modifier.testTag("chat-new")) { Icon(Icons.Filled.Add, "New session") }
                 if (state.speaking) {
                     IconButton(onClick = vm::stopSpeaking, modifier = Modifier.testTag("chat-type")) { Icon(Icons.Filled.Keyboard, "Type instead") }
                 } else {
                     IconButton(onClick = vm::startSpeaking, modifier = Modifier.testTag("chat-speak")) { Icon(Icons.Filled.Mic, "Speak") }
+                }
+                // Rename and Move to Remote Control share a menu, so the folder name keeps its room in the header.
+                val canRename = state.canRename && state.chat?.session != null
+                val canMove = state.canMoveToRemoteControl && state.chat?.session != null
+                if (canRename || canMove) {
+                    Box {
+                        var menu by remember { mutableStateOf(false) }
+                        IconButton(onClick = { menu = true }, modifier = Modifier.testTag("chat-more")) {
+                            Icon(Icons.Filled.MoreVert, "More")
+                        }
+                        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                            if (canRename) {
+                                DropdownMenuItem(
+                                    text = { Text("Rename session") },
+                                    leadingIcon = { Icon(Icons.Outlined.Edit, null) },
+                                    onClick = { menu = false; vm.askRename() },
+                                    modifier = Modifier.testTag("chat-rename"),
+                                )
+                            }
+                            if (canMove) {
+                                DropdownMenuItem(
+                                    text = { Text("Move to Remote Control") },
+                                    leadingIcon = { Icon(Icons.Outlined.SettingsRemote, null) },
+                                    enabled = state.chat?.busy != true,
+                                    onClick = { menu = false; vm.askMoveToRemoteControl() },
+                                    modifier = Modifier.testTag("chat-move-rc"),
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -204,7 +230,11 @@ fun ClaudeChatScreen(profile: ServerProfile, screen: Screen.ClaudeChat, vms: App
     if (sessions.open) {
         SessionsSheet(sessions, state.chat?.id, onOpen = vm::openSession, onNew = vm::startNewChat,
             onArchive = vm.sessions::archive, onShowArchived = vm.sessions::showArchived, onDismiss = vm.sessions::hide,
-            canMove = state.canMoveToRemoteControl, onMove = vm::moveToRemoteControl)
+            canMove = state.canMoveToRemoteControl, onMove = vm::moveToRemoteControl,
+            canRename = state.canRename, onRename = vm::rename)
+    }
+    if (state.confirmRename) {
+        RenameSessionDialog(state.chat?.title.orEmpty(), onSave = vm::rename, onDismiss = vm::cancelRename)
     }
     if (state.confirmMove) {
         MoveToRemoteControlDialog(state.chat?.title?.ifBlank { null } ?: "This conversation",

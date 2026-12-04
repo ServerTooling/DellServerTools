@@ -80,6 +80,7 @@ data class ClaudeHostInfo(
 
     /** A session can be moved to Remote Control (agent 1.5.0+, `sessions/remote_control`). */
     val hasMoveToRemoteControl: Boolean get() = "move_to_remote_control" in features
+    val hasRenameSession: Boolean get() = "rename_session" in features
 }
 
 data class ClaudeFolders(val folders: List<ClaudeFolder>, val defaults: ClaudeDefaults, val user: String?)
@@ -188,6 +189,11 @@ class ClaudeHostClient(
     fun moveToRemoteControl(folder: String, session: String): ClaudeActionResult =
         ClaudeHostJson.action(JSONObject(request("POST", "/api/v1/sessions/remote_control",
             JSONObject().put("folder", folder).put("session", session))))
+
+    /** Names a conversation (agent 1.6.0+); returns the name as the agent stored it (whitespace folded). */
+    fun renameSession(folder: String, session: String, title: String): String =
+        JSONObject(request("POST", "/api/v1/sessions/rename",
+            JSONObject().put("folder", folder).put("session", session).put("title", title))).optString("title", title)
 
     fun archiveSession(folder: String, session: String, archived: Boolean) {
         request("POST", "/api/v1/sessions/archive",

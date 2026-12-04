@@ -73,6 +73,28 @@ class SessionList(private val scope: CoroutineScope, private val client: () -> C
         }
     }
 
+    /**
+     * Names [s] in [folder] (agent 1.6.0+): shown in the list at once, then as the PC stored it; [onRenamed] gets that
+     * name. A refusal shows in the sheet when it is open, else goes to [onFailed].
+     */
+    fun rename(
+        folder: String, s: ClaudeSession, title: String, onFailed: (String) -> Unit = {}, onRenamed: (String) -> Unit = {},
+    ) {
+        val c = client() ?: return
+        fun retitle(t: String) = _state.update { st ->
+            st.copy(sessions = st.sessions.map { if (it.session == s.session) it.copy(title = t) else it })
+        }
+        retitle(title)
+        scope.launch {
+            val r = withContext(Dispatchers.IO) { runCatching { c.renameSession(folder, s.session, title) } }
+            r.onSuccess { retitle(it); onRenamed(it) }.onFailure { e ->
+                val msg = e.message ?: "Couldn't rename it."
+                if (_state.value.open) _state.update { it.copy(error = msg) } else onFailed(msg)
+                if (_state.value.open && _state.value.folder == folder) load()
+            }
+        }
+    }
+
     fun load() {
         val c = client() ?: return
         val st = _state.value
