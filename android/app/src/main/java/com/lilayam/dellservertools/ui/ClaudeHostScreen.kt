@@ -581,9 +581,10 @@ private fun ModeSwitch(f: ClaudeFolder, busy: Boolean, vm: ClaudeHostViewModel, 
                             vm.setMode(f.name, ClaudeMode.IN_APP) { onChat(false, true) }
                         }, modifier = Modifier.testTag("mode-new-${f.name}")) { Text("Start a new conversation instead") }
                     }
+                    // In the same column: as the dialog's separate dismiss button it overlapped the long label above.
+                    TextButton(onClick = { asking = false }) { Text("Cancel") }
                 }
             },
-            dismissButton = { TextButton(onClick = { asking = false }) { Text("Cancel") } },
         )
     }
 }

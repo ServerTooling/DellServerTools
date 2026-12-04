@@ -208,7 +208,9 @@ private fun ChatPanel(state: ClaudeChatUiState, vm: ClaudeChatViewModel, context
         if (view.items.isNotEmpty()) list.animateScrollToItem(view.items.lastIndex)
     }
     Column(Modifier.fillMaxSize().imePadding()) {
-        if (!state.sync.connected) {
+        // Not while the first poll is still on its way: only once the PC was reached, a poll failed or a message waits.
+        val sync = state.sync
+        if (!sync.connected && (sync.error != null || sync.lastSeq > 0 || sync.outgoing.isNotEmpty())) {
             Text(
                 "Reconnecting… messages you send are kept and delivered when the PC answers.",
                 color = c.warnText, fontSize = 12.sp,

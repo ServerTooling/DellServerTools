@@ -84,6 +84,8 @@ class ClaudeChatE2ETest : E2ETest() {
         waitForTag("mode-confirm-myproject")
         compose.onNodeWithTag("mode-confirm-myproject").performClick()
         waitForTag("chat-input")
+        // A chat that is just opening isn't "reconnecting".
+        assertTrue(compose.onAllNodes(hasTestTag("chat-offline")).fetchSemanticsNodes().isEmpty())
         assertEquals("app", agent.mode("myproject"))
     }
 

@@ -25,6 +25,9 @@ import com.lilayam.dellservertools.ui.ClaudeChatViewModel
 import java.io.File
 import android.Manifest
 import android.os.Build
+import android.view.inputmethod.InputMethodManager
+import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
+import androidx.test.runner.lifecycle.Stage
 import androidx.test.rule.GrantPermissionRule
 import org.junit.After
 import org.junit.Before
@@ -57,6 +60,17 @@ class ScreenshotTest : ProxmoxE2ETestBase() {
 
     @After
     fun stopAgent() = agent.close()
+
+    /** Closes the keyboard the chat's message field opened: the screenshot can't show it, only the space it takes. */
+    private fun hideKeyboard() {
+        val ins = InstrumentationRegistry.getInstrumentation()
+        ins.runOnMainSync {
+            ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED).firstOrNull()?.let { a ->
+                a.getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(a.window.decorView.windowToken, 0)
+            }
+        }
+        Thread.sleep(500)
+    }
 
     private fun shot(name: String) {
         compose.waitForIdle()
@@ -170,11 +184,13 @@ class ScreenshotTest : ProxmoxE2ETestBase() {
             waitForText("You said: What does the build script do?")
             send("Run the tests, it needs permission")
             waitForTag("permission-allow")
+            hideKeyboard()
             shot("10-chat-permission")
             compose.onNodeWithTag("permission-allow").performClick()
             waitForText("npm test: 12 passed.")
             send("Share the report")
             waitForChatItem("file-report.txt")
+            hideKeyboard()
             shot("11-chat-file")
 
             compose.onNodeWithTag("chat-speak").performClick()
