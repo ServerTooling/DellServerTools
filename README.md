@@ -10,7 +10,7 @@ This repository holds every component, each in its own folder with its own relea
 | Folder | What | Releases |
 | --- | --- | --- |
 | [`android/`](android) | the app | `build-<N>` on every app change to `main`, `v*` tags; always the "latest" release |
-| [`linux-agent/`](linux-agent) | claude-rc agent for Linux PCs | `linux-agent-v<x.y.z>` tags |
+| [`linux-agent/`](linux-agent) | claude-rc agent for Linux PCs | `linux-agent-v<VERSION>` on every change to `main` with a new `VERSION` |
 | [`pve-runners/`](pve-runners) | ephemeral GitHub Actions runners on the Proxmox host (Go service) | `pve-runners-build-<n>` on every runner change to `main`, `pve-runners-v<x.y.z>` tags, `pve-runners-template-…` images |
 | [`pc-console/`](pc-console) | Windows launcher for the iDRAC6 Java console | none (run from a checkout) |
 
@@ -208,9 +208,10 @@ reads `releases/latest`.
 - **App** ([release.yml](.github/workflows/release.yml)): every push to `main` that changes `android/` (or that
   workflow) is published as a release named `build-<N>` (version code N, keeping the ten newest); every `v*` tag is
   published under its own name. Changes elsewhere (agent, docs) publish no APK.
-- **Linux agent** ([linux-agent-release.yml](.github/workflows/linux-agent-release.yml)): bump
-  `linux-agent/VERSION`, merge, then push the tag `linux-agent-v<VERSION>`. It publishes
-  `claude-control-<VERSION>.tar.gz` and `SHA256SUMS`, not marked latest. Agents update from it
+- **Linux agent** ([linux-agent-release.yml](.github/workflows/linux-agent-release.yml)): every push
+  to `main` that changes `linux-agent/` publishes `linux-agent-v<VERSION>` if that release doesn't exist yet,
+  creating the tag itself, so bump `linux-agent/VERSION` and merge (a merge without a bump publishes nothing). It
+  publishes `claude-control-<VERSION>.tar.gz` and `SHA256SUMS`, not marked latest. Agents update from it
   (`claude-rc update` or **Update** in the app); they read the releases list and pick the newest
   `linux-agent-v*` tag. Its tests run on changes to `linux-agent/` ([linux-agent.yml](.github/workflows/linux-agent.yml)).
 - **pve-runners** ([pve-runners-release.yml](.github/workflows/pve-runners-release.yml)): every push to `main`
