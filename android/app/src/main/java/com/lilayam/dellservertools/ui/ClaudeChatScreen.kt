@@ -41,6 +41,7 @@ import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Checklist
 import androidx.compose.material.icons.outlined.EditNote
 import androidx.compose.material.icons.outlined.PanTool
+import androidx.compose.material.icons.outlined.SettingsRemote
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -128,6 +129,15 @@ fun ClaudeChatScreen(profile: ServerProfile, screen: Screen.ClaudeChat, vms: App
             vm.clearMessage()
         }
     }
+    // Moved to Remote Control: back to the PC, whose card now shows Remote Control on this conversation.
+    LaunchedEffect(state.movedToRemoteControl) {
+        if (state.movedToRemoteControl) {
+            vms.servers.showMessage("Remote Control continues this conversation: open it in the Claude app.")
+            vm.leftAfterMove()
+            vms.claude.reload()
+            vms.servers.back()
+        }
+    }
     // Leaving the screen ends speak mode (mic off, service stopped); the chat keeps running on the PC.
     DisposableEffect(Unit) { onDispose { vm.stopSpeaking() } }
 
@@ -171,6 +181,12 @@ fun ClaudeChatScreen(profile: ServerProfile, screen: Screen.ClaudeChat, vms: App
                 }
             }
             if (state.chat != null) {
+                if (state.canMoveToRemoteControl && state.chat?.session != null) {
+                    IconButton(onClick = vm::askMoveToRemoteControl, enabled = state.chat?.busy != true,
+                        modifier = Modifier.testTag("chat-move-rc")) {
+                        Icon(Icons.Outlined.SettingsRemote, "Move to Remote Control")
+                    }
+                }
                 IconButton(onClick = vm::newChat, modifier = Modifier.testTag("chat-new")) { Icon(Icons.Filled.Add, "New session") }
                 if (state.speaking) {
                     IconButton(onClick = vm::stopSpeaking, modifier = Modifier.testTag("chat-type")) { Icon(Icons.Filled.Keyboard, "Type instead") }
@@ -187,7 +203,12 @@ fun ClaudeChatScreen(profile: ServerProfile, screen: Screen.ClaudeChat, vms: App
     }
     if (sessions.open) {
         SessionsSheet(sessions, state.chat?.id, onOpen = vm::openSession, onNew = vm::startNewChat,
-            onArchive = vm.sessions::archive, onShowArchived = vm.sessions::showArchived, onDismiss = vm.sessions::hide)
+            onArchive = vm.sessions::archive, onShowArchived = vm.sessions::showArchived, onDismiss = vm.sessions::hide,
+            canMove = state.canMoveToRemoteControl, onMove = vm::moveToRemoteControl)
+    }
+    if (state.confirmMove) {
+        MoveToRemoteControlDialog(state.chat?.title?.ifBlank { null } ?: "This conversation",
+            onConfirm = vm::moveToRemoteControl, onDismiss = vm::cancelMoveToRemoteControl)
     }
     if (state.confirmNew) {
         AlertDialog(

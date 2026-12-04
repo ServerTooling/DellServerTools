@@ -400,4 +400,81 @@ class ClaudeChatE2ETest : E2ETest() {
         tapTag("session-archive-$conv")
         waitUntil { agent.chat.archivedIds().isEmpty() }
     }
+
+    /** Move to Remote Control from the chat: asked first, then the PC carries on there and the app goes back to it. */
+    @Test
+    fun moveAChatToRemoteControlAndBack() {
+        agent.hasSessions = true
+        agent.hasMoveToRemoteControl = true
+        pairAndOpen()
+        tapInDeck("chat-myproject")
+        waitForTag("chat-empty")
+        val id = agent.chat.ids().single()
+        val session = agent.chat.sessionOf(id)
+        send("hello there")
+        waitForText("You said: hello there")
+
+        tap("chat-move-rc")
+        waitForTag("move-rc-dialog")
+        tap("move-rc-no")
+        waitUntil { compose.onAllNodes(hasTestTag("move-rc-dialog")).fetchSemanticsNodes().isEmpty() }
+        assertTrue(agent.chat.rcSession("myproject") == null)
+        tap("chat-move-rc")
+        tapTag("move-rc-yes")
+        // Back on the PC screen: Remote Control runs on that conversation, and the card no longer counts the chat.
+        waitForTag("claude-folders")
+        assertEquals(session, agent.chat.rcSession("myproject"))
+        assertTrue("myproject start $session" in agent.actions)
+        compose.onNodeWithTag("claude-folders").performScrollToNode(hasTestTag("inapp-myproject"))
+        waitUntil {
+            compose.onAllNodes(hasTestTag("inapp-myproject") and hasText("IN-APP · NONE YET")).fetchSemanticsNodes().isNotEmpty()
+        }
+
+        // Its row says so; opening it offers to move it back into the app, which stops Remote Control.
+        tapInDeck("sessions-myproject")
+        waitForText("in Remote Control", substring = true)
+        tapTag("session-$session")
+        tapTag("chat-take-over")
+        waitForText("You said: hello there")
+        assertTrue(agent.chat.rcSession("myproject") == null)
+        assertEquals(listOf(id), agent.chat.ids())
+    }
+
+    /** Move to Remote Control from a Sessions row, and archived sessions don't count on the folder card. */
+    @Test
+    fun moveASessionRowToRemoteControlAndCountOnlyActiveSessions() {
+        agent.hasSessions = true
+        agent.hasMoveToRemoteControl = true
+        val conv = agent.chat.addConversation("myproject", "Fix the login bug")
+        val old = agent.chat.addConversation("myproject", "Old work")
+        agent.chat.openSession("myproject", conv)
+        agent.chat.openSession("myproject", old)
+        agent.chat.archive("myproject", old, true)
+        pairAndOpen()
+        compose.onNodeWithTag("claude-folders").performScrollToNode(hasTestTag("inapp-myproject"))
+        waitUntil {
+            compose.onAllNodes(hasTestTag("inapp-myproject") and hasText("IN-APP · 1 SESSION")).fetchSemanticsNodes().isNotEmpty()
+        }
+        tapInDeck("sessions-myproject")
+        waitForText("Fix the login bug")
+        tapTag("session-move-$conv")
+        tapTag("move-rc-yes")
+        waitUntil { agent.chat.rcSession("myproject") == conv }
+        waitForText("in Remote Control", substring = true)
+        // Already there: no move button on its row.
+        waitUntil { compose.onAllNodes(hasTestTag("session-move-$conv")).fetchSemanticsNodes().isEmpty() }
+    }
+
+    /** A conversation that began in Remote Control opens with its earlier turns (agent 1.5.0+ sends them as history). */
+    @Test
+    fun aConversationFromRemoteControlShowsItsEarlierTurns() {
+        agent.hasSessions = true
+        val conv = agent.chat.addConversation("myproject", "Tailscale", history = listOf(
+            "Install Tailscale on this PC" to "Tailscale is installed and logged in."))
+        pairAndOpen()
+        tapInDeck("sessions-myproject")
+        tapTag("session-$conv")
+        waitForText("Install Tailscale on this PC")
+        waitForText("Tailscale is installed and logged in.")
+    }
 }

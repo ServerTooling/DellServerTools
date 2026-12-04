@@ -23,6 +23,7 @@ import com.lilayam.dellservertools.core.claude.ClaudeChatInfo
 import com.lilayam.dellservertools.core.claude.ClaudeHostClient
 import com.lilayam.dellservertools.core.claude.PermissionMode
 import com.lilayam.dellservertools.core.claude.chatApi
+import com.lilayam.dellservertools.core.claude.target
 import com.lilayam.dellservertools.core.voice.SpeechIn
 import com.lilayam.dellservertools.core.voice.SpeechOut
 import com.lilayam.dellservertools.core.voice.VoiceChat
@@ -80,6 +81,12 @@ data class ClaudeChatUiState(
     val hasSessions: Boolean = false,
     /** "+" was tapped in a chat with messages: asking before a new session starts. */
     val confirmNew: Boolean = false,
+    /** Sessions can move to Remote Control (agent 1.5.0+): the button shows. */
+    val canMoveToRemoteControl: Boolean = false,
+    /** The Remote Control button was tapped: asking before this chat's conversation moves there. */
+    val confirmMove: Boolean = false,
+    /** This chat's conversation moved to Remote Control: the screen goes back to the PC. */
+    val movedToRemoteControl: Boolean = false,
     /** Opening this conversation failed because Remote Control uses it: offering to move it into the app. */
     val takeOverOffer: String? = null,
     val voice: VoiceState = VoiceState(),
@@ -143,7 +150,10 @@ class ClaudeChatViewModel(app: Application) : AndroidViewModel(app) {
             val result = withContext(Dispatchers.IO) {
                 runCatching {
                     val info = client.info()
-                    _state.update { it.copy(canPickMode = info.hasPermissionMode, hasSessions = info.hasSessions) }
+                    _state.update {
+                        it.copy(canPickMode = info.hasPermissionMode, hasSessions = info.hasSessions,
+                            canMoveToRemoteControl = info.hasMoveToRemoteControl)
+                    }
                     step(0, "Agent reached over Tailscale")
                     addStep("Starting Claude in ~/repos/$folder")
                     client.startChat(folder, target)
@@ -212,7 +222,36 @@ class ClaudeChatViewModel(app: Application) : AndroidViewModel(app) {
     fun openSession(s: ClaudeSession) {
         val c = client ?: return
         sessions.hide()
-        open(c, _state.value.folder, _state.value.speaking, s.chat?.let { ChatTarget.Chat(it) } ?: ChatTarget.Session(s.session))
+        open(c, _state.value.folder, _state.value.speaking, s.target())
+    }
+
+    /** The screen left after a move: the next open starts fresh (the chat lets go of its conversation on the PC). */
+    fun leftAfterMove() {
+        close()
+        client = null
+        _state.value = ClaudeChatUiState()
+    }
+
+    fun askMoveToRemoteControl() = _state.update { it.copy(confirmMove = true) }
+
+    fun cancelMoveToRemoteControl() = _state.update { it.copy(confirmMove = false) }
+
+    /** Moves this chat's conversation to Remote Control (the chat stops; Sessions moves it back). */
+    fun moveToRemoteControl() {
+        val chat = _state.value.chat ?: return
+        val session = chat.session ?: return
+        _state.update { it.copy(confirmMove = false) }
+        moveToRemoteControl(ClaudeSession(session, chat.title, chat.updated, false, chat.id, chat.running, chat.busy))
+    }
+
+    /** From the sessions list or the header: Remote Control continues [s]; leaving the chat if it was this one. */
+    fun moveToRemoteControl(s: ClaudeSession) {
+        sessions.moveToRemoteControl(_state.value.folder, s, onFailed = { msg -> _state.update { it.copy(message = msg) } }) {
+            if (s.chat != null && s.chat == _state.value.chat?.id) {
+                sessions.hide()
+                _state.update { it.copy(movedToRemoteControl = true) }
+            }
+        }
     }
 
     /** Moves Remote Control's conversation into the app (Remote Control stops). */

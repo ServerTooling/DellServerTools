@@ -53,6 +53,7 @@ class FakeClaudeChats {
         var permissionVoice = false
         var slow = false
         var mode = "default"
+        var released = false
         val queue = ArrayDeque<Sent>()
         val busy get() = permission != null || slow
     }
@@ -84,10 +85,12 @@ class FakeClaudeChats {
     private fun info(c: Chat) = JSONObject().put("id", c.id).put("folder", c.folder).put("title", c.title)
         .put("created", c.created).put("updated", c.events.lastOrNull()?.optLong("t") ?: c.created)
         .put("continued", false).put("running", c.running).put("busy", c.busy).put("permissionMode", c.mode)
+        .put("session", c.session).put("archived", c.session in archived).put("movedToRemoteControl", c.released)
 
     @Synchronized
     fun start(folder: String, new: Boolean): JSONObject {
-        val existing = chats.values.filter { it.folder == folder }.maxByOrNull { it.used }
+        val existing = chats.values.filter { it.folder == folder && it.session !in archived && !it.released }
+            .maxByOrNull { it.used }
         val c = if (existing != null && !new) existing else newChat(folder)
         return opened(c)
     }
@@ -100,6 +103,7 @@ class FakeClaudeChats {
 
     private fun opened(c: Chat): JSONObject {
         c.running = true
+        c.released = false
         counter++
         c.used = now()
         archived -= c.session
@@ -113,7 +117,10 @@ class FakeClaudeChats {
 
     // ------------------------------------------------------------------ sessions (agent 1.4.0+)
 
-    private data class Conversation(val session: String, val folder: String, val title: String, val updated: Long)
+    private data class Conversation(
+        val session: String, val folder: String, val title: String, val updated: Long,
+        val history: List<Pair<String, String>> = emptyList(),
+    )
 
     /** Conversations that aren't in-app chats (Remote Control, terminal), as `claude --resume` would list them. */
     private val conversations = linkedMapOf<String, Conversation>()
@@ -121,9 +128,10 @@ class FakeClaudeChats {
 
     /** Adds a Remote Control or terminal conversation to [folder]; returns its session id. */
     @Synchronized
-    fun addConversation(folder: String, title: String, updated: Long = now()): String {
+    fun addConversation(folder: String, title: String, updated: Long = now(),
+                        history: List<Pair<String, String>> = emptyList()): String {
         val id = uuid()
-        conversations[id] = Conversation(id, folder, title, updated)
+        conversations[id] = Conversation(id, folder, title, updated, history)
         return id
     }
 
@@ -142,6 +150,7 @@ class FakeClaudeChats {
                 .put("updated", maxOf(conv?.updated ?: 0, c?.let { ch -> ch.events.lastOrNull()?.optLong("t") ?: ch.created } ?: 0))
                 .put("archived", id in archived).put("chat", c?.id ?: JSONObject.NULL)
                 .put("running", c?.running ?: false).put("busy", c?.busy ?: false)
+                .put("remoteControl", rcSessions[folder] == id)
         }.sortedByDescending { it.optLong("updated") }
     }
 
@@ -160,6 +169,33 @@ class FakeClaudeChats {
     @Synchronized
     fun archivedIds(): Set<String> = archived.toSet()
 
+    /** The conversation Remote Control runs on per folder, after a move to Remote Control (agent 1.5.0+). */
+    private val rcSessions = mutableMapOf<String, String>()
+
+    @Synchronized
+    fun rcSession(folder: String): String? = rcSessions[folder]
+
+    /** Remote Control stopped in [folder]. */
+    @Synchronized
+    fun rcStopped(folder: String) {
+        rcSessions -= folder
+    }
+
+    /** `sessions/remote_control`: its chat sleeps and lets go of it, Remote Control runs on it. */
+    @Synchronized
+    fun moveToRemoteControl(folder: String, session: String) {
+        val held = chats.values.firstOrNull { it.folder == folder && it.session == session }
+        if (held == null && conversations[session]?.folder != folder) throw Refused(404, "unknown_session", "unknown session")
+        if (held != null && conversations[session] == null && held.events.none { it.optString("type") == "user" }) {
+            throw Refused(409, "empty_session", "Nothing to continue yet: send a message in this session first.")
+        }
+        if (held?.busy == true) throw Refused(409, "busy", "Claude is working in this session; move it once it's done.")
+        held?.running = false
+        held?.released = true
+        archived -= session
+        rcSessions[folder] = session
+    }
+
     @Synchronized
     fun openChat(folder: String, id: String): JSONObject {
         val c = chats[id]?.takeIf { it.folder == folder } ?: throw Refused(404, "unknown_chat", "This session no longer exists on the PC.")
@@ -169,8 +205,17 @@ class FakeClaudeChats {
     @Synchronized
     fun openSession(folder: String, session: String): JSONObject {
         chats.values.firstOrNull { it.folder == folder && it.session == session }?.let { return opened(it) }
-        if (conversations[session]?.folder != folder) throw Refused(404, "unknown_session", "This conversation no longer exists on the PC.")
-        return opened(newChat(folder, session))
+        val conv = conversations[session]
+        if (conv?.folder != folder) throw Refused(404, "unknown_session", "This conversation no longer exists on the PC.")
+        val c = newChat(folder, session)
+        // Like the agent (1.5.0+): a chat on a conversation from elsewhere shows its turns so far, marked `history`.
+        conv.history.forEachIndexed { i, (prompt, reply) ->
+            emit(c, "user", JSONObject().put("id", "h$i").put("text", prompt).put("voice", false)
+                .put("files", JSONArray()).put("history", true))
+            emit(c, "assistant", JSONObject().put("text", reply).put("history", true))
+            emit(c, "turn_end", JSONObject().put("ok", true).put("interrupted", false).put("history", true))
+        }
+        return opened(c)
     }
 
     @Synchronized
@@ -179,6 +224,9 @@ class FakeClaudeChats {
     /** The conversation an in-app chat is on. */
     @Synchronized
     fun sessionOf(chatId: String): String = chat(chatId).session
+
+    @Synchronized
+    fun sessionOfOrNull(chatId: String): String? = chats[chatId]?.session
 
     private fun chat(id: String) = chats[id] ?: throw Refused(400, "unknown_chat", "unknown chat")
 

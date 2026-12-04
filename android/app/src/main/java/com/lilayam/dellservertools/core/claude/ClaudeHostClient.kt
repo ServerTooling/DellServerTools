@@ -77,6 +77,9 @@ data class ClaudeHostInfo(
 
     /** Several in-app sessions per folder next to Remote Control, the sessions list and archive (agent 1.4.0+). */
     val hasSessions: Boolean get() = "sessions" in features
+
+    /** A session can be moved to Remote Control (agent 1.5.0+, `sessions/remote_control`). */
+    val hasMoveToRemoteControl: Boolean get() = "move_to_remote_control" in features
 }
 
 data class ClaudeFolders(val folders: List<ClaudeFolder>, val defaults: ClaudeDefaults, val user: String?)
@@ -181,6 +184,11 @@ class ClaudeHostClient(
             "/api/v1/sessions?folder=${enc(folder)}" + if (archived) "&archived=1" else "")))
 
     /** Hides a conversation from [sessions] (nothing is deleted), or brings it back. */
+    /** Remote Control continues [session] (its in-app chat lets go of it); agent 1.5.0+. */
+    fun moveToRemoteControl(folder: String, session: String): ClaudeActionResult =
+        ClaudeHostJson.action(JSONObject(request("POST", "/api/v1/sessions/remote_control",
+            JSONObject().put("folder", folder).put("session", session))))
+
     fun archiveSession(folder: String, session: String, archived: Boolean) {
         request("POST", "/api/v1/sessions/archive",
             JSONObject().put("folder", folder).put("session", session).put("archived", archived))

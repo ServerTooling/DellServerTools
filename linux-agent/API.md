@@ -293,7 +293,7 @@ Response **200**: `{"code": <claude-rc exit code>, "output": "…", "status": <f
 `{"chats": [<chat>…]}`, newest first (all folders without `folder`). A chat:
 
 ```json
-{"id": "0123456789abcdef", "folder": "myproject", "title": "first words of the first message",
+{"id": "0123456789abcdef", "folder": "myproject", "session": "<conversation uuid>", "title": "first words of the first message",
  "created": 1700000000, "updated": 1700000100, "lastUsed": 1700000100, "continued": true, "permissionMode": "default",
  "archived": false, "movedToRemoteControl": false, "running": true, "busy": false}
 ```
@@ -302,7 +302,7 @@ Response **200**: `{"code": <claude-rc exit code>, "output": "…", "status": <f
 when the app last opened it or sent to it (Claude's own events don't count). `running`: its
 runner is up (it sleeps after 20 idle minutes and wakes with the next message, same conversation). `busy`:
 Claude is working on a turn. `permissionMode` (1.3.0+): the mode Claude is in, see `chat/permission_mode`.
-`archived` (1.5.0+): its conversation is archived (`sessions/archive`). `movedToRemoteControl` (1.5.0+): it was
+`session` (1.5.0+): its conversation's id (as in `GET sessions`). `archived` (1.5.0+): its conversation is archived (`sessions/archive`). `movedToRemoteControl` (1.5.0+): it was
 moved to Remote Control (`sessions/remote_control`) and isn't opened in the app since.
 
 ### `POST /api/v1/chat/start`

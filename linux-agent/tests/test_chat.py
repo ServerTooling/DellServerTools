@@ -498,6 +498,7 @@ class ChatTest(unittest.TestCase):
         code, body = self.post("/api/v1/chat/start", {"folder": "myproject", "session": sid})
         cid = body["chat"]["id"]
         self.assertFalse(body["chat"]["archived"])
+        self.assertEqual(sid, body["chat"]["session"])
         self.post("/api/v1/sessions/archive", {"folder": "myproject", "session": sid, "archived": True})
         code, body = self.get("/api/v1/chats?folder=myproject")
         self.assertEqual([(cid, True)], [(c["id"], c["archived"]) for c in body["chats"]])

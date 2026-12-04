@@ -16,6 +16,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.outlined.Archive
+import androidx.compose.material.icons.outlined.SettingsRemote
 import androidx.compose.material.icons.outlined.Unarchive
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
@@ -26,6 +27,10 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -43,7 +48,8 @@ import java.util.Date
 
 /**
  * Every Claude conversation in a folder (what `claude --resume` lists on the PC, plus in-app chats): tap one to
- * continue it in the app, archive to hide it (nothing is deleted), or start a new session.
+ * continue it in the app, archive to hide it (nothing is deleted), move it to Remote Control (agent 1.5.0+), or start
+ * a new session.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -55,8 +61,11 @@ fun SessionsSheet(
     onArchive: (ClaudeSession, Boolean) -> Unit,
     onShowArchived: (Boolean) -> Unit,
     onDismiss: () -> Unit,
+    canMove: Boolean = false,
+    onMove: (ClaudeSession) -> Unit = {},
 ) {
     val c = Blueprint.colors
+    var askMove by remember { mutableStateOf<ClaudeSession?>(null) }
     val now = System.currentTimeMillis() / 1000
     val date = DateFormat.getDateInstance(DateFormat.MEDIUM)
     ModalBottomSheet(onDismissRequest = onDismiss, containerColor = c.background, modifier = Modifier.testTag("sessions-sheet")) {
@@ -86,7 +95,8 @@ fun SessionsSheet(
                     items(state.sessions, key = { it.session }) { s ->
                         SessionRow(s, current = s.chat != null && s.chat == currentChat,
                             ago = SessionText.ago(s.updated, now) { date.format(Date(it * 1000)) },
-                            onOpen = { onOpen(s) }, onArchive = { onArchive(s, !s.archived) })
+                            canMove = canMove && !s.archived && !s.remoteControl, moving = state.moving == s.session,
+                            onOpen = { onOpen(s) }, onArchive = { onArchive(s, !s.archived) }, onMove = { askMove = s })
                     }
                 }
             }
@@ -95,10 +105,33 @@ fun SessionsSheet(
             }
         }
     }
+    askMove?.let { s ->
+        MoveToRemoteControlDialog(SessionText.title(s), onConfirm = { askMove = null; onMove(s) }, onDismiss = { askMove = null })
+    }
+}
+
+/** Asks before a session moves to Remote Control: its in-app chat stops there. */
+@Composable
+fun MoveToRemoteControlDialog(title: String, onConfirm: () -> Unit, onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        modifier = Modifier.testTag("move-rc-dialog"),
+        title = { Text("Move to Remote Control?") },
+        text = {
+            Text("\u201c$title\u201d continues in Remote Control, so you can pick it up in the Claude app. It stops here " +
+                "in the app (Remote Control already running in this folder restarts on it). Move it back any time " +
+                "from Sessions.")
+        },
+        confirmButton = { TextButton(onClick = onConfirm, modifier = Modifier.testTag("move-rc-yes")) { Text("Move") } },
+        dismissButton = { TextButton(onClick = onDismiss, modifier = Modifier.testTag("move-rc-no")) { Text("Cancel") } },
+    )
 }
 
 @Composable
-private fun SessionRow(s: ClaudeSession, current: Boolean, ago: String, onOpen: () -> Unit, onArchive: () -> Unit) {
+private fun SessionRow(
+    s: ClaudeSession, current: Boolean, ago: String, canMove: Boolean, moving: Boolean,
+    onOpen: () -> Unit, onArchive: () -> Unit, onMove: () -> Unit,
+) {
     val c = Blueprint.colors
     val shape = RoundedCornerShape(3.dp)
     Row(
@@ -118,10 +151,20 @@ private fun SessionRow(s: ClaudeSession, current: Boolean, ago: String, onOpen: 
                 ago.takeIf { it.isNotBlank() },
                 if (current) "open now" else null,
                 if (s.busy) "working" else null,
-                if (s.chat != null) "in app" else "Remote Control or terminal",
+                when {
+                    moving -> "moving to Remote Control…"
+                    s.remoteControl -> "in Remote Control"
+                    s.chat != null -> "in app"
+                    else -> "Remote Control or terminal"
+                },
             )
             Text(tags.joinToString(" · "), color = if (s.busy) c.okText else c.muted, fontFamily = BlueprintFonts.mono,
                 fontSize = 11.sp, modifier = Modifier.padding(top = 2.dp))
+        }
+        if (canMove) {
+            IconButton(onClick = onMove, enabled = !s.busy && !moving, modifier = Modifier.testTag("session-move-${s.session}")) {
+                Icon(Icons.Outlined.SettingsRemote, "Move to Remote Control", tint = c.muted)
+            }
         }
         IconButton(onClick = onArchive, enabled = !s.busy, modifier = Modifier.testTag("session-archive-${s.session}")) {
             Icon(if (s.archived) Icons.Outlined.Unarchive else Icons.Outlined.Archive,

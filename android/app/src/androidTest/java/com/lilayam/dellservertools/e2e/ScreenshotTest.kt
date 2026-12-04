@@ -303,4 +303,55 @@ class ScreenshotTest : ProxmoxE2ETestBase() {
             ClaudeChatViewModel.startService = true
         }
     }
+
+    @Test
+    fun claudeMoveToRemoteControlScreens() {
+        agent.hasChat = true
+        agent.hasSessions = true
+        agent.hasMoveToRemoteControl = true
+        val tailscale = agent.chat.addConversation("myproject", "Tailscale installation", 1_700_000_000L, listOf(
+            "Install Tailscale on this PC and log it in" to "Tailscale is installed. Run `sudo tailscale up` and open " +
+                "the link it prints to log this PC in.",
+            "Done, it's logged in" to "This PC now shows up in your tailnet as mypc."))
+        agent.chat.addConversation("myproject", "Clean up old merged worktrees", 1_699_900_000L)
+        ClaudeChatViewModel.startService = false
+        try {
+            launch()
+            waitForText("Linux PC (Claude)")
+            tap("add-linux-claude")
+            waitForText("Pairing code")
+            type("field-name", "mypc")
+            type("field-host", "127.0.0.1")
+            type("field-port", agent.port.toString(), replace = true)
+            type("field-pair-code", "123456")
+            tap("save")
+            waitForText("Linux · Claude · 127.0.0.1:${agent.port}")
+            waitUntil(15_000) { compose.onAllNodesWithText("Paired with", substring = true).fetchSemanticsNodes().isEmpty() }
+            compose.onAllNodesWithText("mypc").onLast().performClick()
+            waitForText("Claude · Linux PC")
+            compose.onNodeWithTag("claude-folders").performScrollToNode(hasTestTag("sessions-myproject"))
+            compose.onNodeWithTag("sessions-myproject").performClick()
+            waitForTag("session-$tailscale")
+            compose.onNodeWithTag("session-$tailscale").performClick()
+            waitForText("This PC now shows up in your tailnet as mypc.")
+            shot("25-chat-earlier-turns")
+
+            compose.onNodeWithTag("chat-sessions").performClick()
+            waitForTag("session-move-$tailscale")
+            shot("26-sessions-move-button")
+            compose.onNodeWithTag("session-move-$tailscale").performClick()
+            waitForTag("move-rc-dialog")
+            shot("27-move-to-remote-control")
+            compose.onNodeWithTag("move-rc-yes").performClick()
+
+            waitForText("Claude · Linux PC")
+            waitUntil { agent.chat.rcSession("myproject") == tailscale }
+            compose.onNodeWithTag("claude-folders").performScrollToNode(hasTestTag("sessions-myproject"))
+            compose.onNodeWithTag("sessions-myproject").performClick()
+            waitForText("in Remote Control", substring = true)
+            shot("28-session-in-remote-control")
+        } finally {
+            ClaudeChatViewModel.startService = true
+        }
+    }
 }

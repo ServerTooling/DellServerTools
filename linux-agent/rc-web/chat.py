@@ -237,7 +237,7 @@ def chat_summary(d, meta, ping=True, hidden=None):
     hidden = archived_sessions() if hidden is None else hidden
     updated = _mtime(d / "events.jsonl", meta.get("created", 0))
     st = runner_state(d) if ping else {"running": False, "busy": False}
-    return {"id": meta["id"], "folder": meta["folder"], "title": meta.get("title") or "",
+    return {"id": meta["id"], "folder": meta["folder"], "session": meta.get("sessionId"), "title": meta.get("title") or "",
             "created": meta.get("created", 0), "updated": updated, "lastUsed": last_used(d) // 10**9,
             "continued": bool(meta.get("continued")),
             "archived": meta.get("sessionId") in hidden, "movedToRemoteControl": released(d),
