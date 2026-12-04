@@ -346,8 +346,12 @@ class ScreenshotTest : ProxmoxE2ETestBase() {
 
             waitForText("Claude · Linux PC")
             waitUntil { agent.chat.rcSession("myproject") == tailscale }
+            // The chat screen leaves after the move; wait until it is gone so the tap reaches the host screen.
+            waitUntil { compose.onAllNodes(hasTestTag("chat-sessions")).fetchSemanticsNodes().isEmpty() }
+            compose.waitForIdle()
             compose.onNodeWithTag("claude-folders").performScrollToNode(hasTestTag("sessions-myproject"))
             compose.onNodeWithTag("sessions-myproject").performClick()
+            waitForTag("session-$tailscale")
             waitForText("in Remote Control", substring = true)
             shot("28-session-in-remote-control")
         } finally {
