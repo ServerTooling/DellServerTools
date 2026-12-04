@@ -146,7 +146,8 @@ fun ClaudeChatScreen(profile: ServerProfile, screen: Screen.ClaudeChat, vms: App
                 state.error != null -> "Offline"
                 state.sync.view.openPermission != null -> "Needs you"
                 online -> "Online"
-                else -> "Reconnecting"
+                state.sync.reconnecting -> "Reconnecting"
+                else -> "Connecting"
             },
             onBack = { vms.servers.back() },
         ) {
@@ -208,9 +209,7 @@ private fun ChatPanel(state: ClaudeChatUiState, vm: ClaudeChatViewModel, context
         if (view.items.isNotEmpty()) list.animateScrollToItem(view.items.lastIndex)
     }
     Column(Modifier.fillMaxSize().imePadding()) {
-        // Not while the first poll is still on its way: only once the PC was reached, a poll failed or a message waits.
-        val sync = state.sync
-        if (!sync.connected && (sync.error != null || sync.lastSeq > 0 || sync.outgoing.isNotEmpty())) {
+        if (state.sync.reconnecting) {
             Text(
                 "Reconnecting… messages you send are kept and delivered when the PC answers.",
                 color = c.warnText, fontSize = 12.sp,

@@ -76,6 +76,9 @@ data class ChatSyncState(
     val error: String? = null,
 ) {
     val lastSeq: Long get() = events.lastOrNull()?.seq ?: 0
+
+    /** The PC is out of reach after it answered, a poll failed or a message waits; not while the first poll is on its way. */
+    val reconnecting: Boolean get() = !connected && (error != null || lastSeq > 0 || outgoing.isNotEmpty())
     val view: ChatView get() = ChatTimeline.build(events, partial, outgoing)
 }
 

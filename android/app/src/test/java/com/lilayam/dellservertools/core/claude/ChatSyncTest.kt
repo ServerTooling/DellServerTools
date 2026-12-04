@@ -140,4 +140,12 @@ class ChatSyncTest {
         s.pollOnce(0)
         assertEquals(1200, delivered.size)
     }
+
+    @Test
+    fun `a chat that is just opening is connecting; reconnecting needs a failure, history or a waiting message`() {
+        assertFalse(ChatSyncState().reconnecting, "a chat that is just opening is connecting, not reconnecting")
+        assertFalse(ChatSyncState(connected = true, error = null).reconnecting)
+        assertTrue(ChatSyncState(error = "timeout").reconnecting)
+        assertTrue(ChatSyncState(outgoing = listOf(OutgoingMessage("m1", "hi", false, emptyList()))).reconnecting)
+    }
 }
