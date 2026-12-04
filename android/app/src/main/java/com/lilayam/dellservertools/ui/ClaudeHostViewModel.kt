@@ -9,6 +9,7 @@ import com.lilayam.dellservertools.core.claude.ClaudeFolder
 import com.lilayam.dellservertools.core.claude.ClaudeHostClient
 import com.lilayam.dellservertools.core.claude.ClaudeHostInfo
 import com.lilayam.dellservertools.core.claude.ClaudeKey
+import com.lilayam.dellservertools.core.claude.ClaudeMode
 import com.lilayam.dellservertools.core.claude.ClaudeStats
 import com.lilayam.dellservertools.core.claude.ClaudeUpdateCheck
 import java.net.ConnectException
@@ -122,7 +123,10 @@ class ClaudeHostViewModel : ViewModel() {
         act(folder) { it.setAutostart(folder, on) }
     }
 
-    private fun act(folder: String, call: (ClaudeHostClient) -> ClaudeActionResult) {
+    /** Remote Control or in-app chats for [folder]; [then] runs once the PC has switched. */
+    fun setMode(folder: String, mode: ClaudeMode, then: () -> Unit = {}) = act(folder, then) { it.setMode(folder, mode) }
+
+    private fun act(folder: String, then: () -> Unit = {}, call: (ClaudeHostClient) -> ClaudeActionResult) {
         val c = client ?: return
         if (folder in _state.value.busy) return
         _state.update { it.copy(busy = it.busy + folder) }
@@ -133,6 +137,7 @@ class ClaudeHostViewModel : ViewModel() {
                 _state.update { s ->
                     s.copy(busy = s.busy - folder, output = s.output + (folder to r.output), folders = s.folders.withStatus(r.status))
                 }
+                then()
             }.onFailure { e ->
                 _state.update { it.copy(busy = it.busy - folder, output = it.output + (folder to "ERR: ${describe(e)}")) }
                 if (e is ClaudeApiException && e.httpStatus == 401) fail(e) else poll()
@@ -226,6 +231,8 @@ class ClaudeHostViewModel : ViewModel() {
                     "This PC doesn't know this phone any more. Edit the PC and pair again (claude-rc pair)."
                 "skew" -> "This phone's clock is more than a minute off the PC's. Set both to automatic time."
                 "forbidden" -> "The PC refused this phone's Tailscale account. Sign in to Tailscale as the PC's owner."
+                "not_trusted" -> "Claude hasn't been trusted in this folder yet. Start Remote Control once and answer its trust " +
+                    "question (or open Claude there on the PC), then switch."
                 else -> e.message ?: "Error ${e.httpStatus}"
             }
             causes.any { it is UnknownHostException || it is ConnectException } ->

@@ -161,9 +161,9 @@ def main():
                                                      "tool_use_id": "toolu_x"}))
             if answer["behavior"] == "allow":
                 tool_use("Bash", {"command": "ls"}, sid, "README.md")
-                say = "Allowed, I ran ls."
+                say = "Done, I ran the command."
             else:
-                say = "Denied, I did not run it."
+                say = "Okay, I did not run it."
             reply_text(("<spoken>%s</spoken> Details follow." % say) if voice else say, sid)
             result(sid, True, say)
         elif "share" in said_first.lower():

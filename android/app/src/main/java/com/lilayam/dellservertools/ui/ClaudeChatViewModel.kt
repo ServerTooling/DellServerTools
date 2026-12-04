@@ -1,0 +1,376 @@
+package com.lilayam.dellservertools.ui
+
+import android.app.Application
+import android.content.Context
+import android.net.Uri
+import android.provider.OpenableColumns
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.lilayam.dellservertools.core.claude.CachedChat
+import com.lilayam.dellservertools.core.claude.ChatCache
+import com.lilayam.dellservertools.core.claude.ChatFile
+import com.lilayam.dellservertools.core.claude.ChatSync
+import com.lilayam.dellservertools.core.claude.ChatSyncState
+import com.lilayam.dellservertools.core.claude.ChatUploader
+import com.lilayam.dellservertools.core.claude.ClaudeApiException
+import com.lilayam.dellservertools.core.claude.ClaudeChatInfo
+import com.lilayam.dellservertools.core.claude.ClaudeHostClient
+import com.lilayam.dellservertools.core.claude.chatApi
+import com.lilayam.dellservertools.core.voice.SpeechIn
+import com.lilayam.dellservertools.core.voice.SpeechOut
+import com.lilayam.dellservertools.core.voice.VoiceChat
+import com.lilayam.dellservertools.core.voice.VoiceController
+import com.lilayam.dellservertools.core.voice.VoiceInput
+import com.lilayam.dellservertools.core.voice.VoiceState
+import com.lilayam.dellservertools.voice.AndroidSpeechIn
+import com.lilayam.dellservertools.voice.AndroidSpeechOut
+import com.lilayam.dellservertools.voice.VoiceService
+import java.io.File
+import java.io.IOException
+import java.net.ConnectException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/** A file being attached to the next message. */
+data class Attachment(val key: String, val name: String, val size: Long, val sent: Long = 0,
+                      val file: ChatFile? = null, val error: String? = null) {
+    val done: Boolean get() = file != null
+}
+
+/** One step of "Bringing Claude up". */
+data class ConnectStep(val label: String, val done: Boolean, val failed: Boolean = false)
+
+data class ClaudeChatUiState(
+    val folder: String = "",
+    val host: String = "",
+    val connecting: Boolean = false,
+    val steps: List<ConnectStep> = emptyList(),
+    val error: String? = null,
+    val chat: ClaudeChatInfo? = null,
+    val sync: ChatSyncState = ChatSyncState(),
+    val attachments: List<Attachment> = emptyList(),
+    /** Files being downloaded, by file id, with the bytes so far. */
+    val downloads: Map<String, Long> = emptyMap(),
+    val speaking: Boolean = false,
+    val voice: VoiceState = VoiceState(),
+    val message: String? = null,
+)
+
+/** The phone's copy of each chat, in app-private files (history survives app restarts and lost connections). */
+class FileChatCache(context: Context) : ChatCache {
+    private val dir = File(context.filesDir, "claude-chats").apply { mkdirs() }
+
+    private fun file(key: String) = File(dir, key.replace(Regex("[^A-Za-z0-9._-]"), "_") + ".json")
+
+    override fun load(key: String): CachedChat? = runCatching { CachedChat.fromJson(file(key).readText()) }.getOrNull()
+
+    override fun save(key: String, chat: CachedChat) {
+        val f = file(key)
+        val tmp = File(f.path + ".tmp")
+        runCatching {
+            tmp.writeText(chat.toJson())
+            tmp.renameTo(f)
+        }
+    }
+}
+
+/** In-app chat with Claude Code on a Linux PC, typed or spoken (linux-agent/API.md, "In-app chats"). */
+class ClaudeChatViewModel(app: Application) : AndroidViewModel(app) {
+    private val _state = MutableStateFlow(ClaudeChatUiState())
+    val state: StateFlow<ClaudeChatUiState> = _state.asStateFlow()
+
+    private var client: ClaudeHostClient? = null
+    private var sync: ChatSync? = null
+    private var syncJob: Job? = null
+    private var voice: VoiceController? = null
+    private var voiceJob: Job? = null
+    private var speechOut: SpeechOut? = null
+    private val cache = FileChatCache(app)
+    private val uploads = HashMap<String, Job>()
+
+    /** Opens the folder's chat ([new]: a new conversation), in speak mode with [speak]. */
+    fun open(client: ClaudeHostClient, folder: String, speak: Boolean, new: Boolean = false) {
+        val same = this.client?.baseUrl == client.baseUrl && _state.value.folder == folder && sync != null && !new
+        this.client = client
+        if (same) {
+            if (speak != _state.value.speaking) if (speak) startSpeaking() else stopSpeaking()
+            return
+        }
+        close()
+        _state.value = ClaudeChatUiState(folder = folder, host = client.baseUrl.substringAfter("://").substringBefore(":"),
+            connecting = true, steps = listOf(ConnectStep("Agent reached over Tailscale", false)))
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    client.info()
+                    step(0, "Agent reached over Tailscale")
+                    addStep("Starting Claude in ~/repos/$folder")
+                    client.startChat(folder, new)
+                }
+            }
+            if (client !== this@ClaudeChatViewModel.client) return@launch
+            result.onSuccess { chat ->
+                step(1, "Claude is up in ~/repos/$folder")
+                attach(client, chat)
+                if (speak || _state.value.speaking) startSpeaking()
+            }.onFailure { e ->
+                _state.update { s ->
+                    s.copy(connecting = false, error = describe(e),
+                        steps = s.steps.mapIndexed { i, st -> if (i == s.steps.lastIndex && !st.done) st.copy(failed = true) else st })
+                }
+            }
+        }
+    }
+
+    private fun step(i: Int, label: String) = _state.update { s ->
+        s.copy(steps = s.steps.mapIndexed { j, st -> if (j == i) ConnectStep(label, true) else st })
+    }
+
+    private fun addStep(label: String) = _state.update { it.copy(steps = it.steps + ConnectStep(label, false)) }
+
+    private fun attach(client: ClaudeHostClient, chat: ClaudeChatInfo) {
+        val key = "${client.baseUrl.substringAfter("://")}-${chat.id}"
+        val s = ChatSync(client.chatApi(), chat.id, cache, key)
+        sync = s
+        s.onEvents = { events -> voice?.onEvents(events) }
+        _state.update { it.copy(connecting = false, error = null, chat = chat, sync = s.state.value) }
+        syncJob = viewModelScope.launch {
+            launch { s.state.collectLatest { st -> _state.update { it.copy(sync = st, chat = st.chat ?: it.chat) } } }
+        }
+        s.start(viewModelScope)
+    }
+
+    fun newChat() {
+        val c = client ?: return
+        open(c, _state.value.folder, _state.value.speaking, new = true)
+    }
+
+    fun retryConnect() {
+        val c = client ?: return
+        val folder = _state.value.folder
+        close()
+        _state.value = ClaudeChatUiState(folder = folder)
+        open(c, folder, false)
+    }
+
+    // ------------------------------------------------------------------ typing
+
+    fun send(text: String) {
+        val s = sync ?: return
+        val atts = _state.value.attachments
+        if (atts.any { !it.done && it.error == null }) {
+            _state.update { it.copy(message = "Wait for the files to finish uploading.") }
+            return
+        }
+        val files = atts.mapNotNull { it.file }
+        if (text.isBlank() && files.isEmpty()) return
+        s.enqueue(text.trim(), voice = false, files = files)
+        _state.update { it.copy(attachments = emptyList()) }
+    }
+
+    fun retry(id: String) = sync?.retry(id)
+
+    fun discard(id: String) = sync?.discard(id)
+
+    fun interrupt() {
+        val c = client ?: return
+        val chat = sync?.chatId ?: return
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) { runCatching { c.interrupt(chat) } }
+                .onFailure { e -> _state.update { it.copy(message = "Couldn't stop Claude: ${describe(e)}") } }
+        }
+    }
+
+    fun answer(id: String, allow: Boolean) {
+        val c = client ?: return
+        val chat = sync?.chatId ?: return
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) { runCatching { c.answerPermission(chat, id, allow) } }.onFailure { e ->
+                val msg = if (e is ClaudeApiException && e.code == "already_answered") "That question was already answered."
+                else "Couldn't answer: ${describe(e)}"
+                _state.update { it.copy(message = msg) }
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------ attachments
+
+    fun attach(uri: Uri) {
+        val c = client ?: return
+        val chat = sync?.chatId ?: return
+        val resolver = getApplication<Application>().contentResolver
+        val (name, size) = resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)
+            ?.use { cur ->
+                if (cur.moveToFirst()) (cur.getString(0) ?: "file") to (if (cur.isNull(1)) -1L else cur.getLong(1))
+                else "file" to -1L
+            } ?: ("file" to -1L)
+        val key = ChatSync.newId()
+        _state.update { it.copy(attachments = it.attachments + Attachment(key, name, size)) }
+        uploads[key] = viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val total = if (size > 0) size else resolver.openInputStream(uri)?.use { it.skip(Long.MAX_VALUE) } ?: 0L
+                    val uploader = ChatUploader({ ch, id, n, off, tot, b, len -> c.uploadChunk(ch, id, n, off, tot, b, len) })
+                    uploader.upload(chat, name, total, { offset ->
+                        val input = resolver.openInputStream(uri) ?: throw IOException("can't open $name")
+                        var skipped = 0L
+                        while (skipped < offset) {
+                            val n = input.skip(offset - skipped)
+                            if (n <= 0) break
+                            skipped += n
+                        }
+                        input
+                    }, uploadId = key, progress = { sent ->
+                        _state.update { s -> s.copy(attachments = s.attachments.map { if (it.key == key) it.copy(sent = sent, size = total) else it }) }
+                    })
+                }
+            }
+            result.onSuccess { f ->
+                _state.update { s -> s.copy(attachments = s.attachments.map { if (it.key == key) it.copy(file = f, sent = f.size, size = f.size) else it }) }
+            }.onFailure { e ->
+                _state.update { s -> s.copy(attachments = s.attachments.map { if (it.key == key) it.copy(error = describe(e)) else it }) }
+            }
+        }
+    }
+
+    fun removeAttachment(key: String) {
+        uploads.remove(key)?.cancel()
+        _state.update { s -> s.copy(attachments = s.attachments.filterNot { it.key == key }) }
+    }
+
+    /** Downloads a chat file into the app's cache (resuming a partial one), then hands it to [then]. */
+    fun download(file: ChatFile, then: (File) -> Unit) {
+        val c = client ?: return
+        val chat = sync?.chatId ?: return
+        if (file.fileId in _state.value.downloads) return
+        val dir = File(getApplication<Application>().cacheDir, "claude-files/${file.fileId}").apply { mkdirs() }
+        val dest = File(dir, file.name.replace('/', '_'))
+        if (dest.length() == file.size && file.size > 0) {
+            then(dest)
+            return
+        }
+        _state.update { it.copy(downloads = it.downloads + (file.fileId to 0L)) }
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val part = File(dir, dest.name + ".part")
+                    var tries = 0
+                    while (part.length() < file.size || file.size == 0L) {
+                        try {
+                            java.io.FileOutputStream(part, true).use { out -> c.download(chat, file.fileId, out, part.length()) }
+                            if (file.size == 0L) break
+                        } catch (e: IOException) {
+                            if (e is ClaudeApiException && e.httpStatus in 400..499 && e.httpStatus != 416) throw e
+                            if (++tries > 5) throw e
+                            delay(1_000L * tries)
+                        }
+                        _state.update { it.copy(downloads = it.downloads + (file.fileId to part.length())) }
+                    }
+                    part.renameTo(dest)
+                    dest
+                }
+            }
+            _state.update { it.copy(downloads = it.downloads - file.fileId) }
+            result.onSuccess(then).onFailure { e -> _state.update { it.copy(message = "Couldn't download ${file.name}: ${describe(e)}") } }
+        }
+    }
+
+    // ------------------------------------------------------------------ speak mode
+
+    fun startSpeaking() {
+        if (voice != null) {
+            _state.update { it.copy(speaking = true) }
+            return
+        }
+        if (sync == null) {  // still connecting: open() starts speaking once the chat is up
+            _state.update { it.copy(speaking = true) }
+            return
+        }
+        val (input, output) = speechFactory(getApplication())
+        speechOut = output
+        val v = VoiceController(input, output, object : VoiceChat {
+            override fun sendVoice(text: String): String = sync!!.enqueue(text, voice = true).id
+            override fun interrupt() = this@ClaudeChatViewModel.interrupt()
+            override fun answer(id: String, allow: Boolean) = this@ClaudeChatViewModel.answer(id, allow)
+        }, later = { ms, block -> viewModelScope.launch { delay(ms); block() } })
+        v.seed(_state.value.sync.events)
+        voice = v
+        voiceJob = viewModelScope.launch { v.state.collectLatest { vs -> _state.update { it.copy(voice = vs) } } }
+        // An open question waiting already is asked out loud.
+        _state.value.sync.view.openPermission?.let { p ->
+            v.input(VoiceInput.PermissionAsked(com.lilayam.dellservertools.core.voice.VoiceQuestion(p.id, p.tool, p.summary)))
+        }
+        VoiceService.onMediaButton = { v.input(VoiceInput.CutIn) }
+        if (startService) VoiceService.start(getApplication())
+        _state.update { it.copy(speaking = true) }
+    }
+
+    fun stopSpeaking() {
+        voice?.close()
+        voice = null
+        (speechOut as? AndroidSpeechOut)?.shutdown()
+        speechOut = null
+        voiceJob?.cancel()
+        voiceJob = null
+        VoiceService.onMediaButton = null
+        if (startService) VoiceService.stop(getApplication())
+        _state.update { it.copy(speaking = false, voice = VoiceState()) }
+    }
+
+    fun voiceInput(i: VoiceInput) {
+        voice?.input(i)
+    }
+
+    fun clearMessage() = _state.update { it.copy(message = null) }
+
+    fun close() {
+        stopSpeaking()
+        sync?.stop()
+        sync = null
+        syncJob?.cancel()
+        syncJob = null
+        uploads.values.forEach { it.cancel() }
+        uploads.clear()
+    }
+
+    override fun onCleared() {
+        close()
+        super.onCleared()
+    }
+
+    private fun describe(e: Throwable): String {
+        val causes = generateSequence(e) { it.cause }.toList()
+        return when {
+            e is ClaudeApiException -> when (e.code) {
+                "not_in_app" -> "This folder is in Remote Control mode. Switch it to In-app on its card first."
+                "too_many_chats" -> e.message ?: "Too many chats are running on the PC."
+                "unknown_device", "bad_signature", "unsigned" -> "This PC doesn't know this phone any more. Pair again."
+                else -> e.message ?: "Error ${e.httpStatus}"
+            }
+            causes.any { it is UnknownHostException || it is ConnectException } ->
+                "Can't reach the PC. Is Tailscale on (here and on the PC), and is the agent running?"
+            causes.any { it is SocketTimeoutException } -> "The PC didn't answer in time."
+            else -> e.message ?: e.javaClass.simpleName
+        }
+    }
+
+    companion object {
+        /** The speech engines; tests replace them with scripted ones. */
+        @Volatile
+        var speechFactory: (Application) -> Pair<SpeechIn, SpeechOut> = { app -> AndroidSpeechIn(app) to AndroidSpeechOut(app) }
+
+        /** Off in Robolectric tests, which can't run a foreground service. */
+        @Volatile
+        var startService: Boolean = true
+    }
+}

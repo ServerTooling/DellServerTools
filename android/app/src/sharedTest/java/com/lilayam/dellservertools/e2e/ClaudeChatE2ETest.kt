@@ -1,0 +1,161 @@
+package com.lilayam.dellservertools.e2e
+
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTouchInput
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.lilayam.dellservertools.testing.FakeClaudeHost
+import com.lilayam.dellservertools.testing.ScriptedSpeech
+import com.lilayam.dellservertools.ui.ClaudeChatViewModel
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+
+/**
+ * In-app chats on a Linux PC: switching a folder to in-app, typing with Claude (replies, a permission question,
+ * a shared file), and speak mode with scripted speech engines against the fake agent's scripted Claude.
+ */
+@RunWith(AndroidJUnit4::class)
+class ClaudeChatE2ETest : E2ETest() {
+    private lateinit var agent: FakeClaudeHost
+    private lateinit var speech: ScriptedSpeech
+
+    @Before
+    fun startAgent() {
+        agent = FakeClaudeHost().apply { hasChat = true }
+        speech = ScriptedSpeech(autoFinish = false)
+        ClaudeChatViewModel.speechFactory = { _ -> speech.input to speech.output }
+        ClaudeChatViewModel.startService = false
+    }
+
+    @After
+    fun stopAgent() {
+        agent.close()
+        speech.close()
+        ClaudeChatViewModel.startService = true
+    }
+
+    private fun waitForTag(tag: String, timeoutMs: Long = 20_000) =
+        waitUntil(timeoutMs) { compose.onAllNodes(hasTestTag(tag)).fetchSemanticsNodes().isNotEmpty() }
+
+    private fun tapInDeck(tag: String) {
+        waitForTag("claude-folders")
+        compose.onNodeWithTag("claude-folders").performScrollToNode(hasTestTag(tag))
+        compose.onNodeWithTag(tag).performSemanticsAction(SemanticsActions.OnClick)
+    }
+
+    private fun pairAndOpen() {
+        launch()
+        waitForText("Linux PC (Claude)")
+        tap("add-linux-claude")
+        waitForText("Pairing code")
+        type("field-name", "Workstation")
+        type("field-host", "127.0.0.1")
+        type("field-port", agent.port.toString(), replace = true)
+        type("field-pair-code", "123456")
+        tap("save")
+        waitForText("Linux · Claude · 127.0.0.1:${agent.port}")
+        compose.onNodeWithText("Workstation").performClick()
+        waitForText("Claude · Linux PC")
+    }
+
+    /** Switches myproject to in-app from its card; the chat opens. */
+    private fun switchToInApp() {
+        tapInDeck("mode-app-myproject")
+        waitForTag("mode-confirm-myproject")
+        compose.onNodeWithTag("mode-confirm-myproject").performClick()
+        waitForTag("chat-input")
+        assertEquals("app", agent.mode("myproject"))
+    }
+
+    private fun send(text: String) {
+        type("chat-input", text)
+        tap("chat-send")
+    }
+
+    @Test
+    fun typeWithClaude() {
+        pairAndOpen()
+        switchToInApp()
+        waitForTag("chat-empty")
+
+        send("hello there")
+        waitForText("You said: hello there")
+        assertEquals(false, agent.chat.sent.single().voice)
+
+        // A permission question: allowed once from its card.
+        send("needs permission")
+        waitForTag("permission-allow")
+        compose.onNodeWithText("Bash: npm test", substring = true).assertExists()
+        tap("permission-allow")
+        waitForText("npm test: 12 passed.")
+        assertTrue(agent.chat.answers.single().endsWith(" allow"))
+
+        // A file Claude shares shows as a card that opens on the phone.
+        send("share the report")
+        waitForTag("file-report.txt")
+        waitForText("Here is the report.")
+    }
+
+    @Test
+    fun stopASlowTurn() {
+        pairAndOpen()
+        switchToInApp()
+        send("do something slow")
+        waitForTag("chat-stop")
+        tap("chat-stop")
+        waitForTag("chat-ended")
+        assertEquals(1, agent.chat.interrupts)
+    }
+
+    @Test
+    fun speakWithClaude() {
+        pairAndOpen()
+        switchToInApp()
+        tap("chat-speak")
+        waitForTag("speak-panel")
+
+        // Hands-free: tap the mic, the user speaks, the words go to Claude exactly, the spoken part is said.
+        compose.onNodeWithTag("speak-mic").performTouchInput { click() }
+        waitUntil { speech.input.listening }
+        speech.input.say("Hi, hello, can you hear me?")
+        waitUntil { speech.output.spoken.isNotEmpty() }
+        assertEquals("Hi, hello, can you hear me?", agent.chat.sent.single().text)
+        assertTrue(agent.chat.sent.single().voice)
+        assertEquals(listOf("Yes, I can hear you."), speech.output.spoken)
+        compose.onNodeWithTag("speak-said").assertTextContains("Yes, I can hear you.")
+
+        // Cut in while Claude talks: the voice stops, the mic opens, never while it was talking.
+        tap("speak-cut-in")
+        waitUntil { speech.input.listening }
+        assertTrue(speech.log.contains("stop"))
+
+        // A permission question, asked out loud and answered with the big button.
+        speech.input.say("run the permission check")
+        waitForTag("speak-yes")
+        compose.onNodeWithTag("speak-question").assertTextContains("Allow it? Say yes or no.", substring = true)
+        tap("speak-yes")
+        waitUntil { speech.output.spoken.lastOrNull() == "Done, all 12 tests pass." }
+        assertTrue(speech.echoRisks.isEmpty())
+
+        // Back to typing in the same chat: the spoken turns are there, with what was said out loud.
+        speech.output.finish()
+        tap("speak-keyboard")
+        waitForTag("chat-input")
+        waitForTag("msg-spoken")
+        send("now typed")
+        waitForText("You said: now typed")
+        assertEquals(listOf(true, true, false), agent.chat.sent.map { it.voice })
+    }
+}

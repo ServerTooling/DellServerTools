@@ -224,12 +224,12 @@ class ChatTest(unittest.TestCase):
 
     def test_allow_once(self):
         evs = self.answer_permission(True)
-        self.assertIn("Allowed, I ran ls.", [e.get("text") for e in evs])
+        self.assertIn("Done, I ran the command.", [e.get("text") for e in evs])
         self.assertIn("tool", [e["type"] for e in evs])
 
     def test_deny(self):
         evs = self.answer_permission(False)
-        self.assertIn("Denied, I did not run it.", [e.get("text") for e in evs])
+        self.assertIn("Okay, I did not run it.", [e.get("text") for e in evs])
 
     # ------------------------------------------------------------------ stop, crash
 

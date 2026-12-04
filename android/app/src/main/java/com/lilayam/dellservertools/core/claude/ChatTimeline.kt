@@ -1,0 +1,217 @@
+package com.lilayam.dellservertools.core.claude
+
+/**
+ * What Claude says out loud in speak mode. A voice message asks Claude to start its reply with
+ * `<spoken>one or two short sentences</spoken>` (linux-agent/API.md, chat/send `voice`); only that part is spoken,
+ * the rest stays in the chat for later.
+ */
+object SpokenText {
+    const val MAX_CHARS = 300
+    private val SPOKEN = Regex("<spoken>(.*?)</spoken>", RegexOption.DOT_MATCHES_ALL)
+    private val TAGS = Regex("</?spoken>")
+
+    /** The `<spoken>` part of [text], whitespace collapsed; null when it has none. */
+    fun extract(text: String): String? =
+        SPOKEN.find(text)?.groupValues?.get(1)?.let(::collapse)?.takeIf { it.isNotEmpty() }
+
+    /** [text] for the screen: the tags removed, their words kept. */
+    fun display(text: String): String = TAGS.replace(text, "").trim()
+
+    /** The [text] after the `<spoken>` part (the details for the screen), or all of it without one. */
+    fun details(text: String): String {
+        val m = SPOKEN.find(text) ?: return text.trim()
+        return text.substring(m.range.last + 1).trim()
+    }
+
+    /**
+     * What to say for a turn's reply blocks: the first `<spoken>` part; failing that (Claude forgot), the first one
+     * or two sentences of the reply as plain words. Never more than [MAX_CHARS], cut at a word.
+     */
+    fun forSpeech(blocks: List<String>): String {
+        blocks.firstNotNullOfOrNull(::extract)?.let { return cap(it) }
+        val plain = plainWords(blocks.joinToString("\n"))
+        if (plain.isEmpty()) return ""
+        val sentences = Regex("(?<=[.!?])\\s+").split(plain).filter { it.isNotBlank() }
+        val two = sentences.take(2).joinToString(" ")
+        return cap(if (two.length <= MAX_CHARS) two else sentences.first())
+    }
+
+    /** Markdown, code and links turned into words a voice can read. */
+    fun plainWords(text: String): String {
+        var t = text
+        t = Regex("```.*?(```|$)", RegexOption.DOT_MATCHES_ALL).replace(t, " ")
+        t = Regex("`([^`]*)`").replace(t, "$1")
+        t = Regex("\\[([^]]+)]\\([^)]*\\)").replace(t, "$1")
+        t = Regex("https?://\\S+").replace(t, "a link")
+        t = Regex("(?m)^\\s*([#>*+-]|\\d+\\.)\\s+").replace(t, "")
+        t = Regex("[*_~#|]").replace(t, "")
+        return collapse(TAGS.replace(t, ""))
+    }
+
+    private fun cap(s: String): String {
+        if (s.length <= MAX_CHARS) return s
+        val cut = s.substring(0, MAX_CHARS)
+        val space = cut.lastIndexOf(' ')
+        return (if (space > MAX_CHARS / 2) cut.substring(0, space) else cut).trimEnd(',', ';', ':') + "…"
+    }
+
+    private fun collapse(s: String) = s.replace(Regex("\\s+"), " ").trim()
+}
+
+/** A message the phone hasn't had confirmed by the PC yet. */
+data class OutgoingMessage(
+    val id: String,
+    val text: String,
+    val voice: Boolean,
+    val files: List<ChatFile>,
+    val failed: Boolean = false,
+)
+
+/** One row of the chat screen, built from the events by [ChatTimeline.build]. */
+sealed interface ChatItem {
+    val key: String
+
+    data class Message(override val key: String, val text: String, val voice: Boolean, val files: List<ChatFile>,
+                       val pending: Boolean = false, val failed: Boolean = false) : ChatItem
+
+    /** Claude's reply in one turn (its text blocks). [spoken] is what was said aloud, for a voice turn. */
+    data class Reply(override val key: String, val text: String, val spoken: String?, val voice: Boolean) : ChatItem
+
+    /** Tool calls in a row, shown as one collapsed line. */
+    data class Tools(override val key: String, val tools: List<ToolCall>) : ChatItem {
+        val running: Boolean get() = tools.any { !it.done }
+        val summary: String
+            get() {
+                val counts = tools.groupingBy { verb(it.name) }.eachCount()
+                return counts.entries.joinToString(" · ") { (verb, n) -> verb.phrase(n) }
+            }
+    }
+
+    data class Permission(override val key: String, val id: String, val tool: String, val summary: String,
+                          val detail: String, val answer: Boolean?, val auto: Boolean) : ChatItem {
+        val open: Boolean get() = answer == null
+    }
+
+    data class SharedFile(override val key: String, val file: ChatFile, val caption: String) : ChatItem
+
+    /** A turn that didn't finish normally. */
+    data class Ended(override val key: String, val interrupted: Boolean, val error: String?) : ChatItem
+}
+
+data class ToolCall(val id: String, val name: String, val summary: String, val done: Boolean, val error: Boolean)
+
+/** How a group of tool calls reads collapsed: "Ran 2 commands · Read 3 files". */
+enum class ToolVerb(private val one: String, private val many: String) {
+    RAN("Ran 1 command", "Ran %d commands"),
+    READ("Read 1 file", "Read %d files"),
+    EDITED("Edited 1 file", "Edited %d files"),
+    SEARCHED("Searched 1 time", "Searched %d times"),
+    WEB("Looked up 1 page", "Looked up %d pages"),
+    AGENT("Ran 1 agent", "Ran %d agents"),
+    OTHER("Used 1 tool", "Used %d tools"),
+    ;
+
+    fun phrase(n: Int) = if (n == 1) one else many.format(n)
+}
+
+fun verb(tool: String): ToolVerb = when (tool) {
+    "Bash", "BashOutput", "KillShell" -> ToolVerb.RAN
+    "Read", "NotebookRead" -> ToolVerb.READ
+    "Edit", "Write", "MultiEdit", "NotebookEdit" -> ToolVerb.EDITED
+    "Grep", "Glob", "LS" -> ToolVerb.SEARCHED
+    "WebFetch", "WebSearch" -> ToolVerb.WEB
+    "Task", "Agent" -> ToolVerb.AGENT
+    else -> ToolVerb.OTHER
+}
+
+data class ChatView(
+    val items: List<ChatItem>,
+    /** Claude is working on a turn (a message without its turn_end). */
+    val busy: Boolean,
+    /** The permission question waiting for an answer, if any. */
+    val openPermission: ChatItem.Permission?,
+)
+
+object ChatTimeline {
+    /**
+     * The chat screen's rows from the agent's [events] (in seq order), the reply being typed ([partial]) and the
+     * phone's [outgoing] messages the agent hasn't confirmed yet.
+     */
+    fun build(events: List<ChatEvent>, partial: ChatPartial?, outgoing: List<OutgoingMessage>): ChatView {
+        val items = mutableListOf<ChatItem>()
+        val answers = events.filterIsInstance<ChatEvent.PermissionAnswer>().associateBy { it.id }
+        val toolDone = events.filterIsInstance<ChatEvent.ToolDone>().associateBy { it.id }
+        var replyBlocks = mutableListOf<String>()
+        var replyKey = ""
+        var voiceTurn = false
+        var tools = mutableListOf<ToolCall>()
+        var toolsKey = ""
+        var open = 0
+        val confirmed = HashSet<String>()
+
+        fun flushReply() {
+            if (replyBlocks.isNotEmpty()) {
+                val text = replyBlocks.joinToString("\n\n")
+                items += ChatItem.Reply(replyKey, SpokenText.display(text),
+                    if (voiceTurn) SpokenText.forSpeech(replyBlocks) else null, voiceTurn)
+                replyBlocks = mutableListOf()
+            }
+        }
+
+        fun flushTools() {
+            if (tools.isNotEmpty()) {
+                items += ChatItem.Tools(toolsKey, tools)
+                tools = mutableListOf()
+            }
+        }
+
+        for (e in events) {
+            when (e) {
+                is ChatEvent.User -> {
+                    flushTools(); flushReply()
+                    confirmed += e.id
+                    items += ChatItem.Message("u${e.seq}", e.text, e.voice, e.files)
+                    voiceTurn = e.voice
+                    open++
+                }
+                is ChatEvent.Assistant -> {
+                    flushTools()
+                    if (replyBlocks.isEmpty()) replyKey = "a${e.seq}"
+                    replyBlocks += e.text
+                }
+                is ChatEvent.Tool -> {
+                    flushReply()
+                    if (tools.isEmpty()) toolsKey = "t${e.seq}"
+                    val done = toolDone[e.id]
+                    tools += ToolCall(e.id, e.name, e.summary, done != null, done?.error == true)
+                }
+                is ChatEvent.Permission -> {
+                    flushTools(); flushReply()
+                    val a = answers[e.id]
+                    items += ChatItem.Permission("p${e.seq}", e.id, e.tool, e.summary, e.detail, a?.allow, a?.auto == true)
+                }
+                is ChatEvent.FileShared -> {
+                    flushTools(); flushReply()
+                    items += ChatItem.SharedFile("f${e.seq}", e.file, e.caption)
+                }
+                is ChatEvent.TurnEnd -> {
+                    flushTools(); flushReply()
+                    open = maxOf(0, open - 1)
+                    if (!e.ok) items += ChatItem.Ended("e${e.seq}", e.interrupted, e.error)
+                }
+                is ChatEvent.ToolDone, is ChatEvent.PermissionAnswer, is ChatEvent.Status, is ChatEvent.Unknown -> Unit
+            }
+        }
+        flushTools()
+        flushReply()
+        if (partial != null && partial.text.isNotBlank()) {
+            items += ChatItem.Reply("partial", SpokenText.display(partial.text), null, voiceTurn)
+        }
+        for (m in outgoing) {
+            if (m.id in confirmed) continue
+            items += ChatItem.Message("o${m.id}", m.text, m.voice, m.files, pending = !m.failed, failed = m.failed)
+        }
+        val openPermission = items.lastOrNull { it is ChatItem.Permission && it.open } as ChatItem.Permission?
+        return ChatView(items, open > 0 || outgoing.any { !it.failed && it.id !in confirmed }, openPermission)
+    }
+}

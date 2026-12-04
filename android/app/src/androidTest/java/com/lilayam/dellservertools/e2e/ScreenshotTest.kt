@@ -14,7 +14,12 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTouchInput
 import com.lilayam.dellservertools.testing.FakeClaudeHost
+import com.lilayam.dellservertools.testing.ScriptedSpeech
+import com.lilayam.dellservertools.ui.ClaudeChatViewModel
 import java.io.File
 import org.junit.After
 import org.junit.Before
@@ -93,5 +98,80 @@ class ScreenshotTest : ProxmoxE2ETestBase() {
         waitUntil { compose.onAllNodes(hasTestTag("pve-stats")).fetchSemanticsNodes().isEmpty() }
         Thread.sleep(2_000) // its status and config load
         shot("6-guest")
+    }
+
+    private fun waitForTag(tag: String) = waitUntil { compose.onAllNodes(hasTestTag(tag)).fetchSemanticsNodes().isNotEmpty() }
+
+    /** In-app chat and speak mode, with scripted speech engines (nothing is heard or said on the device). */
+    @Test
+    fun claudeChatScreens() {
+        agent.hasChat = true
+        val speech = ScriptedSpeech(autoFinish = false)
+        ClaudeChatViewModel.speechFactory = { _ -> speech.input to speech.output }
+        ClaudeChatViewModel.startService = false
+        try {
+            launch()
+            waitForText("Linux PC (Claude)")
+            tap("add-linux-claude")
+            waitForText("Pairing code")
+            type("field-name", "mypc")
+            type("field-host", "127.0.0.1")
+            type("field-port", agent.port.toString(), replace = true)
+            type("field-pair-code", "123456")
+            tap("save")
+            waitForText("Linux · Claude · 127.0.0.1:${agent.port}")
+            waitUntil(15_000) { compose.onAllNodesWithText("Paired with", substring = true).fetchSemanticsNodes().isEmpty() }
+            compose.onAllNodesWithText("mypc").onLast().performClick()
+            waitForText("Claude · Linux PC")
+            compose.onNodeWithTag("claude-folders").performScrollToNode(hasTestTag("mode-app-myproject"))
+            shot("7-claude-mode-switch")
+
+            compose.onNodeWithTag("mode-app-myproject").performClick()
+            waitForTag("mode-confirm-myproject")
+            shot("8-claude-mode-dialog")
+            compose.onNodeWithTag("mode-confirm-myproject").performClick()
+            waitForTag("chat-input")
+            shot("9-chat-empty")
+
+            fun send(text: String) {
+                compose.onNodeWithTag("chat-input").performTextInput(text)
+                compose.onNodeWithTag("chat-send").performClick()
+            }
+            send("What does the build script do?")
+            waitForText("You said: What does the build script do?")
+            send("Run the tests, it needs permission")
+            waitForTag("permission-allow")
+            shot("10-chat-permission")
+            compose.onNodeWithTag("permission-allow").performClick()
+            waitForText("npm test: 12 passed.")
+            send("Share the report")
+            waitForTag("file-report.txt")
+            shot("11-chat-file")
+
+            compose.onNodeWithTag("chat-speak").performClick()
+            waitForTag("speak-panel")
+            shot("12-speak-idle")
+            compose.onNodeWithTag("speak-mic").performTouchInput { click() }
+            waitUntil { speech.input.listening }
+            shot("13-speak-listening")
+            agent.chat.replies += "<spoken>Yes, I can hear you. The build passed on the last run.</spoken> Details on screen."
+            speech.input.say("Hi, hello, can you hear me?")
+            waitUntil { speech.output.speaking }
+            shot("14-speak-speaking")
+            compose.onNodeWithTag("speak-cut-in").performClick()
+            waitUntil { speech.input.listening }
+            speech.input.say("Run the permission check")
+            waitForTag("speak-yes")
+            shot("15-speak-needs-ok")
+            compose.onNodeWithTag("speak-yes").performClick()
+            waitUntil { speech.output.spoken.size >= 3 }
+            speech.output.finish()
+            compose.onNodeWithTag("speak-keyboard").performClick()
+            waitForTag("msg-spoken")
+            shot("16-chat-after-voice")
+        } finally {
+            speech.close()
+            ClaudeChatViewModel.startService = true
+        }
     }
 }

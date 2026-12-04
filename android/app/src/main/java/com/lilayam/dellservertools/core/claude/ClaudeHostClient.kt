@@ -2,12 +2,21 @@ package com.lilayam.dellservertools.core.claude
 
 import com.lilayam.dellservertools.core.formatHostForUrl
 import java.io.IOException
+import java.io.OutputStream
 import java.net.HttpURLConnection
 import java.net.URL
+import java.net.URLEncoder
+import org.json.JSONArray
 import org.json.JSONObject
 
 /** An error answer from the agent; [code] is API.md's stable token (`unknown_device`, `bad_code`, …). */
-class ClaudeApiException(val httpStatus: Int, val code: String, message: String) : IOException(message)
+class ClaudeApiException(
+    val httpStatus: Int,
+    val code: String,
+    message: String,
+    /** For an upload chunk at the wrong offset (`wrong_offset`): the bytes the PC already has; else -1. */
+    val received: Long = -1,
+) : IOException(message)
 
 /** A folder's state as the agent reports it. */
 enum class ClaudeHealth(val label: String) {
@@ -34,6 +43,10 @@ data class ClaudeFolder(
     /** The session's claude.ai link; only offered while [ClaudeHealth.ONLINE]. */
     val link: String?,
     val screen: String,
+    /** Remote Control (the Claude apps) or in-app chats (agent 1.2.0+; older agents: always Remote Control). */
+    val mode: ClaudeMode = ClaudeMode.REMOTE_CONTROL,
+    /** Claude's folder trust was accepted here; in-app mode needs it. */
+    val trusted: Boolean = false,
 ) {
     /**
      * True when [link] goes to a running conversation. Otherwise it is the folder's Remote Control link
@@ -51,7 +64,14 @@ data class ClaudeHostInfo(
     val hostname: String,
     val defaults: ClaudeDefaults,
     val user: String?,
-)
+    /** Optional API parts (`chat` from agent 1.2.0). */
+    val features: Set<String> = emptySet(),
+    /** The PC adds frames/16 kHz audio (ffmpeg) and a transcript (whisper) to audio and video attachments. */
+    val ffmpeg: Boolean = false,
+    val whisper: Boolean = false,
+) {
+    val hasChat: Boolean get() = "chat" in features
+}
 
 data class ClaudeFolders(val folders: List<ClaudeFolder>, val defaults: ClaudeDefaults, val user: String?)
 
@@ -119,29 +139,124 @@ class ClaudeHostClient(
 
     fun update(): ClaudeUpdateResult = ClaudeHostJson.updateResult(JSONObject(request("POST", "/api/v1/update", JSONObject())))
 
+    // ------------------------------------------------------------------ in-app chats (API.md, agent 1.2.0+)
+
+    /** Switches a folder between Remote Control and in-app chats (never both). */
+    fun setMode(folder: String, mode: ClaudeMode): ClaudeActionResult =
+        ClaudeHostJson.action(JSONObject(request("POST", "/api/v1/mode",
+            JSONObject().put("folder", folder).put("mode", mode.wire))))
+
+    fun chats(folder: String? = null): List<ClaudeChatInfo> =
+        ClaudeChatJson.chats(JSONObject(request("GET", "/api/v1/chats" + (folder?.let { "?folder=${enc(it)}" } ?: ""))))
+
+    /** The folder's newest chat, or a new conversation with [new]; its runner is started on the PC. */
+    fun startChat(folder: String, new: Boolean = false): ClaudeChatInfo =
+        ClaudeChatJson.chat(JSONObject(request("POST", "/api/v1/chat/start",
+            JSONObject().put("folder", folder).put("new", new))).getJSONObject("chat"))
+
+    /** Sends a message; [id] is made once per message, so a retry after a lost answer never doubles it. */
+    fun sendMessage(chat: String, id: String, text: String, voice: Boolean, files: List<String> = emptyList()): Boolean {
+        val body = JSONObject().put("chat", chat).put("id", id).put("text", text).put("voice", voice)
+            .put("files", JSONArray(files))
+        return JSONObject(request("POST", "/api/v1/chat/send", body)).optBoolean("duplicate")
+    }
+
+    /**
+     * Events after [after]; with nothing new the PC waits up to [waitSeconds] for one, or for the reply being typed
+     * to change from [seen].
+     */
+    fun events(chat: String, after: Long, waitSeconds: Int, seen: ChatPartial? = null): ChatEventsPage {
+        var path = "/api/v1/chat/events?chat=${enc(chat)}&after=$after&wait=$waitSeconds"
+        if (seen != null) path += "&pn=${seen.n}&pl=${seen.text.length}"
+        return ClaudeChatJson.events(JSONObject(request("GET", path, readTimeoutMs = (waitSeconds + 30) * 1000)))
+    }
+
+    fun interrupt(chat: String) {
+        request("POST", "/api/v1/chat/interrupt", JSONObject().put("chat", chat))
+    }
+
+    /** Allow once ([allow]) or Deny; [ClaudeApiException] `already_answered` if someone was first. */
+    fun answerPermission(chat: String, id: String, allow: Boolean) {
+        request("POST", "/api/v1/chat/permission", JSONObject().put("chat", chat).put("id", id).put("allow", allow))
+    }
+
+    fun stopChat(chat: String) {
+        request("POST", "/api/v1/chat/stop", JSONObject().put("chat", chat))
+    }
+
+    fun deleteChat(chat: String) {
+        request("POST", "/api/v1/chat/delete", JSONObject().put("chat", chat))
+    }
+
+    /** One chunk of an upload; a chunk at the wrong offset fails with `wrong_offset` (see [ClaudeApiException.received]). */
+    fun uploadChunk(chat: String, uploadId: String, name: String, offset: Long, total: Long, bytes: ByteArray,
+                    length: Int = bytes.size): UploadProgress {
+        val path = "/api/v1/upload?chat=${enc(chat)}&upload=${enc(uploadId)}&name=${enc(name)}&offset=$offset&total=$total"
+        val body = if (length == bytes.size) bytes else bytes.copyOf(length)
+        return ClaudeChatJson.upload(JSONObject(request("POST", path, rawBody = body,
+            contentType = "application/octet-stream")))
+    }
+
+    /** Writes a chat file to [out], from byte [from] on (Range); returns the bytes written. */
+    fun download(chat: String, fileId: String, out: OutputStream, from: Long = 0): Long {
+        val path = "/api/v1/file?chat=${enc(chat)}&file=${enc(fileId)}"
+        val headers = signedHeaders("GET", path, ByteArray(0)).toMutableMap()
+        if (from > 0) headers["Range"] = "bytes=$from-"
+        val conn = URL(baseUrl + path).openConnection() as HttpURLConnection
+        conn.connectTimeout = 15_000
+        conn.readTimeout = 60_000
+        conn.instanceFollowRedirects = false
+        headers.forEach(conn::setRequestProperty)
+        try {
+            val status = conn.responseCode
+            if (status !in 200..299) {
+                val text = conn.errorStream?.use { it.readBytes().toString(Charsets.UTF_8) }.orEmpty()
+                val json = runCatching { JSONObject(text) }.getOrNull()
+                throw ClaudeApiException(status, json?.optString("code").orEmpty(),
+                    json?.optString("error")?.ifBlank { null } ?: "HTTP $status")
+            }
+            return conn.inputStream.use { it.copyTo(out) }
+        } finally {
+            conn.disconnect()
+        }
+    }
+
     private fun action(folder: String, action: String, extra: JSONObject = JSONObject()): ClaudeActionResult {
         val body = JSONObject().put("folder", folder).put("action", action)
         extra.keys().forEach { body.put(it, extra.get(it)) }
         return ClaudeHostJson.action(JSONObject(request("POST", "/api/v1/action", body)))
     }
 
-    private fun request(method: String, path: String, body: JSONObject? = null): String {
-        val bytes = body?.toString()?.toByteArray(Charsets.UTF_8) ?: ByteArray(0)
+    private fun request(
+        method: String,
+        path: String,
+        body: JSONObject? = null,
+        rawBody: ByteArray? = null,
+        contentType: String = "application/json",
+        readTimeoutMs: Int = 120_000,
+    ): String {
+        val bytes = rawBody ?: body?.toString()?.toByteArray(Charsets.UTF_8)
+        val headers = signedHeaders(method, path, bytes ?: ByteArray(0))
+        return send(baseUrl + path, method, bytes, headers, contentType, readTimeoutMs)
+    }
+
+    private fun signedHeaders(method: String, path: String, bytes: ByteArray): Map<String, String> {
         val timestamp = clock().toString()
         val nonce = ClaudeSigner.newNonce()
-        val headers = mapOf(
+        return mapOf(
             "X-CC-Device" to deviceName,
             "X-CC-Timestamp" to timestamp,
             "X-CC-Nonce" to nonce,
             "X-CC-Signature" to ClaudeSigner.signature(secretHex, method, path, timestamp, nonce, bytes),
         )
-        return send(baseUrl + path, method, if (body == null) null else bytes, headers)
     }
 
     companion object {
         const val API_VERSION = 1
 
         fun baseUrl(host: String, port: Int) = "http://${formatHostForUrl(host)}:$port"
+
+        private fun enc(s: String): String = URLEncoder.encode(s, "UTF-8").replace("+", "%20")
 
         /**
          * Pairs this phone with the agent using the one-time code `claude-rc pair` printed. [secretHex] is
@@ -162,19 +277,26 @@ class ClaudeHostClient(
             return info
         }
 
-        private fun send(url: String, method: String, body: ByteArray?, headers: Map<String, String>): String {
+        private fun send(
+            url: String,
+            method: String,
+            body: ByteArray?,
+            headers: Map<String, String>,
+            contentType: String = "application/json",
+            readTimeoutMs: Int = 120_000,
+        ): String {
             val conn = URL(url).openConnection() as HttpURLConnection
             conn.requestMethod = method
             conn.connectTimeout = 15_000
             // Starting a session waits for it (up to ~90 s on the agent); a clone can take longer.
-            conn.readTimeout = 120_000
+            conn.readTimeout = readTimeoutMs
             conn.instanceFollowRedirects = false
             conn.setRequestProperty("Accept", "application/json")
             headers.forEach(conn::setRequestProperty)
             try {
                 if (body != null) {
                     conn.doOutput = true
-                    conn.setRequestProperty("Content-Type", "application/json")
+                    conn.setRequestProperty("Content-Type", contentType)
                     conn.setRequestProperty("X-Requested-With", "claude-rc-web")
                     conn.setFixedLengthStreamingMode(body.size)
                     conn.outputStream.use { it.write(body) }
@@ -187,7 +309,8 @@ class ClaudeHostClient(
                     val json = runCatching { JSONObject(text) }.getOrNull()
                     val message = json?.optString("error").orEmpty()
                     throw ClaudeApiException(status, json?.optString("code").orEmpty(),
-                        message.ifBlank { "HTTP $status ${conn.responseMessage.orEmpty()}".trim() })
+                        message.ifBlank { "HTTP $status ${conn.responseMessage.orEmpty()}".trim() },
+                        json?.optLong("received", -1L) ?: -1L)
                 }
                 return text
             } finally {
@@ -212,6 +335,8 @@ object ClaudeHostJson {
         autostart = o.optBoolean("autostart"),
         link = o.nullableString("link")?.takeIf { it.startsWith("https://claude.ai/") },
         screen = o.optString("screen"),
+        mode = ClaudeMode.of(o.optString("mode")),
+        trusted = o.optBoolean("trusted"),
     )
 
     fun info(o: JSONObject) = ClaudeHostInfo(
@@ -220,6 +345,9 @@ object ClaudeHostJson {
         hostname = o.optString("hostname"),
         defaults = defaults(o.optJSONObject("defaults")),
         user = o.nullableString("user"),
+        features = o.optJSONArray("features")?.let { a -> (0 until a.length()).map { a.optString(it) }.toSet() } ?: emptySet(),
+        ffmpeg = o.optJSONObject("capabilities")?.optBoolean("ffmpeg") == true,
+        whisper = o.optJSONObject("capabilities")?.optBoolean("whisper") == true,
     )
 
     fun folders(o: JSONObject): ClaudeFolders {

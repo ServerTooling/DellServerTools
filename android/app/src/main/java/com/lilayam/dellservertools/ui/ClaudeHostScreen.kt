@@ -78,6 +78,7 @@ import com.lilayam.dellservertools.core.claude.ClaudeFolder
 import com.lilayam.dellservertools.core.claude.ClaudeFolderDisk
 import com.lilayam.dellservertools.core.claude.ClaudeHealth
 import com.lilayam.dellservertools.core.claude.ClaudeKey
+import com.lilayam.dellservertools.core.claude.ClaudeMode
 import com.lilayam.dellservertools.core.claude.ClaudeSessionStats
 import com.lilayam.dellservertools.core.claude.ClaudeStats
 import com.lilayam.dellservertools.core.claude.ClaudeStatsFormat
@@ -154,7 +155,7 @@ fun ClaudeHostScreen(profile: ServerProfile, vms: AppViewModels) {
         Column(Modifier.fillMaxSize()) {
             ScreenHeader(
                 title = state.info?.hostname?.ifBlank { null } ?: profile.displayName,
-                eyebrow = "Claude · Remote Control",
+                eyebrow = if (state.info?.hasChat == true) "Claude · Linux PC" else "Claude · Remote Control",
                 onBack = { vms.servers.back() },
             ) {
                 IconButton(onClick = { vm.reload() }, modifier = Modifier.testTag("claude-refresh")) {
@@ -195,7 +196,9 @@ fun ClaudeHostScreen(profile: ServerProfile, vms: AppViewModels) {
                 }
                 if (state.folders.isNotEmpty()) item { SectionLabel("Folders [${state.folders.size}]") }
                 items(state.folders, key = { it.name }) { f ->
-                    FolderCard(f, f.name in state.busy, state.output[f.name], state.stats?.session(f.name), state.stats?.disk(f.name), vm)
+                    FolderCard(f, f.name in state.busy, state.output[f.name], state.stats?.session(f.name), state.stats?.disk(f.name), vm,
+                        hasChat = state.info?.hasChat == true,
+                        onChat = { speak, new -> vms.servers.navigate(Screen.ClaudeChat(profile.id, f.name, speak, new)) })
                 }
                 item {
                     Text(
@@ -427,7 +430,13 @@ private fun FolderCard(
     usage: ClaudeSessionStats?,
     disk: ClaudeFolderDisk?,
     vm: ClaudeHostViewModel,
+    hasChat: Boolean = false,
+    onChat: (speak: Boolean, new: Boolean) -> Unit = { _, _ -> },
 ) {
+    if (hasChat && f.mode == ClaudeMode.IN_APP) {
+        InAppFolderCard(f, busy, output, disk, vm, onChat)
+        return
+    }
     val color = Deck.of(f.health)
     var feedOpen by remember(f.name) { mutableStateOf(false) }
     val showFeed = feedOpen || f.health == ClaudeHealth.INPUT_REQUIRED
@@ -457,6 +466,7 @@ private fun FolderCard(
                 modifier = Modifier.padding(start = 24.dp, top = 4.dp).testTag("stats-${f.name}"))
         }
         disk?.let { FolderDisk(f.name, it) }
+        if (hasChat) ModeSwitch(f, busy, vm, onChat)
         if (f.health == ClaudeHealth.ONLINE && f.link != null) {
             Button(
                 onClick = { uri.openUri(f.link) },
@@ -508,6 +518,102 @@ private fun FolderCard(
                 modifier = Modifier.padding(top = 12.dp).clickable { feedOpen = !feedOpen }.testTag("feed-toggle-${f.name}"),
             )
             if (showFeed) Terminal(f.screen, Color(0xFFBFEFFF), "feed-${f.name}")
+        }
+        if (busy) CircularProgressIndicator(Modifier.padding(top = 8.dp).size(18.dp), color = Deck.cyan, strokeWidth = 2.dp)
+        output?.takeIf { it.isNotBlank() }?.let { Terminal(it, Color(0xFFD7FFE9), "output-${f.name}") }
+    }
+}
+
+
+/** Remote Control | In-app, with the confirmation the mockup shows before a conversation moves. */
+@Composable
+private fun ModeSwitch(f: ClaudeFolder, busy: Boolean, vm: ClaudeHostViewModel, onChat: (Boolean, Boolean) -> Unit) {
+    var asking by remember(f.name) { mutableStateOf(false) }
+    val shape = RoundedCornerShape(3.dp)
+    Row(
+        Modifier
+            .padding(start = 24.dp, top = 10.dp)
+            .border(1.dp, Deck.edge, shape),
+    ) {
+        listOf(ClaudeMode.REMOTE_CONTROL to "Remote Control", ClaudeMode.IN_APP to "In-app").forEach { (mode, label) ->
+            val on = f.mode == mode
+            Text(
+                label.uppercase(),
+                color = if (on) Deck.onAccent else Deck.dim,
+                fontFamily = Deck.mono, fontSize = 11.sp,
+                modifier = Modifier
+                    .background(if (on) Deck.accent else Color.Transparent, shape)
+                    .clickable(enabled = !busy && !on) { asking = true }
+                    .padding(horizontal = 12.dp, vertical = 8.dp)
+                    .testTag("mode-${mode.wire}-${f.name}"),
+            )
+        }
+    }
+    if (asking) {
+        val toApp = f.mode == ClaudeMode.REMOTE_CONTROL
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { asking = false },
+            title = { Text(if (toApp) "Move this conversation into the app?" else "Move this conversation back to Remote Control?") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (toApp) {
+                        Text("1. Remote Control stops for ${f.name}. The Claude app will show it as ended.")
+                        Text("2. The same conversation continues here, with chat and voice.")
+                    } else {
+                        Text("1. Chats in this app stop for ${f.name}; their history stays here.")
+                        Text("2. Remote Control starts and continues the same conversation in the Claude app.")
+                    }
+                    Text("Model, effort and permission mode stay as set in the Claude app.", color = Deck.dim, fontSize = 12.sp)
+                }
+            },
+            confirmButton = {
+                Column(horizontalAlignment = Alignment.End) {
+                    TextButton(onClick = {
+                        asking = false
+                        if (toApp) vm.setMode(f.name, ClaudeMode.IN_APP) { onChat(false, false) }
+                        else vm.setMode(f.name, ClaudeMode.REMOTE_CONTROL)
+                    }, modifier = Modifier.testTag("mode-confirm-${f.name}")) {
+                        Text(if (toApp) "Switch to in-app" else "Switch to Remote Control")
+                    }
+                    if (toApp) {
+                        TextButton(onClick = {
+                            asking = false
+                            vm.setMode(f.name, ClaudeMode.IN_APP) { onChat(false, true) }
+                        }, modifier = Modifier.testTag("mode-new-${f.name}")) { Text("Start a new conversation instead") }
+                    }
+                }
+            },
+            dismissButton = { TextButton(onClick = { asking = false }) { Text("Cancel") } },
+        )
+    }
+}
+
+/** A folder in in-app mode: chat and speak here instead of Start/Stop. */
+@Composable
+private fun InAppFolderCard(
+    f: ClaudeFolder,
+    busy: Boolean,
+    output: String?,
+    disk: ClaudeFolderDisk?,
+    vm: ClaudeHostViewModel,
+    onChat: (Boolean, Boolean) -> Unit,
+) {
+    DeckCard(Modifier.testTag("folder-${f.name}"), accent = Deck.edge) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            StatusDot(Deck.ok, Modifier.size(12.dp))
+            Text(
+                f.name, color = Deck.text, fontFamily = Deck.sans, fontWeight = FontWeight.SemiBold, fontSize = 17.sp,
+                modifier = Modifier.weight(1f).padding(horizontal = 12.dp),
+            )
+            StatusBadge(if (busy) "WORKING" else "IN-APP", if (busy) Tone.NEUTRAL else Tone.OK, Modifier.testTag("health-${f.name}"))
+        }
+        Text("Chat and voice here · ${f.path.replace(Regex("^/home/[^/]+"), "~")}", color = Deck.dim,
+            fontFamily = Deck.mono, fontSize = 12.sp, modifier = Modifier.padding(start = 24.dp, top = 6.dp))
+        disk?.let { FolderDisk(f.name, it) }
+        ModeSwitch(f, busy, vm, onChat)
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth().padding(top = 12.dp)) {
+            DeckButton("Chat", "chat-${f.name}", busy, primary = true, Modifier.weight(1f)) { onChat(false, false) }
+            DeckButton("Speak", "speak-${f.name}", busy, primary = true, Modifier.weight(1f)) { onChat(true, false) }
         }
         if (busy) CircularProgressIndicator(Modifier.padding(top = 8.dp).size(18.dp), color = Deck.cyan, strokeWidth = 2.dp)
         output?.takeIf { it.isNotBlank() }?.let { Terminal(it, Color(0xFFD7FFE9), "output-${f.name}") }

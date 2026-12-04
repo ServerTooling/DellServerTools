@@ -1,0 +1,633 @@
+package com.lilayam.dellservertools.ui
+
+import android.Manifest
+import android.content.ActivityNotFoundException
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AttachFile
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Keyboard
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.lilayam.dellservertools.core.ServerProfile
+import com.lilayam.dellservertools.core.claude.ChatFile
+import com.lilayam.dellservertools.core.claude.ChatItem
+import com.lilayam.dellservertools.core.claude.SpokenText
+import com.lilayam.dellservertools.core.voice.MicMode
+import com.lilayam.dellservertools.core.voice.VoiceInput
+import com.lilayam.dellservertools.core.voice.VoicePhase
+import com.lilayam.dellservertools.core.voice.VoiceState
+import com.lilayam.dellservertools.ui.theme.Blueprint
+import com.lilayam.dellservertools.ui.theme.BlueprintFonts
+import com.lilayam.dellservertools.ui.theme.Button
+import com.lilayam.dellservertools.ui.theme.OutlinedButton
+import com.lilayam.dellservertools.ui.theme.ScreenHeader
+import com.lilayam.dellservertools.ui.theme.StatusBadge
+import com.lilayam.dellservertools.ui.theme.Tone
+import java.io.File
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+
+/** In-app chat with Claude in one folder of a Linux PC, typed or spoken (speak mode). */
+@Composable
+fun ClaudeChatScreen(profile: ServerProfile, screen: Screen.ClaudeChat, vms: AppViewModels) {
+    val vm = vms.chat
+    val state by vm.state.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+
+    LaunchedEffect(profile.id, screen.folder, screen.new) {
+        val client = vms.servers.claudeClient(profile)
+        if (client == null) vms.servers.edit(profile) else vm.open(client, screen.folder, screen.speak, screen.new)
+    }
+    LaunchedEffect(state.message) {
+        state.message?.let {
+            vms.servers.showMessage(it)
+            vm.clearMessage()
+        }
+    }
+    // Leaving the screen ends speak mode (mic off, service stopped); the chat keeps running on the PC.
+    DisposableEffect(Unit) { onDispose { vm.stopSpeaking() } }
+
+    val micPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { granted ->
+        if (granted[Manifest.permission.RECORD_AUDIO] == false) {
+            vms.servers.showMessage("Speak mode needs the microphone permission.")
+            vm.stopSpeaking()
+        }
+    }
+    LaunchedEffect(state.speaking) {
+        if (state.speaking && !hasMic(context)) {
+            val perms = buildList {
+                add(Manifest.permission.RECORD_AUDIO)
+                if (Build.VERSION.SDK_INT >= 33) add(Manifest.permission.POST_NOTIFICATIONS)
+            }
+            micPermission.launch(perms.toTypedArray())
+        }
+    }
+
+    val c = Blueprint.colors
+    val online = state.sync.connected
+    Column(Modifier.fillMaxSize()) {
+        ScreenHeader(
+            title = screen.folder,
+            eyebrow = "${state.host.ifBlank { profile.displayName }} · " + when {
+                state.connecting -> "Starting"
+                state.error != null -> "Offline"
+                state.sync.view.openPermission != null -> "Needs you"
+                online -> "Online"
+                else -> "Reconnecting"
+            },
+            onBack = { vms.servers.back() },
+        ) {
+            if (state.chat != null) {
+                IconButton(onClick = vm::newChat, modifier = Modifier.testTag("chat-new")) { Icon(Icons.Filled.Add, "New conversation") }
+                if (state.speaking) {
+                    IconButton(onClick = vm::stopSpeaking, modifier = Modifier.testTag("chat-type")) { Icon(Icons.Filled.Keyboard, "Type instead") }
+                } else {
+                    IconButton(onClick = vm::startSpeaking, modifier = Modifier.testTag("chat-speak")) { Icon(Icons.Filled.Mic, "Speak") }
+                }
+            }
+        }
+        when {
+            state.chat == null -> Connecting(state, vm)
+            state.speaking -> SpeakPanel(screen.folder, state.host, state.voice, vm)
+            else -> ChatPanel(state, vm, context)
+        }
+    }
+}
+
+private fun hasMic(context: Context) =
+    ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+
+// ---------------------------------------------------------------------- connecting
+
+@Composable
+private fun Connecting(state: ClaudeChatUiState, vm: ClaudeChatViewModel) {
+    val c = Blueprint.colors
+    Column(Modifier.fillMaxSize().padding(20.dp).testTag("chat-connecting"), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text("Bringing Claude up", fontFamily = BlueprintFonts.sans, fontWeight = FontWeight.Bold, fontSize = 22.sp, color = c.text)
+        state.steps.forEach { s ->
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(22.dp), contentAlignment = Alignment.Center) {
+                    when {
+                        s.done -> Text("✓", color = c.okText, fontWeight = FontWeight.Bold)
+                        s.failed -> Text("✕", color = c.badText, fontWeight = FontWeight.Bold)
+                        else -> CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = c.accentText)
+                    }
+                }
+                Text(s.label, color = c.text, modifier = Modifier.padding(start = 10.dp))
+            }
+        }
+        state.error?.let {
+            Text(it, color = c.badText, fontFamily = BlueprintFonts.mono, fontSize = 13.sp, modifier = Modifier.testTag("chat-error"))
+            Button(onClick = vm::retryConnect, modifier = Modifier.testTag("chat-retry")) { Text("Try again") }
+        }
+        Text("Model, effort and permission mode stay as set in the Claude app.", color = c.muted, fontSize = 12.sp)
+    }
+}
+
+// ---------------------------------------------------------------------- chat
+
+@Composable
+private fun ChatPanel(state: ClaudeChatUiState, vm: ClaudeChatViewModel, context: Context) {
+    val c = Blueprint.colors
+    val view = state.sync.view
+    val list = rememberLazyListState()
+    LaunchedEffect(view.items.size, view.items.lastOrNull()) {
+        if (view.items.isNotEmpty()) list.animateScrollToItem(view.items.lastIndex)
+    }
+    Column(Modifier.fillMaxSize().imePadding()) {
+        if (!state.sync.connected) {
+            Text(
+                "Reconnecting… messages you send are kept and delivered when the PC answers.",
+                color = c.warnText, fontSize = 12.sp,
+                modifier = Modifier.fillMaxWidth().background(c.warnBg).padding(horizontal = 16.dp, vertical = 6.dp).testTag("chat-offline"),
+            )
+        }
+        LazyColumn(
+            state = list,
+            contentPadding = PaddingValues(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier.weight(1f).fillMaxWidth().testTag("chat-list"),
+        ) {
+            if (view.items.isEmpty()) {
+                item {
+                    Text(
+                        if (state.chat?.continued == true) "This continues the folder's last conversation. Say or type what's next."
+                        else "A new conversation. Say or type what you need.",
+                        color = c.muted, modifier = Modifier.testTag("chat-empty"),
+                    )
+                }
+            }
+            items(view.items, key = { it.key }) { item ->
+                when (item) {
+                    is ChatItem.Message -> UserBubble(item, vm)
+                    is ChatItem.Reply -> ReplyBlock(item)
+                    is ChatItem.Tools -> ToolsLine(item)
+                    is ChatItem.Permission -> PermissionCard(item, vm)
+                    is ChatItem.SharedFile -> FileCard(item.file, item.caption, state.downloads[item.file.fileId]) {
+                        vm.download(item.file) { f -> openFile(context, f, item.file.mime) }
+                    }
+                    is ChatItem.Ended -> Text(
+                        if (item.interrupted) "Stopped." else "Claude couldn't finish: ${item.error ?: "unknown error"}",
+                        color = if (item.interrupted) c.muted else c.badText, fontSize = 13.sp,
+                        modifier = Modifier.testTag("chat-ended"),
+                    )
+                }
+            }
+            if (view.busy && view.items.lastOrNull() !is ChatItem.Reply) {
+                item(key = "writing") {
+                    Text("Claude is working…", color = c.muted, fontStyle = FontStyle.Italic, fontSize = 13.sp,
+                        modifier = Modifier.testTag("chat-working"))
+                }
+            }
+        }
+        Composer(state, vm, view.busy)
+    }
+}
+
+@Composable
+private fun UserBubble(m: ChatItem.Message, vm: ClaudeChatViewModel) {
+    val c = Blueprint.colors
+    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
+        if (m.voice) Text("SPOKEN", color = c.muted, fontFamily = BlueprintFonts.mono, fontSize = 10.sp)
+        Column(
+            Modifier
+                .widthIn(max = 320.dp)
+                .background(c.accent.copy(alpha = 0.22f), RoundedCornerShape(6.dp))
+                .border(1.dp, c.accent.copy(alpha = 0.5f), RoundedCornerShape(6.dp))
+                .padding(12.dp)
+                .testTag("msg-user"),
+        ) {
+            m.files.forEach { f -> Text("📎 ${f.name} · ${size(f.size)}", color = c.text, fontFamily = BlueprintFonts.mono, fontSize = 12.sp) }
+            if (m.text.isNotBlank()) Text(m.text, color = c.text)
+        }
+        when {
+            m.failed -> Row {
+                Text("Not sent", color = c.badText, fontSize = 12.sp, modifier = Modifier.padding(top = 12.dp))
+                TextButton(onClick = { vm.retry(m.key.removePrefix("o")) }, modifier = Modifier.testTag("msg-retry")) { Text("Retry") }
+                TextButton(onClick = { vm.discard(m.key.removePrefix("o")) }) { Text("Discard") }
+            }
+            m.pending -> Text("Sending…", color = c.muted, fontSize = 11.sp, modifier = Modifier.testTag("msg-pending"))
+        }
+    }
+}
+
+@Composable
+private fun ReplyBlock(r: ChatItem.Reply) {
+    val c = Blueprint.colors
+    var open by rememberSaveable(r.key) { mutableStateOf(false) }
+    Column(Modifier.fillMaxWidth().testTag(if (r.key == "partial") "msg-partial" else "msg-claude")) {
+        if (r.voice && r.spoken != null) {
+            Text("SAID OUT LOUD", color = c.muted, fontFamily = BlueprintFonts.mono, fontSize = 10.sp)
+            Text("“${r.spoken}”", color = c.text, fontSize = 16.sp, modifier = Modifier.padding(top = 2.dp).testTag("msg-spoken"))
+            val details = SpokenText.details(r.text)
+            if (details.isNotBlank()) {
+                Text(
+                    if (open) "▾ Full answer" else "▸ Full answer",
+                    color = c.accentText, fontFamily = BlueprintFonts.mono, fontSize = 12.sp,
+                    modifier = Modifier.padding(top = 6.dp).clickable { open = !open }.testTag("msg-full-toggle"),
+                )
+                if (open) RichText(details)
+            }
+        } else {
+            RichText(r.text)
+            if (r.key == "partial") Text("Claude is writing…", color = c.muted, fontStyle = FontStyle.Italic, fontSize = 12.sp)
+        }
+    }
+}
+
+/** Plain text with ``` code blocks in a mono box (diffs and commands stay readable). */
+@Composable
+private fun RichText(text: String) {
+    val c = Blueprint.colors
+    val parts = text.split("```")
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        parts.forEachIndexed { i, part ->
+            if (i % 2 == 1) {
+                val code = part.substringAfter('\n', part).trimEnd()
+                Text(
+                    code, fontFamily = BlueprintFonts.mono, fontSize = 12.sp, color = c.text,
+                    modifier = Modifier.fillMaxWidth().background(c.track, RoundedCornerShape(3.dp)).padding(10.dp),
+                )
+            } else if (part.isNotBlank()) {
+                Text(part.trim(), color = c.text)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ToolsLine(t: ChatItem.Tools) {
+    val c = Blueprint.colors
+    var open by rememberSaveable(t.key) { mutableStateOf(false) }
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .border(1.dp, c.line, RoundedCornerShape(3.dp))
+            .clickable { open = !open }
+            .padding(horizontal = 12.dp, vertical = 8.dp)
+            .testTag("msg-tools"),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (t.running) CircularProgressIndicator(Modifier.size(12.dp), strokeWidth = 1.5.dp, color = c.accentText)
+            Text((if (open) "▾ " else "▸ ") + t.summary, color = c.muted, fontFamily = BlueprintFonts.mono, fontSize = 12.sp,
+                modifier = Modifier.padding(start = if (t.running) 8.dp else 0.dp))
+        }
+        if (open) {
+            t.tools.forEach { tool ->
+                Text(
+                    (if (tool.error) "✕ " else if (tool.done) "✓ " else "… ") + tool.summary,
+                    color = if (tool.error) c.badText else c.text, fontFamily = BlueprintFonts.mono, fontSize = 11.sp,
+                    maxLines = 3, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp),
+                )
+            }
+        }
+    }
+}
+
+private fun permissionTitle(tool: String) = when (tool) {
+    "Bash" -> "Run a command"
+    "Edit", "Write", "MultiEdit", "NotebookEdit" -> "Change a file"
+    "WebFetch" -> "Open a web page"
+    "WebSearch" -> "Search the web"
+    else -> "Use $tool"
+}
+
+@Composable
+private fun PermissionCard(p: ChatItem.Permission, vm: ClaudeChatViewModel) {
+    val c = Blueprint.colors
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .border(1.dp, if (p.open) c.warn else c.line, RoundedCornerShape(4.dp))
+            .background(if (p.open) c.warnBg else Color.Transparent, RoundedCornerShape(4.dp))
+            .padding(12.dp)
+            .testTag("permission-${p.id}"),
+    ) {
+        Text("PERMISSION NEEDED", color = c.warnText, fontFamily = BlueprintFonts.mono, fontSize = 11.sp)
+        Text(permissionTitle(p.tool), color = c.text, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 4.dp))
+        Text(p.summary.substringAfter(": ", p.summary), color = c.text, fontFamily = BlueprintFonts.mono, fontSize = 12.sp,
+            modifier = Modifier.padding(top = 4.dp).fillMaxWidth().background(c.card, RoundedCornerShape(3.dp)).padding(8.dp))
+        if (p.open) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 10.dp)) {
+                Button(onClick = { vm.answer(p.id, true) }, modifier = Modifier.weight(1f).testTag("permission-allow")) { Text("Allow once") }
+                OutlinedButton(onClick = { vm.answer(p.id, false) }, modifier = Modifier.weight(1f).testTag("permission-deny")) { Text("Deny") }
+            }
+        } else {
+            Text(
+                when {
+                    p.answer == true -> "Allowed once"
+                    p.auto -> "Denied (stopped)"
+                    else -> "Denied"
+                },
+                color = if (p.answer == true) c.okText else c.muted, fontFamily = BlueprintFonts.mono, fontSize = 12.sp,
+                modifier = Modifier.padding(top = 8.dp).testTag("permission-answer"),
+            )
+        }
+    }
+}
+
+@Composable
+private fun FileCard(file: ChatFile, caption: String, downloaded: Long?, onOpen: () -> Unit) {
+    val c = Blueprint.colors
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .border(1.dp, c.line, RoundedCornerShape(4.dp))
+            .background(c.card, RoundedCornerShape(4.dp))
+            .padding(12.dp)
+            .testTag("file-${file.name}"),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        StatusBadge(file.name.substringAfterLast('.', "file").take(4).uppercase(), Tone.NEUTRAL)
+        Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
+            Text(file.name, color = c.text, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(listOf(caption, size(file.size)).filter { it.isNotBlank() }.joinToString(" · "), color = c.muted, fontSize = 12.sp)
+            if (downloaded != null && file.size > 0) {
+                LinearProgressIndicator(progress = { downloaded.toFloat() / file.size }, Modifier.fillMaxWidth().padding(top = 4.dp))
+            }
+        }
+        OutlinedButton(onClick = onOpen, enabled = downloaded == null, modifier = Modifier.testTag("file-open-${file.name}")) { Text("Open") }
+    }
+}
+
+@Composable
+private fun Composer(state: ClaudeChatUiState, vm: ClaudeChatViewModel, busy: Boolean) {
+    val c = Blueprint.colors
+    var text by rememberSaveable { mutableStateOf("") }
+    var menu by remember { mutableStateOf(false) }
+    val pick = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris -> uris.forEach(vm::attach) }
+    Column(Modifier.fillMaxWidth().background(c.background).padding(horizontal = 12.dp, vertical = 8.dp)) {
+        state.attachments.forEach { a ->
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp).testTag("attachment-${a.name}")) {
+                Text("📎 ${a.name}", color = c.text, fontFamily = BlueprintFonts.mono, fontSize = 12.sp, maxLines = 1,
+                    overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                Text(
+                    when {
+                        a.error != null -> "failed"
+                        a.done -> size(a.size)
+                        a.size > 0 -> "${(100 * a.sent / a.size)}%"
+                        else -> "…"
+                    },
+                    color = if (a.error != null) c.badText else c.muted, fontFamily = BlueprintFonts.mono, fontSize = 12.sp,
+                )
+                IconButton(onClick = { vm.removeAttachment(a.key) }, modifier = Modifier.size(32.dp)) { Icon(Icons.Filled.Close, "Remove ${a.name}") }
+            }
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box {
+                IconButton(onClick = { menu = true }, modifier = Modifier.testTag("chat-attach")) { Icon(Icons.Filled.AttachFile, "Attach") }
+                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                    listOf("Photo or screenshot" to "image/*", "Audio file" to "audio/*", "Video" to "video/*", "File" to "*/*").forEach { (label, mime) ->
+                        DropdownMenuItem(text = { Text(label) }, onClick = { menu = false; pick.launch(mime) })
+                    }
+                }
+            }
+            OutlinedTextField(
+                value = text,
+                onValueChange = { text = it },
+                placeholder = { Text("Message") },
+                maxLines = 5,
+                colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = c.accentText, unfocusedBorderColor = c.line),
+                modifier = Modifier.weight(1f).testTag("chat-input"),
+            )
+            if (busy && text.isBlank() && state.attachments.isEmpty()) {
+                IconButton(onClick = vm::interrupt, modifier = Modifier.testTag("chat-stop")) { Icon(Icons.Filled.Stop, "Stop Claude") }
+            } else {
+                IconButton(
+                    onClick = { vm.send(text); text = "" },
+                    enabled = text.isNotBlank() || state.attachments.any { it.done },
+                    modifier = Modifier.testTag("chat-send"),
+                ) { Icon(Icons.AutoMirrored.Filled.Send, "Send") }
+            }
+        }
+        Text("Files stay on the PC; they're downloaded only when you open them.", color = c.muted, fontSize = 10.sp,
+            modifier = Modifier.padding(start = 8.dp))
+    }
+}
+
+// ---------------------------------------------------------------------- speak mode
+
+@Composable
+private fun SpeakPanel(folder: String, host: String, v: VoiceState, vm: ClaudeChatViewModel) {
+    val c = Blueprint.colors
+    val scope = rememberCoroutineScope()
+    val word = when (v.phase) {
+        VoicePhase.IDLE -> "Ready"
+        VoicePhase.LISTENING -> "Listening"
+        VoicePhase.THINKING -> "Thinking"
+        VoicePhase.SPEAKING -> "Speaking"
+        VoicePhase.NEEDS_OK -> "Needs your OK"
+    }
+    val tone = when (v.phase) {
+        VoicePhase.LISTENING -> c.okText
+        VoicePhase.SPEAKING -> c.accentText
+        VoicePhase.NEEDS_OK -> c.warnText
+        else -> c.text
+    }
+    Column(
+        Modifier
+            .fillMaxSize()
+            // Tap anywhere: cut Claude's voice short (the same as the wheel's play/pause button).
+            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {
+                if (v.phase == VoicePhase.SPEAKING || v.phase == VoicePhase.NEEDS_OK) vm.voiceInput(VoiceInput.CutIn)
+            }
+            .padding(20.dp)
+            .testTag("speak-panel"),
+    ) {
+        Text("$folder · $host", color = c.muted, fontFamily = BlueprintFonts.mono, fontSize = 12.sp)
+        Spacer(Modifier.height(24.dp))
+        Text(word, color = tone, fontFamily = BlueprintFonts.sans, fontWeight = FontWeight.Bold, fontSize = 44.sp,
+            modifier = Modifier.testTag("speak-state"))
+        Spacer(Modifier.height(16.dp))
+        when (v.phase) {
+            VoicePhase.LISTENING -> {
+                Text(v.heard.ifBlank { "…" }, color = c.text, fontSize = 22.sp, modifier = Modifier.testTag("speak-heard"))
+                Text(if (v.mic == MicMode.OPEN) "Hands-free · pause to send" else "Release to send", color = c.muted,
+                    fontSize = 13.sp, modifier = Modifier.padding(top = 10.dp))
+            }
+            VoicePhase.THINKING -> {
+                Text("“${v.heard}”", color = c.text, fontSize = 18.sp, modifier = Modifier.testTag("speak-heard"))
+                if (v.activity.isNotBlank()) {
+                    Text(v.activity, color = c.muted, fontFamily = BlueprintFonts.mono, fontSize = 12.sp, maxLines = 2,
+                        overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 10.dp).testTag("speak-activity"))
+                }
+                OutlinedButton(onClick = { vm.voiceInput(VoiceInput.StopWork) }, modifier = Modifier.padding(top = 16.dp).testTag("speak-stop-work")) {
+                    Text("Stop Claude")
+                }
+            }
+            VoicePhase.SPEAKING -> {
+                Text(v.said, color = c.text, fontSize = 22.sp, modifier = Modifier.testTag("speak-said"))
+                Text("Tap anywhere or press play/pause to cut in · full answer saved to chat", color = c.muted, fontSize = 13.sp,
+                    modifier = Modifier.padding(top = 10.dp))
+            }
+            VoicePhase.NEEDS_OK -> {
+                Text(v.said, color = c.text, fontSize = 20.sp, modifier = Modifier.testTag("speak-question"))
+                v.question?.let { q ->
+                    Text(q.summary.substringAfter(": ", q.summary), color = c.text, fontFamily = BlueprintFonts.mono, fontSize = 12.sp,
+                        modifier = Modifier.padding(top = 10.dp).fillMaxWidth().background(c.card, RoundedCornerShape(3.dp)).padding(8.dp))
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(top = 16.dp)) {
+                    Button(onClick = { vm.voiceInput(VoiceInput.Yes) }, modifier = Modifier.weight(1f).heightIn(min = 64.dp).testTag("speak-yes")) {
+                        Text("Yes, allow", fontSize = 18.sp)
+                    }
+                    OutlinedButton(onClick = { vm.voiceInput(VoiceInput.No) }, modifier = Modifier.weight(1f).heightIn(min = 64.dp).testTag("speak-no")) {
+                        Text("No", fontSize = 18.sp)
+                    }
+                }
+            }
+            VoicePhase.IDLE -> {
+                if (v.said.isNotBlank()) Text("“${v.said}”", color = c.muted, fontSize = 16.sp, modifier = Modifier.testTag("speak-said"))
+                Text("Hold the mic to talk, or tap it to keep it open.", color = c.muted, fontSize = 13.sp,
+                    modifier = Modifier.padding(top = 10.dp))
+            }
+        }
+        v.error?.let { Text(it, color = c.badText, fontSize = 13.sp, modifier = Modifier.padding(top = 10.dp).testTag("speak-error")) }
+        Spacer(Modifier.weight(1f))
+        MicButton(v, onTap = { vm.voiceInput(VoiceInput.MicTapped) }, onPress = { vm.voiceInput(VoiceInput.MicPressed) },
+            onRelease = { vm.voiceInput(VoiceInput.MicReleased) }, scope = scope)
+        Row(Modifier.fillMaxWidth().padding(top = 12.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+            TextButton(onClick = vm::stopSpeaking, modifier = Modifier.testTag("speak-keyboard")) {
+                Icon(Icons.Filled.Keyboard, null)
+                Text("  Type instead")
+            }
+            if (v.phase == VoicePhase.SPEAKING) {
+                TextButton(onClick = { vm.voiceInput(VoiceInput.CutIn) }, modifier = Modifier.testTag("speak-cut-in")) { Text("Cut in") }
+            }
+        }
+    }
+}
+
+/** Tap: keep the mic open (hands-free). Hold: talk while held, send on release. */
+@Composable
+private fun MicButton(v: VoiceState, onTap: () -> Unit, onPress: () -> Unit, onRelease: () -> Unit, scope: kotlinx.coroutines.CoroutineScope) {
+    val c = Blueprint.colors
+    val live = v.phase == VoicePhase.LISTENING
+    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+        Box(
+            Modifier
+                .size(112.dp)
+                .background(if (live) c.ok else c.accent, CircleShape)
+                .semantics { contentDescription = if (live) "Mic open" else "Mic" }
+                .pointerInput(Unit) {
+                    detectTapGestures(onPress = {
+                        var held = false
+                        val job: Job = scope.launch {
+                            delay(HOLD_MS)
+                            held = true
+                            onPress()
+                        }
+                        tryAwaitRelease()
+                        job.cancel()
+                        if (held) onRelease() else onTap()
+                    })
+                }
+                .testTag("speak-mic"),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(Icons.Filled.Mic, null, tint = if (live) c.card else c.onAccent, modifier = Modifier.size(48.dp))
+            if (live && v.mic == MicMode.OPEN) {
+                Icon(Icons.Filled.Lock, "Hands-free", tint = c.card, modifier = Modifier.align(Alignment.BottomEnd).padding(14.dp).size(20.dp))
+            }
+        }
+    }
+    Text(
+        when {
+            live && v.mic == MicMode.OPEN -> "Mic open · tap to close"
+            live -> "Listening while held"
+            else -> "Hold to talk · tap for hands-free"
+        },
+        color = c.muted, fontSize = 12.sp, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+    )
+}
+
+private const val HOLD_MS = 350L
+
+// ---------------------------------------------------------------------- helpers
+
+private fun size(bytes: Long): String = when {
+    bytes < 0 -> ""
+    bytes < 1024 -> "$bytes B"
+    bytes < 1024 * 1024 -> "${bytes / 1024} KB"
+    else -> "%.1f MB".format(bytes / (1024.0 * 1024.0))
+}
+
+/** Opens a downloaded chat file in whatever app handles its type. */
+private fun openFile(context: Context, file: File, mime: String) {
+    val uri = FileProvider.getUriForFile(context, context.packageName + ".files", file)
+    val intent = Intent(Intent.ACTION_VIEW).setDataAndType(uri, mime).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    try {
+        context.startActivity(Intent.createChooser(intent, file.name).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    } catch (_: ActivityNotFoundException) {
+        // nothing can open it; the chat still shows it
+    }
+}
