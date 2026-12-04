@@ -93,6 +93,9 @@ class ClaudeChatViewModel(app: Application) : AndroidViewModel(app) {
     private var sync: ChatSync? = null
     private var syncJob: Job? = null
     private var voice: VoiceController? = null
+
+    /** Mic taps made while the chat is still connecting: replayed once speak mode is up, never dropped. */
+    private val earlyVoiceInputs = mutableListOf<VoiceInput>()
     private var voiceJob: Job? = null
     private var speechOut: SpeechOut? = null
     private val cache = FileChatCache(app)
@@ -310,12 +313,14 @@ class ClaudeChatViewModel(app: Application) : AndroidViewModel(app) {
         _state.value.sync.view.openPermission?.let { p ->
             v.input(VoiceInput.PermissionAsked(com.lilayam.dellservertools.core.voice.VoiceQuestion(p.id, p.tool, p.summary)))
         }
+        earlyVoiceInputs.toList().also { earlyVoiceInputs.clear() }.forEach(v::input)
         VoiceService.onMediaButton = { v.input(VoiceInput.CutIn) }
         if (startService) VoiceService.start(getApplication())
         _state.update { it.copy(speaking = true) }
     }
 
     fun stopSpeaking() {
+        earlyVoiceInputs.clear()
         voice?.close()
         voice = null
         (speechOut as? AndroidSpeechOut)?.shutdown()
@@ -328,7 +333,12 @@ class ClaudeChatViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun voiceInput(i: VoiceInput) {
-        voice?.input(i)
+        val v = voice
+        when {
+            v != null -> v.input(i)
+            _state.value.speaking && (i == VoiceInput.MicTapped || i == VoiceInput.MicPressed || i == VoiceInput.MicReleased) ->
+                earlyVoiceInputs += i
+        }
     }
 
     fun clearMessage() = _state.update { it.copy(message = null) }
