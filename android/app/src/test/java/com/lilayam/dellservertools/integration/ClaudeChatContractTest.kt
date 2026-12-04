@@ -4,6 +4,7 @@ import com.lilayam.dellservertools.core.claude.CachedChat
 import com.lilayam.dellservertools.core.claude.ChatCache
 import com.lilayam.dellservertools.core.claude.ChatEvent
 import com.lilayam.dellservertools.core.claude.ChatSync
+import com.lilayam.dellservertools.core.claude.ChatTarget
 import com.lilayam.dellservertools.core.claude.ChatUploader
 import com.lilayam.dellservertools.core.claude.ClaudeMode
 import com.lilayam.dellservertools.core.claude.PermissionMode
@@ -149,5 +150,30 @@ class ClaudeChatContractTest {
             c.events(id, 0, 0).events.filterIsInstance<ChatEvent.ModeChanged>().lastOrNull()?.mode == "acceptEdits"
         }
         assertEquals(PermissionMode.ACCEPT_EDITS, c.events(id, 0, 0).chat?.permissionMode)
+    }
+
+    @Test
+    fun `sessions run next to Remote Control, switch by id and archive on the real agent`() {
+        val c = agent.client
+        assertTrue(c.info().hasSessions)
+        // No mode switch: the folder stays in Remote Control mode.
+        val first = c.startChat("myproject").id
+        c.sendMessage(first, "msg-session-1", "first session", voice = false)
+        waitFor("the turn") { c.events(first, 0, 0).events.any { it is ChatEvent.TurnEnd } }
+        val second = c.startChat("myproject", ChatTarget.New).id
+        assertTrue(first != second)
+        assertEquals(second, c.startChat("myproject").id)
+        assertEquals(first, c.startChat("myproject", ChatTarget.Chat(first)).id)
+        assertEquals(first, c.startChat("myproject").id)
+        val listed = c.sessions("myproject")
+        val mine = listed.first { it.chat == first }
+        assertEquals("first session", mine.title)
+        assertEquals(setOf(first, second), listed.mapNotNull { it.chat }.toSet())
+        c.archiveSession("myproject", mine.session, archived = true)
+        assertTrue(c.sessions("myproject").none { it.session == mine.session })
+        assertEquals(listOf(mine.session), c.sessions("myproject", archived = true).map { it.session })
+        // Opening it again by its conversation brings it back, in the same chat.
+        assertEquals(first, c.startChat("myproject", ChatTarget.Session(mine.session)).id)
+        assertTrue(c.sessions("myproject").any { it.session == mine.session })
     }
 }

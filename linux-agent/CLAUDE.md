@@ -11,7 +11,7 @@ only; no pip packages, no new dependencies. Unrelated to the Gradle build.
 - `rc-web/server.py` — HTTP API on 127.0.0.1 (`tailscale serve` shares it). `rc-web/devices.py` — pairing codes,
   paired devices, HMAC request signatures. `rc-web/agent_update.py` — self-update/rollback. `rc-web/stats.py` —
   host health and per-session CPU/memory from /proc and each session's systemd scope cgroup.
-- In-app chats: `rc-web/chat.py` (folder mode, chats, uploads, events for server.py), `rc-web/chat_runner.py` (one
+- In-app chats: `rc-web/chat.py` (chats and sessions next to Remote Control, archive, uploads, events for server.py), `rc-web/chat_runner.py` (one
   process per chat owning headless `claude -p` stream-json, `events.jsonl`, unix socket), `rc-web/chat_mcp.py`
   (the MCP server Claude starts: `approve` permission prompts, `share_file`). `tests/fake_claude.py` stands in for
   Claude with scripted replies; tests and CI never need an Anthropic account.

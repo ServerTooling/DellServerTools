@@ -70,6 +70,29 @@ class ShellTest(unittest.TestCase):
         self.assertEqual(4, code, out)
         self.assertIn("in-app mode", out)
 
+    def held(self):
+        script = ('source <(sed -n "/^newest_held_by_chat()/,/^}/p" "$1"); STATE_DIR="$2"; '
+                  'newest_held_by_chat "$3"')
+        return subprocess.run(["bash", "-c", script, "x", str(AGENT / "claude-rc.sh"),
+                               str(Path(self.env["XDG_CACHE_HOME"], "claude-rc")), str(self.project)],
+                              env=self.env, capture_output=True, text=True).returncode == 0
+
+    def test_remote_control_starts_fresh_when_an_in_app_chat_holds_the_newest_conversation(self):
+        import re
+        proj = Path(self.env["HOME"], ".claude", "projects") / re.sub(r"[^A-Za-z0-9]", "-", str(self.project))
+        proj.mkdir(parents=True)
+        self.assertFalse(self.held())
+        old, new = "11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222"
+        (proj / f"{old}.jsonl").write_text("{}\n")
+        os.utime(proj / f"{old}.jsonl", (1, 1))
+        (proj / f"{new}.jsonl").write_text("{}\n")
+        chat = Path(self.env["XDG_CACHE_HOME"], "claude-rc", "chats", "0123456789abcdef")
+        chat.mkdir(parents=True)
+        (chat / "meta.json").write_text(f'{{\n "id": "0123456789abcdef",\n "sessionId": "{old}"\n}}')
+        self.assertFalse(self.held())  # the chat holds an older one: --continue is fine
+        (chat / "meta.json").write_text(f'{{\n "id": "0123456789abcdef",\n "sessionId": "{new}"\n}}')
+        self.assertTrue(self.held())
+
     def test_unknown_command(self):
         code, out = self.rc("frobnicate")
         self.assertNotEqual(0, code)

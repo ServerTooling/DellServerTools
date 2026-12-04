@@ -312,4 +312,92 @@ class ClaudeChatE2ETest : E2ETest() {
         waitForTag("chat-input")
         assertTrue(compose.onAllNodes(hasTestTag("chat-mode"), useUnmergedTree = true).fetchSemanticsNodes().isEmpty())
     }
+
+    // ------------------------------------------------------------------ sessions (agent 1.4.0+)
+
+    private fun tapTag(tag: String) {
+        waitForTag(tag)
+        compose.onNodeWithTag(tag).performSemanticsAction(SemanticsActions.OnClick)
+    }
+
+    /** Remote Control keeps running: Chat asks, and a new session opens next to it (no mode switch any more). */
+    @Test
+    fun aNewSessionNextToRemoteControl() {
+        agent.hasSessions = true
+        agent.startRemoteControl("myproject")
+        pairAndOpen()
+        // Below the fold on Robolectric's small screen: the lazy list composes the row only once scrolled to.
+        waitForTag("claude-folders")
+        compose.onNodeWithTag("claude-folders").performScrollToNode(hasTestTag("inapp-myproject"))
+        assertTrue(compose.onAllNodes(hasTestTag("mode-app-myproject")).fetchSemanticsNodes().isEmpty())
+        tapInDeck("chat-myproject")
+        waitForTag("start-chat-dialog")
+        tapTag("start-new")
+        waitForTag("chat-input")
+        assertEquals("rc", agent.mode("myproject"))
+        assertTrue(agent.actions.none { it == "myproject stop" })
+        assertEquals(true, org.json.JSONObject(agent.starts.single()).optBoolean("new"))
+        send("hello there")
+        waitForText("You said: hello there")
+    }
+
+    /** "Move its conversation here" stops Remote Control and continues its conversation in the app. */
+    @Test
+    fun takeRemoteControlsConversationOver() {
+        agent.hasSessions = true
+        agent.startRemoteControl("myproject")
+        val conv = agent.chat.addConversation("myproject", "rc work")
+        pairAndOpen()
+        tapInDeck("chat-myproject")
+        tapTag("start-take-over")
+        waitForTag("chat-input")
+        assertTrue("myproject stop" in agent.actions)
+        assertEquals(conv, agent.chat.sessionOf(agent.chat.ids().single()))
+    }
+
+    /** "+" asks once the chat has messages; the first session is still there and opens again from Sessions. */
+    @Test
+    fun switchBetweenSessionsWithoutLosingOne() {
+        agent.hasSessions = true
+        pairAndOpen()
+        tapInDeck("chat-myproject")  // Remote Control is off here: no question, the session used last opens
+        waitForTag("chat-empty")
+        val first = agent.chat.ids().single()
+        send("hello there")
+        waitForText("You said: hello there")
+
+        tap("chat-new")
+        waitForTag("new-confirm")
+        tap("new-confirm-no")
+        waitUntil { compose.onAllNodes(hasTestTag("new-confirm")).fetchSemanticsNodes().isEmpty() }
+        assertEquals(1, agent.chat.ids().size)
+        tap("chat-new")
+        tapTag("new-confirm-yes")
+        waitUntil { agent.chat.ids().size == 2 }
+        waitForTag("chat-empty")
+
+        tap("chat-sessions")
+        waitForTag("sessions-sheet")
+        tapTag("session-${agent.chat.sessionOf(first)}")
+        waitForText("You said: hello there")
+        assertEquals(first, org.json.JSONObject(agent.starts.last()).optString("chat"))
+    }
+
+    /** Sessions from the folder card list Remote Control's conversations too; archive hides one, unarchive brings it back. */
+    @Test
+    fun archiveAConversationFromTheFolder() {
+        agent.hasSessions = true
+        val conv = agent.chat.addConversation("myproject", "Fix the login bug")
+        pairAndOpen()
+        tapInDeck("sessions-myproject")
+        waitForTag("sessions-sheet")
+        waitForText("Fix the login bug")
+        tapTag("session-archive-$conv")
+        waitUntil { conv in agent.chat.archivedIds() }
+        waitForTag("sessions-empty")
+        tapTag("sessions-archived")
+        waitForText("Fix the login bug")
+        tapTag("session-archive-$conv")
+        waitUntil { agent.chat.archivedIds().isEmpty() }
+    }
 }

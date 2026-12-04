@@ -41,6 +41,10 @@ alone, and restarts a dead or disconnected one, reattaching to the same Remote C
 Permission mode, model and effort are chosen per session in the Claude app; from a shell you can still start in a
 given mode with `CLAUDE_RC_MODE=auto claude-rc start DIR`. In-app chats have their own permission mode (Manual, Accept
 edits, Plan or Auto), picked per chat in the phone app; nothing that skips permission checks is offered.
+In-app chats run next to Remote Control: a folder can have several, each its own conversation, and the app lists
+every Claude conversation in the folder (what `claude --resume` shows) to continue or archive (archiving only hides
+it). When the folder's newest conversation belongs to an in-app chat, `start` begins a new Remote Control session
+instead of continuing it, so two Claudes never write one conversation.
 
 ## Updates
 

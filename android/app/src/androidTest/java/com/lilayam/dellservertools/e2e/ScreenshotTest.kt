@@ -250,4 +250,57 @@ class ScreenshotTest : ProxmoxE2ETestBase() {
             ClaudeChatViewModel.askMicForTests = null
         }
     }
+
+    /** Sessions next to Remote Control (agent 1.4.0+): the folder card, the Chat question, "+", the sessions list. */
+    @Test
+    fun claudeSessionScreens() {
+        agent.hasChat = true
+        agent.hasSessions = true
+        agent.startRemoteControl("myproject")
+        val login = agent.chat.addConversation("myproject", "Fix the login bug on the sign-in page", 1_700_000_000L)
+        agent.chat.addConversation("myproject", "Clean up old merged worktrees", 1_699_900_000L)
+        ClaudeChatViewModel.startService = false
+        try {
+            launch()
+            waitForText("Linux PC (Claude)")
+            tap("add-linux-claude")
+            waitForText("Pairing code")
+            type("field-name", "mypc")
+            type("field-host", "127.0.0.1")
+            type("field-port", agent.port.toString(), replace = true)
+            type("field-pair-code", "123456")
+            tap("save")
+            waitForText("Linux · Claude · 127.0.0.1:${agent.port}")
+            waitUntil(15_000) { compose.onAllNodesWithText("Paired with", substring = true).fetchSemanticsNodes().isEmpty() }
+            compose.onAllNodesWithText("mypc").onLast().performClick()
+            waitForText("Claude · Linux PC")
+            compose.onNodeWithTag("claude-folders").performScrollToNode(hasTestTag("sessions-myproject"))
+            shot("20-folder-sessions")
+
+            compose.onNodeWithTag("chat-myproject").performClick()
+            waitForTag("start-chat-dialog")
+            shot("21-start-chat-question")
+            compose.onNodeWithTag("start-new").performClick()
+            waitForTag("chat-input")
+            compose.onNodeWithTag("chat-input").performTextInput("Check the disk space on this PC")
+            compose.onNodeWithTag("chat-send").performClick()
+            waitForText("You said: Check the disk space on this PC")
+            hideKeyboard()
+            compose.onNodeWithTag("chat-new").performClick()
+            waitForTag("new-confirm")
+            shot("22-new-session-confirm")
+            compose.onNodeWithTag("new-confirm-no").performClick()
+
+            compose.onNodeWithTag("chat-sessions").performClick()
+            waitForTag("session-$login")
+            shot("23-sessions-list")
+            compose.onNodeWithTag("session-archive-$login").performClick()
+            waitUntil { login in agent.chat.archivedIds() }
+            compose.onNodeWithTag("sessions-archived").performClick()
+            waitForTag("session-$login")
+            shot("24-sessions-archived")
+        } finally {
+            ClaudeChatViewModel.startService = true
+        }
+    }
 }

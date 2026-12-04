@@ -1,12 +1,14 @@
 """In-app chats end to end: the real agent, chat runner and MCP server, with tests/fake_claude.py as Claude."""
 import json
+import os
 import re
 import secrets
+import shutil
 import time
 import unittest
 import uuid
 
-from helpers import HOME, ROOT, TMP, Running, calls, server
+from helpers import HOME, RC_UP, ROOT, TMP, Running, calls, server
 
 import chat
 
@@ -39,6 +41,7 @@ class ChatTest(unittest.TestCase):
             chat.delete_chat(m["id"])
         chat.set_in_app(ROOT / "myproject", False)
         (HOME / ".claude.json").unlink(missing_ok=True)
+        chat.ARCHIVED_FILE.unlink(missing_ok=True)
         self.agent.close()
 
     # ------------------------------------------------------------------ helpers
@@ -96,10 +99,34 @@ class ChatTest(unittest.TestCase):
         modes = {f["name"]: f["mode"] for f in body["folders"]}
         self.assertEqual({"myproject": "app", "other": "rc"}, modes)
 
-    def test_chat_needs_in_app_mode(self):
-        code, body = self.post("/api/v1/chat/start", {"folder": "myproject"})
+    def test_chats_run_next_to_remote_control_in_a_trusted_folder(self):
+        code, body = self.post("/api/v1/chat/start", {"folder": "other"})
         self.assertEqual(409, code)
-        self.assertEqual("not_in_app", body["code"])
+        self.assertEqual("not_trusted", body["code"])
+        conv = str(uuid.uuid4())
+        proj = HOME / ".claude" / "projects" / re.sub(r"[^A-Za-z0-9]", "-", str((ROOT / "myproject").resolve()))
+        proj.mkdir(parents=True, exist_ok=True)
+        (proj / f"{conv}.jsonl").write_text("{}\n")
+        RC_UP.touch()
+        before = len(calls())
+        try:
+            # No mode switch: Remote Control keeps running, and the first chat starts its own conversation.
+            code, body = self.post("/api/v1/chat/start", {"folder": "myproject"})
+            self.assertEqual(200, code, body)
+            cid = body["chat"]["id"]
+            self.assertNotIn(f"stop {ROOT / 'myproject'}", calls()[before:])
+            self.assertNotEqual(conv, chat.read_meta(chat.chat_dir(cid))["sessionId"])
+            self.assertFalse(body["chat"]["continued"])
+            self.send(cid, "hello")
+            self.events_until(cid, self.ended())
+        finally:
+            RC_UP.unlink()
+
+    def test_starting_remote_control_by_hand_ends_in_app_mode(self):
+        self.in_app()
+        code, body = self.post("/api/v1/action", {"folder": "myproject", "action": "start"})
+        self.assertEqual(200, code, body)
+        self.assertFalse(chat.in_app(ROOT / "myproject"))
 
     def test_back_to_remote_control_stops_chats_and_starts_rc(self):
         cid = self.start()
@@ -110,9 +137,6 @@ class ChatTest(unittest.TestCase):
         self.assertEqual("rc", body["status"]["mode"])
         self.assertIn(f"start {ROOT / 'myproject'}", calls())
         self.assertFalse(chat.runner_state(chat.chat_dir(cid))["running"])
-        code, body = self.post("/api/v1/chat/send", {"chat": cid, "id": uuid.uuid4().hex, "text": "x"})
-        self.assertEqual(409, code)
-        self.assertEqual("not_in_app", body["code"])
 
     # ------------------------------------------------------------------ messages
 
@@ -289,6 +313,157 @@ class ChatTest(unittest.TestCase):
         code, body = self.get("/api/v1/chats?folder=myproject")
         self.assertEqual({cid, new}, {c["id"] for c in body["chats"]})
 
+    def test_several_sessions_per_folder_and_open_one_by_id(self):
+        first = self.start()
+        self.send(first, "one")
+        self.events_until(first, self.ended())
+        second = self.start(new=True)
+        # Without "chat": the session used last.
+        code, body = self.post("/api/v1/chat/start", {"folder": "myproject"})
+        self.assertEqual(second, body["chat"]["id"])
+        # Back to the first by id; it is then the one used last, and both still exist.
+        code, body = self.post("/api/v1/chat/start", {"folder": "myproject", "chat": first})
+        self.assertEqual(200, code, body)
+        self.assertEqual(first, body["chat"]["id"])
+        self.assertTrue(body["chat"]["running"])
+        code, body = self.post("/api/v1/chat/start", {"folder": "myproject"})
+        self.assertEqual(first, body["chat"]["id"])
+        code, body = self.get("/api/v1/chats?folder=myproject")
+        self.assertEqual({first, second}, {c["id"] for c in body["chats"]})
+        self.assertTrue(all(c["lastUsed"] >= c["created"] for c in body["chats"]))
+        evs = self.events_until(first, lambda e: True)
+        self.assertIn("one", json.dumps(evs))
+
+    def test_open_by_id_refuses_other_folders_and_bad_requests(self):
+        cid = self.start()
+        trust("myproject", "other")
+        code, body = self.post("/api/v1/chat/start", {"folder": "other", "chat": cid})
+        self.assertEqual(404, code)
+        self.assertEqual("unknown_chat", body["code"])
+        for bad in ({"chat": "0" * 16}, {"chat": "../x"}, {"chat": 5}):
+            code, body = self.post("/api/v1/chat/start", {"folder": "myproject", **bad})
+            self.assertIn(code, (400, 404), bad)
+        code, body = self.post("/api/v1/chat/start", {"folder": "myproject", "chat": cid, "new": True})
+        self.assertEqual(400, code)
+        self.assertEqual("bad_request", body["code"])
+
+    def test_at_the_limit_the_longest_unused_idle_session_sleeps(self):
+        self.in_app()
+        old = chat.MAX_RUNNING
+        chat.MAX_RUNNING = 2
+        try:
+            a = self.start()
+            b = self.start(new=True)
+            os.utime(chat.chat_dir(a) / "opened", (1, 1))
+            os.utime(chat.chat_dir(a) / "events.jsonl", (1, 1))
+            c = self.start(new=True)
+            self.assertFalse(chat.runner_state(chat.chat_dir(a))["running"])
+            self.assertTrue(chat.runner_state(chat.chat_dir(b))["running"])
+            self.assertTrue(chat.runner_state(chat.chat_dir(c))["running"])
+            # The sleeping one opens again (another idle one makes room) with its conversation.
+            code, body = self.post("/api/v1/chat/start", {"folder": "myproject", "chat": a})
+            self.assertEqual(200, code, body)
+            self.assertTrue(body["chat"]["running"])
+        finally:
+            chat.MAX_RUNNING = old
+
+    def conversation(self, lines, age=0):
+        sid = str(uuid.uuid4())
+        proj = chat.project_dir(ROOT / "myproject")
+        proj.mkdir(parents=True, exist_ok=True)
+        f = proj / f"{sid}.jsonl"
+        f.write_text("".join(json.dumps(x) + "\n" for x in lines))
+        if age:
+            os.utime(f, (time.time() - age, time.time() - age))
+        return sid
+
+    def sessions(self, archived=False):
+        code, body = self.get("/api/v1/sessions?folder=myproject" + ("&archived=1" if archived else ""))
+        self.assertEqual(200, code, body)
+        return body["sessions"]
+
+    def test_sessions_list_every_conversation_with_resume_titles(self):
+        for d, m in chat.all_chats():
+            chat.delete_chat(m["id"])
+        shutil.rmtree(chat.project_dir(ROOT / "myproject"), ignore_errors=True)
+        old = self.conversation([{"type": "user", "message": {"role": "user", "content": "<command-name>/x"}},
+                                 {"type": "user", "message": {"role": "user", "content": [
+                                     {"type": "text", "text": "clean up the old worktrees"}]}}], age=3600)
+        named = self.conversation([{"type": "summary", "summary": "Fix the login bug"},
+                                   {"type": "user", "message": {"role": "user", "content": "the login fails"}}],
+                                  age=60)
+        self.in_app()
+        cid = self.start(new=True)
+        self.send(cid, "hello from the phone")
+        self.events_until(cid, self.ended())
+        got = self.sessions()
+        self.assertEqual([cid, None, None], [s["chat"] for s in got])  # newest first; the chat's own entry once
+        by = {s["session"]: s for s in got}
+        self.assertEqual("clean up the old worktrees", by[old]["title"])
+        self.assertEqual("Fix the login bug", by[named]["title"])
+        self.assertEqual("hello from the phone", got[0]["title"])
+        self.assertEqual(3, len(got))
+
+    def test_open_a_conversation_resumes_it_in_a_new_chat_and_archive_hides_it(self):
+        sid = self.conversation([{"type": "user", "message": {"role": "user", "content": "earlier work"}}])
+        self.in_app()
+        code, body = self.post("/api/v1/chat/start", {"folder": "myproject", "session": sid})
+        self.assertEqual(200, code, body)
+        cid = body["chat"]["id"]
+        self.assertEqual(sid, chat.read_meta(chat.chat_dir(cid))["sessionId"])
+        self.send(cid, "go on")
+        self.events_until(cid, self.ended())
+        argv = [e["data"] for e in fake_log() if e["kind"] == "argv"][-1]
+        self.assertEqual(sid, argv[argv.index("--resume") + 1])
+        # The same conversation again opens the same chat.
+        code, body = self.post("/api/v1/chat/start", {"folder": "myproject", "session": sid})
+        self.assertEqual(cid, body["chat"]["id"])
+        code, body = self.post("/api/v1/sessions/archive", {"folder": "myproject", "session": sid, "archived": True})
+        self.assertEqual(200, code, body)
+        self.assertNotIn(sid, [s["session"] for s in self.sessions()])
+        self.assertEqual([sid], [s["session"] for s in self.sessions(archived=True)])
+        self.assertFalse(chat.runner_state(chat.chat_dir(cid))["running"])
+        self.assertTrue((chat.project_dir(ROOT / "myproject") / f"{sid}.jsonl").is_file())  # never deleted
+        code, body = self.post("/api/v1/sessions/archive", {"folder": "myproject", "session": sid, "archived": False})
+        self.assertIn(sid, [s["session"] for s in self.sessions()])
+
+    def test_opening_an_archived_conversation_brings_it_back(self):
+        sid = self.conversation([{"type": "user", "message": {"role": "user", "content": "x"}}])
+        self.post("/api/v1/sessions/archive", {"folder": "myproject", "session": sid, "archived": True})
+        self.in_app()
+        code, body = self.post("/api/v1/chat/start", {"folder": "myproject", "session": sid})
+        self.assertEqual(200, code, body)
+        self.assertIn(sid, [s["session"] for s in self.sessions()])
+
+    def test_remote_controls_conversation_needs_take_over(self):
+        sid = self.conversation([{"type": "user", "message": {"role": "user", "content": "rc work"}}])
+        self.in_app()
+        RC_UP.touch()
+        try:
+            code, body = self.post("/api/v1/chat/start", {"folder": "myproject", "session": sid})
+            self.assertEqual(409, code)
+            self.assertEqual("remote_control_session", body["code"])
+            before = len(calls())
+            code, body = self.post("/api/v1/chat/start", {"folder": "myproject", "takeOver": True})
+            self.assertEqual(200, code, body)
+            self.assertIn(f"stop {ROOT / 'myproject'}", calls()[before:])
+            self.assertEqual(sid, chat.read_meta(chat.chat_dir(body["chat"]["id"]))["sessionId"])
+        finally:
+            RC_UP.unlink()
+
+    def test_unknown_or_foreign_conversations_are_refused(self):
+        self.in_app()
+        for bad in (str(uuid.uuid4()), "../../etc/passwd", 7):
+            code, body = self.post("/api/v1/chat/start", {"folder": "myproject", "session": bad})
+            self.assertEqual(404, code, bad)
+            code, body = self.post("/api/v1/sessions/archive", {"folder": "myproject", "session": bad})
+            self.assertEqual(404, code, bad)
+        code, body = self.post("/api/v1/chat/start", {"folder": "myproject", "session": str(uuid.uuid4()),
+                                                      "new": True})
+        self.assertEqual(400, code)
+        code, body = self.get("/api/v1/sessions?folder=nope")
+        self.assertEqual(400, code)
+
     # ------------------------------------------------------------------ permissions
 
     def answer_permission(self, allow):
@@ -437,6 +612,7 @@ class ChatTest(unittest.TestCase):
     def test_info_lists_the_chat_feature(self):
         code, body = self.get("/api/v1/info")
         self.assertIn("chat", body["features"])
+        self.assertIn("sessions", body["features"])
         self.assertEqual({"ffmpeg", "whisper"}, set(body["capabilities"]))
 
 

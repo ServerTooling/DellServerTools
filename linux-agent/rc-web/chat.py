@@ -1,8 +1,11 @@
 """In-app chats for server.py: which folders are in-app, the chats in them, their runners, events and files.
 
-A folder is either in **Remote Control** mode (claude-rc keeps `claude remote-control` running; the Claude apps
-drive it) or **in-app** mode (no Remote Control; this app chats with Claude through chat_runner.py). One at a time:
-the in-app list lives in ~/.config/claude-rc/in-app (one folder path per line), which `claude-rc start` also reads.
+In-app chats run next to Remote Control (1.4.0+): a folder can have Remote Control running (claude-rc keeps
+`claude remote-control` up; the Claude apps drive it) and any number of in-app chats (sessions) at once, each its
+own Claude conversation, so two Claudes never write one conversation. ~/.config/claude-rc/in-app is the older
+either/or mode (folders listed there have Remote Control off; `claude-rc start` refuses them); starting Remote
+Control from the app clears it. ~/.config/claude-rc/archived-sessions lists conversations the user archived
+(hidden from the sessions list, never deleted).
 
 Each chat is a folder under ~/.cache/claude-rc/chats/<id>/ (mode 700):
   meta.json      id, folder, path, sessionId (Claude's conversation), started, title, created
@@ -33,8 +36,11 @@ CONFIG_DIR = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / 
 STATE_DIR = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "claude-rc"
 CHATS = STATE_DIR / "chats"
 IN_APP_FILE = CONFIG_DIR / "in-app"
+ARCHIVED_FILE = CONFIG_DIR / "archived-sessions"
 
 CHAT_ID = re.compile(r"[0-9a-f]{16}")
+SESSION_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+MAX_SESSIONS = 200
 FILE_ID = re.compile(r"[0-9a-f]{32}")
 MSG_ID = re.compile(r"[A-Za-z0-9_-]{8,64}")
 MAX_RUNNING = int(os.environ.get("CHAT_MAX_RUNNING", "4"))
@@ -98,10 +104,14 @@ def trusted(path):
     return False
 
 
+def project_dir(path):
+    """Where Claude Code keeps a folder's conversations: every non-alphanumeric character of the path becomes "-"."""
+    return Path.home() / ".claude" / "projects" / re.sub(r"[^A-Za-z0-9]", "-", str(Path(path).resolve()))
+
+
 def latest_conversation(path):
     """The id of the newest Claude conversation in a folder (what `claude --continue` would pick), or None."""
-    slug = re.sub(r"[^A-Za-z0-9]", "-", str(Path(path).resolve()))
-    d = Path.home() / ".claude" / "projects" / slug
+    d = project_dir(path)
     try:
         files = [f for f in d.glob("*.jsonl") if f.is_file()]
     except OSError:
@@ -136,13 +146,14 @@ def _write_json(path, obj):
     os.replace(tmp, path)
 
 
-def create_chat(folder, path, continue_last=True):
+def create_chat(folder, path, continue_last=True, session=None):
+    """A new chat: on `session` (an existing conversation), on the folder's newest one, or on a new one."""
     CHATS.mkdir(parents=True, exist_ok=True)
     os.chmod(CHATS, 0o700)
     chat_id = secrets.token_hex(8)
     d = CHATS / chat_id
     d.mkdir(mode=0o700)
-    prev = latest_conversation(path) if continue_last else None
+    prev = session or (latest_conversation(path) if continue_last else None)
     meta = {"id": chat_id, "folder": folder, "path": str(path), "sessionId": prev or str(uuid.uuid4()),
             "started": bool(prev), "continued": bool(prev), "title": "", "created": int(time.time())}
     _write_json(d / "meta.json", meta)
@@ -164,20 +175,53 @@ def all_chats():
     return out
 
 
-def chat_summary(d, meta, ping=True):
+def folder_chat_dir(folder, chat_id):
+    """The chat's folder if it exists and belongs to `folder`, else None (another folder's chat id opens nothing)."""
     try:
-        updated = int((d / "events.jsonl").stat().st_mtime)
+        d = chat_dir(chat_id)
+        return d if read_meta(d).get("folder") == folder else None
+    except (ChatError, OSError, ValueError):
+        return None
+
+
+def mark_opened(d):
+    """Remembers that the app opened this chat (a separate file: the runner owns meta.json)."""
+    p = d / "opened"
+    p.touch(mode=0o600)
+    t = time.time_ns()  # exact: the file system's own clock can be coarser than quick switches
+    os.utime(p, ns=(t, t))
+
+
+def _mtime(p, default=0):
+    try:
+        return int(p.stat().st_mtime)
     except OSError:
-        updated = meta.get("created", 0)
+        return default
+
+
+def last_used(d):
+    """When the app last opened the chat or sent to it, in ns (seconds tie when sessions are switched quickly).
+    Claude's own events don't count: a chat finishing in the background doesn't become "the one used last"."""
+    for name in ("opened", "meta.json"):
+        try:
+            return (d / name).stat().st_mtime_ns if name == "opened" else read_meta(d).get("created", 0) * 10**9
+        except (OSError, ValueError):
+            continue
+    return 0
+
+
+def chat_summary(d, meta, ping=True):
+    updated = _mtime(d / "events.jsonl", meta.get("created", 0))
     st = runner_state(d) if ping else {"running": False, "busy": False}
     return {"id": meta["id"], "folder": meta["folder"], "title": meta.get("title") or "",
-            "created": meta.get("created", 0), "updated": updated, "continued": bool(meta.get("continued")),
+            "created": meta.get("created", 0), "updated": updated, "lastUsed": last_used(d) // 10**9,
+            "continued": bool(meta.get("continued")),
             "permissionMode": meta.get("permissionMode") if meta.get("permissionMode") in PERMISSION_MODES else "default",
             **st}
 
 
-def list_chats(folder=None):
-    chats = [chat_summary(d, m) for d, m in all_chats() if folder is None or m.get("folder") == folder]
+def list_chats(folder=None, ping=True):
+    chats = [chat_summary(d, m, ping) for d, m in all_chats() if folder is None or m.get("folder") == folder]
     return sorted(chats, key=lambda c: c["updated"], reverse=True)
 
 
@@ -185,6 +229,112 @@ def delete_chat(chat_id):
     d = chat_dir(chat_id)
     stop_runner(d)
     shutil.rmtree(d, ignore_errors=True)
+
+
+# ---------------------------------------------------------------------- sessions (every conversation in a folder)
+
+_titles = {}  # file -> (mtime_ns, title)
+
+
+def _text_of(content):
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        return " ".join(b.get("text", "") for b in content if isinstance(b, dict) and b.get("type") == "text")
+    return ""
+
+
+def conversation_title(f):
+    """A conversation's title as `claude --resume` shows it: its custom or summary title, else its first prompt
+    (without this app's [Voice mode …]/[Typed mode …] line). Reads only the start of the file; cached by mtime."""
+    try:
+        mtime = f.stat().st_mtime_ns
+    except OSError:
+        return ""
+    hit = _titles.get(f)
+    if hit and hit[0] == mtime:
+        return hit[1]
+    custom = summary = first = ""
+    try:
+        with open(f, "rb") as fh:
+            for line in fh.read(512 * 1024).split(b"\n"):
+                try:
+                    e = json.loads(line)
+                except ValueError:
+                    continue
+                if not isinstance(e, dict):
+                    continue
+                if e.get("type") == "custom-title" and isinstance(e.get("customTitle"), str):
+                    custom = e["customTitle"]
+                elif e.get("type") == "summary" and isinstance(e.get("summary"), str):
+                    summary = summary or e["summary"]
+                elif not first and e.get("type") == "user" and not e.get("isMeta") and not e.get("isSidechain"):
+                    text = _text_of((e.get("message") or {}).get("content")).strip()
+                    if text.startswith("[") and "mode" in text.split("\n", 1)[0]:
+                        text = text.split("\n", 1)[1].strip() if "\n" in text else ""
+                    if text and not text.startswith("<"):
+                        first = text
+    except OSError:
+        return ""
+    title = " ".join((custom or summary or first).split())[:80]
+    _titles[f] = (mtime, title)
+    return title
+
+
+def archived_sessions():
+    return set(_read_lines(ARCHIVED_FILE))
+
+
+def set_archived(session, on):
+    ids = archived_sessions()
+    ids.discard(session)
+    if on:
+        ids.add(session)
+    CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+    tmp = ARCHIVED_FILE.with_name("archived-sessions.tmp")
+    tmp.write_text("".join(i + "\n" for i in sorted(ids)))
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, ARCHIVED_FILE)
+
+
+def folder_chats_by_session(folder):
+    return {m.get("sessionId"): (d, m) for d, m in all_chats() if m.get("folder") == folder}
+
+
+def conversation_exists(path, session):
+    return isinstance(session, str) and bool(SESSION_ID.fullmatch(session)) and \
+        (project_dir(path) / f"{session}.jsonl").is_file()
+
+
+def list_sessions(folder, path, archived=False):
+    """Every Claude conversation in the folder (Remote Control, terminal and in-app ones), newest first: what
+    `claude --resume` lists, plus the app's chats that have no conversation file yet. With `archived`, only the
+    archived ones."""
+    files = {}
+    try:
+        for f in project_dir(path).glob("*.jsonl"):
+            if SESSION_ID.fullmatch(f.stem) and f.is_file():
+                files[f.stem] = f
+    except OSError:
+        pass
+    chats = folder_chats_by_session(folder)
+    hidden = archived_sessions()
+    out = []
+    for sid in set(files) | {k for k in chats if isinstance(k, str)}:
+        if (sid in hidden) != archived:
+            continue
+        f = files.get(sid)
+        updated = _mtime(f) if f else 0
+        item = {"session": sid, "title": conversation_title(f) if f else "", "updated": updated,
+                "archived": sid in hidden, "chat": None, "running": False, "busy": False}
+        if sid in chats:
+            d, m = chats[sid]
+            c = chat_summary(d, m)
+            item.update(chat=c["id"], running=c["running"], busy=c["busy"], title=c["title"] or item["title"],
+                        updated=max(updated, c["updated"]))
+        out.append(item)
+    out.sort(key=lambda i: i["updated"], reverse=True)
+    return out[:MAX_SESSIONS]
 
 
 # ---------------------------------------------------------------------- runners
@@ -237,8 +387,7 @@ def ensure_runner(d, env):
         if runner_state(d)["running"]:
             return
         if running_count() >= MAX_RUNNING:
-            raise ChatError(429, "too_many_chats",
-                            f"{MAX_RUNNING} chats are already running on this PC; stop one first.")
+            _make_room()
         log = open(d / "runner.log", "ab")
         subprocess.Popen(runner_argv(d), env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=log,
                          start_new_session=True, cwd=str(d))
@@ -248,6 +397,20 @@ def ensure_runner(d, env):
                 return
             time.sleep(0.1)
     raise ChatError(503, "runner_failed", "The chat couldn't start on the PC (see runner.log in its chat folder).")
+
+
+def _make_room():
+    """At the limit, puts the longest-unused idle chat to sleep (it wakes with its next message, same conversation),
+    so opening another session never fails while some chat isn't working."""
+    idle = []
+    for d, m in all_chats():
+        st = runner_state(d)
+        if st["running"] and not st["busy"]:
+            idle.append((last_used(d), d))
+    if not idle:
+        raise ChatError(429, "too_many_chats",
+                        f"{MAX_RUNNING} chats are working on this PC right now; wait for one to finish.")
+    stop_runner(min(idle, key=lambda t: t[0])[1])
 
 
 def stop_runner(d):
@@ -288,15 +451,13 @@ def send(chat_id, req, env):
         attached.append(f)
     if not text.strip() and not attached:
         raise ChatError(400, "bad_request", "empty message")
-    meta = read_meta(d)
-    if not in_app(meta["path"]):
-        raise ChatError(409, "not_in_app", "This folder is in Remote Control mode; switch it to In-app first.")
     try:
         if (d / "events.jsonl").stat().st_size > MAX_EVENTS_BYTES:
             raise ChatError(507, "chat_full", "This chat's history is full; start a new chat.")
     except OSError:
         pass
     ensure_runner(d, env)
+    mark_opened(d)
     r = _runner_call(d, {"op": "send", "id": mid, "text": text, "voice": voice, "files": attached})
     if not r.get("ok"):
         raise ChatError(409, r.get("code") or "busy", r.get("error") or "the chat is busy; try again")
@@ -317,8 +478,6 @@ def set_permission_mode(chat_id, req, env):
     mode = req.get("mode")
     if mode not in PERMISSION_MODES:
         raise ChatError(400, "bad_request", "mode: one of " + ", ".join(PERMISSION_MODES))
-    if not in_app(read_meta(d)["path"]):
-        raise ChatError(409, "not_in_app", "This folder is in Remote Control mode; switch it to In-app first.")
     ensure_runner(d, env)  # the runner owns meta.json and the event log while it runs
     r = _runner_call(d, {"op": "mode", "mode": mode})
     if not r.get("ok"):

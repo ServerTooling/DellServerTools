@@ -32,6 +32,35 @@ data class ClaudeChatInfo(
     val permissionMode: PermissionMode? = null,
 )
 
+/** What [ClaudeHostClient.startChat] opens in a folder (`chat/start`, linux-agent/API.md). */
+sealed interface ChatTarget {
+    /** The chat used last (the first one continues the folder's newest conversation). */
+    data object Last : ChatTarget
+
+    /** A new conversation, next to the others. */
+    data object New : ChatTarget
+
+    data class Chat(val id: String) : ChatTarget
+
+    /** A conversation of the folder from [ClaudeHostClient.sessions]: its chat, or a new chat resuming it. */
+    data class Session(val session: String) : ChatTarget
+
+    /** Stops the folder's Remote Control and continues its conversation (or [session]) in the app. */
+    data class TakeOver(val session: String? = null) : ChatTarget
+}
+
+/** One Claude conversation in a folder (`GET sessions`): what `claude --resume` lists, plus in-app chats. */
+data class ClaudeSession(
+    val session: String,
+    val title: String,
+    val updated: Long,
+    val archived: Boolean,
+    /** The in-app chat on it, or null (a Remote Control or terminal conversation). */
+    val chat: String?,
+    val running: Boolean,
+    val busy: Boolean,
+)
+
 /**
  * A chat's permission mode, the four the Claude app's mode sheet offers (`linux-agent/API.md`,
  * `chat/permission_mode`). Nothing that skips permission checks (bypassPermissions, dontAsk) is ever offered.
@@ -115,6 +144,18 @@ object ClaudeChatJson {
     )
 
     fun chats(o: JSONObject): List<ClaudeChatInfo> = o.optJSONArray("chats").objects().map(::chat)
+
+    fun session(o: JSONObject) = ClaudeSession(
+        session = o.optString("session"),
+        title = o.optString("title"),
+        updated = o.optLong("updated"),
+        archived = o.optBoolean("archived"),
+        chat = o.optString("chat").takeIf { !o.isNull("chat") && it.isNotBlank() },
+        running = o.optBoolean("running"),
+        busy = o.optBoolean("busy"),
+    )
+
+    fun sessions(o: JSONObject): List<ClaudeSession> = o.optJSONArray("sessions").objects().map(::session)
 
     fun file(o: JSONObject) = ChatFile(o.optString("fileId"), o.optString("name"), o.optLong("size"),
         o.optString("mime").ifBlank { "application/octet-stream" })
