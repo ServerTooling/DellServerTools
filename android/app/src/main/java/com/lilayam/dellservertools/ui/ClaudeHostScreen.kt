@@ -197,7 +197,7 @@ fun ClaudeHostScreen(profile: ServerProfile, vms: AppViewModels) {
                 if (state.folders.isNotEmpty()) item { SectionLabel("Folders [${state.folders.size}]") }
                 items(state.folders, key = { it.name }) { f ->
                     FolderCard(f, f.name in state.busy, state.output[f.name], state.stats?.session(f.name), state.stats?.disk(f.name), vm,
-                        hasChat = state.info?.hasChat == true,
+                        hasChat = state.info?.hasChat == true, logShown = f.name in state.logShown,
                         onChat = { speak, new -> vms.servers.navigate(Screen.ClaudeChat(profile.id, f.name, speak, new)) })
                 }
                 item {
@@ -431,6 +431,7 @@ private fun FolderCard(
     disk: ClaudeFolderDisk?,
     vm: ClaudeHostViewModel,
     hasChat: Boolean = false,
+    logShown: Boolean = false,
     onChat: (speak: Boolean, new: Boolean) -> Unit = { _, _ -> },
 ) {
     if (hasChat && f.mode == ClaudeMode.IN_APP) {
@@ -482,7 +483,7 @@ private fun FolderCard(
                 DeckButton("Restart", "restart-${f.name}", busy, modifier = Modifier.weight(1f)) { vm.restart(f.name) }
                 DeckButton("Stop", "stop-${f.name}", busy, modifier = Modifier.weight(1f)) { vm.stop(f.name) }
             }
-            DeckButton("Log", "log-${f.name}", busy, modifier = Modifier.weight(1f)) { vm.log(f.name) }
+            DeckButton(if (logShown) "Hide log" else "Log", "log-${f.name}", busy, modifier = Modifier.weight(1f)) { vm.log(f.name) }
         }
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 6.dp)) {
             Checkbox(

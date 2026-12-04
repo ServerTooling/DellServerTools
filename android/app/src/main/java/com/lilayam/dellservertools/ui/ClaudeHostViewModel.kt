@@ -36,6 +36,8 @@ data class ClaudeHostUiState(
     val busy: Set<String> = emptySet(),
     /** The last action's output, per folder (the page's per-card output box). */
     val output: Map<String, String> = emptyMap(),
+    /** Folders whose output box holds the log, so a second tap on Log folds it away. */
+    val logShown: Set<String> = emptySet(),
     val creating: Boolean = false,
     val createOutput: String? = null,
     val createError: String? = null,
@@ -113,7 +115,13 @@ class ClaudeHostViewModel : ViewModel() {
 
     fun stop(folder: String) = act(folder) { it.stop(folder) }
 
-    fun log(folder: String) = act(folder) { it.log(folder) }
+    fun log(folder: String) {
+        if (folder in _state.value.logShown) {
+            _state.update { it.copy(output = it.output - folder, logShown = it.logShown - folder) }
+            return
+        }
+        act(folder, isLog = true) { it.log(folder) }
+    }
 
     fun sendKey(folder: String, key: ClaudeKey) = act(folder) { it.sendKey(folder, key) }
 
@@ -126,7 +134,12 @@ class ClaudeHostViewModel : ViewModel() {
     /** Remote Control or in-app chats for [folder]; [then] runs once the PC has switched. */
     fun setMode(folder: String, mode: ClaudeMode, then: () -> Unit = {}) = act(folder, then) { it.setMode(folder, mode) }
 
-    private fun act(folder: String, then: () -> Unit = {}, call: (ClaudeHostClient) -> ClaudeActionResult) {
+    private fun act(
+        folder: String,
+        then: () -> Unit = {},
+        isLog: Boolean = false,
+        call: (ClaudeHostClient) -> ClaudeActionResult,
+    ) {
         val c = client ?: return
         if (folder in _state.value.busy) return
         _state.update { it.copy(busy = it.busy + folder) }
@@ -135,11 +148,17 @@ class ClaudeHostViewModel : ViewModel() {
             if (c !== client) return@launch
             result.onSuccess { r ->
                 _state.update { s ->
-                    s.copy(busy = s.busy - folder, output = s.output + (folder to r.output), folders = s.folders.withStatus(r.status))
+                    s.copy(
+                        busy = s.busy - folder, output = s.output + (folder to r.output),
+                        logShown = if (isLog) s.logShown + folder else s.logShown - folder,
+                        folders = s.folders.withStatus(r.status),
+                    )
                 }
                 then()
             }.onFailure { e ->
-                _state.update { it.copy(busy = it.busy - folder, output = it.output + (folder to "ERR: ${describe(e)}")) }
+                _state.update {
+                    it.copy(busy = it.busy - folder, output = it.output + (folder to "ERR: ${describe(e)}"), logShown = it.logShown - folder)
+                }
                 if (e is ClaudeApiException && e.httpStatus == 401) fail(e) else poll()
             }
         }
