@@ -18,9 +18,11 @@ android {
         minSdk = 26
         targetSdk = 35
         // CI sets these for published builds (.github/workflows/release.yml); the in-app updater
-        // installs a release only when its version code is higher than the installed one.
+        // installs a release only when its version code is higher than the installed one. Local
+        // builds show android/VERSION, the floor the release numbering starts from.
         versionCode = System.getenv("APP_VERSION_CODE")?.toIntOrNull() ?: 2
-        versionName = System.getenv("APP_VERSION_NAME")?.takeIf { it.isNotBlank() } ?: "1.1.0"
+        versionName = System.getenv("APP_VERSION_NAME")?.takeIf { it.isNotBlank() }
+            ?: rootProject.file("VERSION").readText().trim()
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         testInstrumentationRunnerArguments["clearPackageData"] = "true"

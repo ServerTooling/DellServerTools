@@ -17,7 +17,7 @@ only; no pip packages, no new dependencies. Unrelated to the Gradle build.
   Claude with scripted replies; tests and CI never need an Anthropic account.
 - `install.sh` — installs into `~/.local/share/claude-control/<version>/` + `current` symlink, writes the user units;
   `--activate` is what an update runs. `build-release.sh OUTDIR` — the release tarball + `SHA256SUMS`.
-- `VERSION` — the agent version; a release tag `linux-agent-v<VERSION>` must match it.
+- `VERSION` — the lowest version the next release may get; releases number themselves (see Release below).
 
 ## Commands
 
@@ -45,6 +45,7 @@ bash -n claude-rc.sh install.sh build-release.sh
 - The repository is public (see "Public repository" in the root `CLAUDE.md`): never put real hostnames, tailnet
   names, logins, paths or private repo names in code, tests, docs, commit messages or PR text: use `mypc`,
   `~/repos/myproject`, `owner@example.com`, `example-org/example-repo`.
-- Release: bump `VERSION` and merge. Every push to main that touches `linux-agent/` publishes `linux-agent-v<VERSION>`
-  if it doesn't exist yet, creating the tag itself (`.github/workflows/linux-agent-release.yml`); no hand-pushed tag
-  needed. A merge without a `VERSION` bump publishes nothing.
+- Release: just merge; don't edit `VERSION` for a normal change. Every push to main that touches `linux-agent/`
+  publishes the next patch version (one above the newest `linux-agent-v*` release) and writes it into the release's
+  `VERSION` (`.github/workflows/linux-agent-release.yml`, `.github/scripts/next-version.sh`). Raise `VERSION` in a PR
+  only to bump the minor or major version (e.g. to `1.7.0` when the app checks for a new feature by version).
