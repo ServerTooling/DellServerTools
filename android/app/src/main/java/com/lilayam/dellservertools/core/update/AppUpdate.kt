@@ -7,7 +7,11 @@ import java.net.URL
 import org.json.JSONObject
 
 /** A published build of the app: the release's APK and the version code it carries. */
-data class AppRelease(val versionCode: Long, val tag: String, val apkUrl: String, val pageUrl: String)
+data class AppRelease(val versionCode: Long, val tag: String, val apkUrl: String, val pageUrl: String) {
+    /** What people see: the version of a `v1.2.3` release, or "build N" for the older `build-N` ones. */
+    val displayName: String
+        get() = if (tag.matches(Regex("""v\d.*"""))) tag.removePrefix("v") else "build $versionCode"
+}
 
 /**
  * Self-update from GitHub releases. CI publishes every merge to main as a release with one
