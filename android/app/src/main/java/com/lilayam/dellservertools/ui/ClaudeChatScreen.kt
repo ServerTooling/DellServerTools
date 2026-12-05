@@ -421,10 +421,10 @@ private fun ReplyBlock(r: ChatItem.Reply, react: ((ChatItem.Reply, String) -> Un
                         color = c.accentText, fontFamily = BlueprintFonts.mono, fontSize = 12.sp,
                         modifier = Modifier.padding(top = 6.dp).clickable { open = !open }.testTag("msg-full-toggle"),
                     )
-                    if (open) RichText(details)
+                    if (open) ReplyMarkdown(details)
                 }
             } else {
-                RichText(r.text)
+                ReplyMarkdown(r.text)
                 if (r.key == "partial") Text("Claude is writing…", color = c.muted, fontStyle = FontStyle.Italic, fontSize = 12.sp)
             }
         }
@@ -464,26 +464,6 @@ private fun ReplyBlock(r: ChatItem.Reply, react: ((ChatItem.Reply, String) -> Un
                     .semantics { contentDescription = "Reacted $emoji" }
                     .testTag("msg-reaction"),
             )
-        }
-    }
-}
-
-/** Plain text with ``` code blocks in a mono box (diffs and commands stay readable). */
-@Composable
-private fun RichText(text: String) {
-    val c = Blueprint.colors
-    val parts = text.split("```")
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        parts.forEachIndexed { i, part ->
-            if (i % 2 == 1) {
-                val code = part.substringAfter('\n', part).trimEnd()
-                Text(
-                    code, fontFamily = BlueprintFonts.mono, fontSize = 12.sp, color = c.text,
-                    modifier = Modifier.fillMaxWidth().background(c.track, RoundedCornerShape(3.dp)).padding(10.dp),
-                )
-            } else if (part.isNotBlank()) {
-                Text(part.trim(), color = c.text)
-            }
         }
     }
 }
