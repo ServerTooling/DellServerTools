@@ -24,8 +24,9 @@ connections, tests for every behavior, no new dependencies without justification
 | TerminalScreen + quick commands | done (`TerminalScreen`); paste-script/upload and on-screen key bar missing |
 | IdracScreenScreen (console preview) | done (`IdracPreviewScreen`); auto-refresh missing |
 | JNLP import | missing |
-| ProxmoxScreens / ProxmoxViewModel | partial: login, TLS pinning, nodes/guests, start/shutdown/reboot/stop |
-| GuestActions, Create CT/VM, Edit guest, VmHardwareSections, Clone, Restore, Backup jobs, Firewall, Graphs, Node disks/system, Permissions, Storage | missing (core builders already compile in this module) |
+| ProxmoxScreens / ProxmoxViewModel | partial: login, TLS pinning, nodes/guests, start/shutdown/reboot/stop; guest detail via `desktop/guests/` (below) |
+| Guest detail + GuestActions, Create CT/VM, Edit guest, VmHardwareSections, Clone, Restore | done in `desktop/guests/` (`GuestsHost` + `GuestsController`, reached from the Proxmox screen's Details/New CT/New VM/Restore buttons); guest Shell/Console/Firewall/Graphs buttons and the unlock-via-host-shell run are hooks only (`GuestEnv.openShell`), pending those screens |
+| Backup jobs, Firewall, Graphs, Node disks/system, Permissions, Storage | missing (core builders already compile in this module) |
 | ProxmoxShellScreen / GuestShell, VncScreen | missing (core/vnc and core/proxmox TermProxy/VncProxy are shared) |
 | ClaudeHostScreen / chat | done (`desktop/claude/`): pairing (`LinuxPcEditScreen`, secret only in `SecretStore` as CLAUDE_DEVICE), Control Deck (folders, start/stop/restart/log/keys/autostart, terminal feed, host health, folder disk use + worktrees, clone/new folder, agent update), legacy RC/in-app mode switch, sessions (list/archive/rename/move to Remote Control), typed chat (permissions, reactions, attachments, downloads, new session, take over). Not ported: speak mode (phone-only), the per-chat permission-mode picker (the Claude app owns permission mode/model/effort) |
 | RunnersScreen | done (`desktop/runners/`): overview, actions (args, confirm, live output), settings (all field kinds, secrets, new pool, save/undo), add org/account in the browser; reached from the Proxmox screen's Runners button |

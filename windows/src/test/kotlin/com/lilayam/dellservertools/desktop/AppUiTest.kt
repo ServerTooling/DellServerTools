@@ -136,6 +136,28 @@ class AppUiTest {
     }
 
     @Test
+    fun `Proxmox screen opens a guest's details and its New VM form, and returns`() = runComposeUiTest {
+        val pve = FakeProxmox()
+        try {
+            val s = services()
+            val p = ServerProfile(type = ServerType.PROXMOX, name = "pve", host = "127.0.0.1", username = "root", port = pve.port, rememberPassword = true)
+            s.save(p, "s3cret")
+            s.trust.save(ProxmoxController.tlsId(p), PinnedTls.fingerprint(pve.certificate.certificate))
+            setContent { App(s) }
+            onNodeWithTag("open:pve").performClick()
+            waitUntil(timeoutMillis = 10_000) { runCatching { onNodeWithTag("details:100").assertIsDisplayed() }.isSuccess }
+            onNodeWithTag("details:100").performClick()
+            waitUntil(timeoutMillis = 10_000) { runCatching { onNodeWithTag("guest-action-start").assertIsDisplayed() }.isSuccess }
+            onNodeWithTag("back").performClick()
+            waitUntil(timeoutMillis = 10_000) { runCatching { onNodeWithTag("newVm").assertIsDisplayed() }.isSuccess }
+            onNodeWithTag("newVm").performClick()
+            waitUntil(timeoutMillis = 10_000) { runCatching { onNodeWithTag("vm-submit").assertExists() }.isSuccess }
+        } finally {
+            pve.close()
+        }
+    }
+
+    @Test
     fun `a server without a remembered password asks for it first`() = runComposeUiTest {
         val pve = FakeProxmox()
         try {

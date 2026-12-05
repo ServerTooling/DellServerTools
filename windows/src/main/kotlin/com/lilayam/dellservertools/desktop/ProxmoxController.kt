@@ -41,6 +41,9 @@ class ProxmoxController(
 
     private var client: ProxmoxClient? = null
 
+    /** The logged-in client, for screens (e.g. the guest screens) that talk to the same server. */
+    val activeClient: ProxmoxClient? get() = client
+
     fun connect(profile: ServerProfile, secret: String) {
         _state.update { it.copy(loading = true, error = null, certPrompt = null) }
         val credentials = if (profile.usesApiToken) {
