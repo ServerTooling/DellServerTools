@@ -5,6 +5,7 @@ import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.os.Build
+import android.text.format.DateFormat
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -97,6 +98,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.lilayam.dellservertools.core.ServerProfile
 import com.lilayam.dellservertools.core.claude.ChatFile
 import com.lilayam.dellservertools.core.claude.ChatItem
+import com.lilayam.dellservertools.core.claude.ChatTime
 import com.lilayam.dellservertools.core.claude.Reactions
 import com.lilayam.dellservertools.core.claude.SpokenText
 import com.lilayam.dellservertools.core.voice.MicMode
@@ -111,6 +113,8 @@ import com.lilayam.dellservertools.ui.theme.ScreenHeader
 import com.lilayam.dellservertools.ui.theme.StatusBadge
 import com.lilayam.dellservertools.ui.theme.Tone
 import java.io.File
+import java.time.Instant
+import java.time.ZoneId
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -382,6 +386,7 @@ private fun UserBubble(m: ChatItem.Message, vm: ClaudeChatViewModel) {
             m.files.forEach { f -> Text("📎 ${f.name} · ${size(f.size)}", color = c.text, fontFamily = BlueprintFonts.mono, fontSize = 12.sp) }
             if (m.text.isNotBlank()) Text(m.text, color = c.text)
         }
+        MessageTime(m.time, m.key)
         when {
             m.failed -> Row {
                 Text("Not sent", color = c.badText, fontSize = 12.sp, modifier = Modifier.padding(top = 12.dp))
@@ -391,6 +396,17 @@ private fun UserBubble(m: ChatItem.Message, vm: ClaudeChatViewModel) {
             m.pending -> Text("Sending…", color = c.muted, fontSize = 11.sp, modifier = Modifier.testTag("msg-pending"))
         }
     }
+}
+
+/** The muted time under a message ("chat-time-u12" for item u12); nothing when the event carried no time. */
+@Composable
+private fun MessageTime(time: Double, key: String) {
+    val is24h = DateFormat.is24HourFormat(LocalContext.current)
+    val label = ChatTime.label(time, Instant.now(), ZoneId.systemDefault(), is24h) ?: return
+    Text(
+        label, color = Blueprint.colors.muted, fontSize = 11.sp,
+        modifier = Modifier.padding(top = 2.dp).testTag("chat-time-$key"),
+    )
 }
 
 /** testTags of the reaction emoji ("react-thumbs-up" …), in [Reactions.ALL] order. */
@@ -432,6 +448,7 @@ private fun ReplyBlock(r: ChatItem.Reply, react: ((ChatItem.Reply, String) -> Un
                 if (r.key == "partial") Text("Claude is writing…", color = c.muted, fontStyle = FontStyle.Italic, fontSize = 12.sp)
             }
         }
+        MessageTime(r.time, r.key)
         if (reactable && picking) {
             Row(
                 Modifier
