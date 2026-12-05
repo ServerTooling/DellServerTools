@@ -162,6 +162,12 @@ a transcript, when `whisper-cli`/`whisper-cpp` and `WHISPER_MODEL` exist).
 `appVersions`: the `X-App-Version` each paired device sent last since the agent started (see Signing); empty
 until one does.
 
+`apiKeyPresent` (boolean): `true` when `ANTHROPIC_API_KEY` or `ANTHROPIC_AUTH_TOKEN` is set in the agent's own
+environment; the value is never sent. The agent starts every `claude` (Remote Control sessions and in-app chats)
+without any `ANTHROPIC_*`, `CLAUDE_CODE_*` or `CLAUDECODE` variable, because the CLI silently prefers an inherited key
+over the user's Claude login. So the key is not used, but a client may warn that it is there. Missing from older
+agents (treat as `false`). `claude-rc check` says the same on stderr (`apiKeyPresent: true`).
+
 `agentVersion` is `dev` when run from a checkout without a valid `VERSION`. `user` is the
 `Tailscale-User-Name` header (may be `null`). A client should refuse an `apiVersion` it doesn't know.
 

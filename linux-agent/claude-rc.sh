@@ -17,6 +17,7 @@
 #   claude-rc start  [DIR] [-- extra args for `claude remote-control`]
 #   claude-rc check  [DIR]     health only, changes nothing (exit 0 ok, 2 waiting, 3 down)
 #                              (start exits 4 for a folder the app put in in-app mode)
+#                              (check also says `apiKeyPresent: true` on stderr when an API key is set)
 #   claude-rc stop   [DIR]
 #   claude-rc attach [DIR]     see it live / answer a prompt (detach: Ctrl-A then D)
 #   claude-rc log    [DIR]     last lines of its output
@@ -63,6 +64,19 @@ esac
 
 die()  { echo "claude-rc: $*" >&2; exit 1; }
 note() { echo "claude-rc: $*"; }
+
+# Claude is started without ANTHROPIC_*, CLAUDE_CODE_* or CLAUDECODE: the CLI silently prefers an inherited API key
+# (or base URL, model, a parent session's settings) over the user's Claude login, which would move every session onto
+# paid API billing. Same rule as rc-web/claude_env.py. Run it in a subshell: it unsets in the current shell.
+scrub_claude_env() {
+  local v
+  for v in $(compgen -e); do
+    case "$v" in ANTHROPIC_*|CLAUDE_CODE_*|CLAUDECODE) unset "$v" ;; esac
+  done
+}
+
+# Is an Anthropic API key in this environment? (Reported, never printed: sessions ignore it, see above.)
+api_key_present() { [[ -n "${ANTHROPIC_API_KEY:-}" || -n "${ANTHROPIC_AUTH_TOKEN:-}" ]]; }
 
 # screen session name for a folder: claude-rc-<folder name>
 # Does an in-app chat of the app (rc-web/chat.py) hold the folder's newest Claude conversation? Then Remote Control
@@ -180,7 +194,7 @@ launch() {
   if command -v systemd-run >/dev/null && systemctl --user show-environment >/dev/null 2>&1; then
     detach=(systemd-run --user --scope --quiet --collect --unit="$name-$(date +%s)" --)
   fi
-  "${detach[@]}" screen -dmS "$name" -L -Logfile "$log" bash -c '
+  ( scrub_claude_env; exec "${detach[@]}" screen -dmS "$name" -L -Logfile "$log" bash -c '
     claude="$1"; label="$2"; errf="$3"; fresh="$4"; resume="$5"; shift 5
     : > "$errf"
     if [ -n "$resume" ]; then
@@ -197,7 +211,7 @@ launch() {
       echo "[claude-rc] nothing to continue here; starting a new Remote Control session"
       exec "$claude" remote-control --name "$label" "$@"
     fi
-    exit "$rc"' claude-rc "$CLAUDE" "$(basename "$dir")" "$errf" "$fresh" "$resume" "${args[@]}"
+    exit "$rc"' claude-rc "$CLAUDE" "$(basename "$dir")" "$errf" "$fresh" "$resume" "${args[@]}" )
   screen -S "$name" -X logfile flush 1 >/dev/null 2>&1 || true   # write the log every second
 }
 
@@ -327,6 +341,10 @@ case "$cmd" in
     ;;
   check)
     h="$(health "$dir" "$name" "$log")"; echo "$h"
+    # On stderr, so the health word stays alone on stdout.
+    if api_key_present; then
+      echo "apiKeyPresent: true (an Anthropic API key is set here; claude-rc sessions ignore it and use your Claude login)" >&2
+    fi
     case "$h" in ok|foreign-ok) exit 0 ;; waiting) exit 2 ;; *) exit 3 ;; esac
     ;;
   stop)

@@ -37,6 +37,7 @@ sys.path.insert(0, str(HERE))
 import agent_update  # noqa: E402  (next to this file; -I keeps the script dir off sys.path)
 import chat  # noqa: E402
 import chat_runner  # noqa: E402
+import claude_env  # noqa: E402
 import devices  # noqa: E402
 import stats  # noqa: E402
 
@@ -216,7 +217,9 @@ def agent_info(user=None):
             "hostname": socket.gethostname(), "defaults": claude_defaults(), "user": user,
             "features": ["chat", "permission_mode", "sessions", "move_to_remote_control", "rename_session",
                          "reactions", "auto_compact"],
-            "capabilities": chat_runner.capabilities()}
+            "capabilities": chat_runner.capabilities(),
+            # An API key in the agent's environment: Claude children never see it (claude_env.py), but the app warns.
+            "apiKeyPresent": claude_env.api_key_present()}
 
 
 DISK_SIZES = stats.DiskSizes()
