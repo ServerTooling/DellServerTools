@@ -76,10 +76,13 @@ fun BackupJobsScreen(wb: NodeWorkbench, nav: ToolNav) {
         }
         BusyBar(state.busy, onStop = state.busyTask?.let { (n, upid) -> { wb.stopTask(n, upid) } })
         MessageLine(state.message, wb::clearMessage)
+        val list = jobs
+        val loadingText = loadError ?: "Loading..."
+        val notCovered = unprotected
+        val allCovered = jobs != null && unprotected.isEmpty()
         LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            val list = jobs
             when {
-                list == null -> item { Text(loadError ?: "Loading...") }
+                list == null -> item { Text(loadingText) }
                 list.isEmpty() -> item { Text("No backup jobs. Add one to back up guests on a schedule.") }
             }
             items(list.orEmpty(), key = { it.id }) { job ->
@@ -118,8 +121,8 @@ fun BackupJobsScreen(wb: NodeWorkbench, nav: ToolNav) {
             item {
                 Text("Not backed up", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(top = 8.dp))
             }
-            if (jobs != null && unprotected.isEmpty()) item { Text("Every guest is in an enabled job.", style = MaterialTheme.typography.bodySmall) }
-            items(unprotected, key = { "unprotected-${it.vmid}" }) { g ->
+            if (allCovered) item { Text("Every guest is in an enabled job.", style = MaterialTheme.typography.bodySmall) }
+            items(notCovered, key = { "unprotected-${it.vmid}" }) { g ->
                 Text("${g.vmid} - ${g.name.ifBlank { "?" }} (${if (g.type == "lxc") "CT" else "VM"})", modifier = Modifier.testTag("unprotected-${g.vmid}"))
             }
         }

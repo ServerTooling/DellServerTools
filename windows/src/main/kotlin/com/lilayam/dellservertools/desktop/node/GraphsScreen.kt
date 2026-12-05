@@ -68,9 +68,10 @@ fun GraphsScreen(wb: NodeWorkbench, tool: PveTool.Graphs, nav: ToolNav) {
         ToolHeader(tool.title, nav.back) {
             OutlinedButton(onClick = { version++ }, modifier = Modifier.testTag("graph-refresh")) { Text("Refresh") }
         }
+        // Read once here, not inside the lazy list's builder, so a late result always recomposes the list.
+        val data = points
         LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             item { ChipRow(Timeframe.entries.map { it.name to it.label }, timeframe.name, "graph-tf") { timeframe = Timeframe.valueOf(it) } }
-            val data = points
             if (data == null) item { Text(error ?: "Loading...") }
             if (data != null && data.isEmpty()) item { Text("No data for this time span yet.") }
             if (!data.isNullOrEmpty()) items(charts, key = { "chart-${it.title}" }) { chart -> ChartCard(Rrd.series(chart, data)) }
