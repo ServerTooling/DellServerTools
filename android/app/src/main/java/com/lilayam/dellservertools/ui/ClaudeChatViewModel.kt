@@ -194,6 +194,7 @@ class ClaudeChatViewModel(app: Application) : AndroidViewModel(app) {
         val s = ChatSync(client.chatApi(), chat.id, cache, key)
         sync = s
         s.onEvents = { events -> voice?.onEvents(events) }
+        s.onPartial = { p -> voice?.onPartial(p) }
         _state.update { it.copy(connecting = false, error = null, chat = chat, sync = s.state.value) }
         syncJob = viewModelScope.launch {
             launch {

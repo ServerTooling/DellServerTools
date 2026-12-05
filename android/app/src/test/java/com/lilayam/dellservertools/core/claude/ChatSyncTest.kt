@@ -22,6 +22,7 @@ class ChatSyncTest {
         val asked = mutableListOf<Long>()
         val waits = mutableListOf<Int>()
         var stopAfterPolls = Int.MAX_VALUE
+        var partial: ChatPartial? = null
 
         override fun events(chat: String, after: Long, waitSeconds: Int, seen: ChatPartial?): ChatEventsPage {
             waits += waitSeconds
@@ -30,7 +31,7 @@ class ChatSyncTest {
             asked += after
             val fresh = events.filter { it.seq > after }
             val page = fresh.take(pageSize)
-            return ChatEventsPage(page, events.lastOrNull()?.seq ?: 0, fresh.size > page.size, null, null)
+            return ChatEventsPage(page, events.lastOrNull()?.seq ?: 0, fresh.size > page.size, partial, null)
         }
 
         override fun send(chat: String, id: String, text: String, voice: Boolean, files: List<String>): Boolean {
@@ -192,5 +193,22 @@ class ChatSyncTest {
         delay(200)
         again.stop()
         assertEquals(listOf(0, 0, 0), api.waits.take(3), "while the PC is unreachable every poll asks without waiting")
+    }
+
+    @Test
+    fun `every poll hands on the reply being typed, after its new events`() = runBlocking {
+        val s = sync()
+        val seen = mutableListOf<String>()
+        s.onEvents = { ev -> seen += "events ${ev.size}" }
+        s.onPartial = { p -> seen += "partial ${p?.text}" }
+        api.events += ChatEvent.User(1, 0.0, "m1", "hi", true, emptyList())
+        api.partial = ChatPartial(1, "<spoken>Hi.</spoken>")
+        s.pollOnce(0)
+        api.partial = ChatPartial(1, "<spoken>Hi.</spoken> More")
+        s.pollOnce(0)  // no new event, only the partial changed
+        api.partial = null
+        s.pollOnce(0)
+        assertEquals(listOf("events 1", "partial <spoken>Hi.</spoken>", "partial <spoken>Hi.</spoken> More", "partial null"),
+            seen)
     }
 }

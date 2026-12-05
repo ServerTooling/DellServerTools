@@ -1,6 +1,7 @@
 package com.lilayam.dellservertools.core.voice
 
 import com.lilayam.dellservertools.core.claude.ChatEvent
+import com.lilayam.dellservertools.core.claude.ChatPartial
 import com.lilayam.dellservertools.core.claude.SpokenText
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -48,6 +49,10 @@ interface VoiceChat {
  * Runs [VoiceStateMachine]: carries out its effects with the speech engines and the chat, and turns the chat's
  * events into its inputs. Only turns that answer a voice message sent from here are spoken, so opening speak mode on
  * an old chat never reads history aloud.
+ *
+ * A reply is spoken as soon as its `<spoken>` part is complete (closing tag received, in a finished block or in the
+ * text still streaming), not when the whole turn ends: the details after it can take many seconds. A reply without
+ * a `<spoken>` part is still spoken at the turn's end.
  */
 class VoiceController(
     private val speechIn: SpeechIn,
@@ -67,12 +72,31 @@ class VoiceController(
     /** Turns not finished yet, oldest first: Claude answers queued messages in order, one turn_end each. */
     private val turns = ArrayDeque<Turn>()
 
-    private class Turn(val voice: Boolean) {
+    private class Turn(
+        val voice: Boolean,
+        /**
+         * Sent while Claude was busy with a turn it started by itself: until that woke turn ends, the text streaming
+         * may be its, so this turn's reply isn't spoken early (it is at its own end, as before).
+         */
+        var unclear: Boolean,
+    ) {
         val blocks = mutableListOf<String>()
+
+        /** Said early from its `<spoken>` part; its turn end then says nothing more. */
+        var early: String? = null
     }
 
     /** Claude's text since the last turn_end: all of a woke turn's reply (which belongs to no message of ours). */
     private val sinceEnd = mutableListOf<String>()
+
+    /** The reply being typed right now (the agent's `partial`), dropped at each turn end. */
+    private var partial = ""
+
+    /** Claude is doing something with no message of ours open: a turn it started by itself (woke). */
+    private var unprompted = false
+
+    /** A woke turn's `<spoken>` part was said early: its turn end says nothing more. */
+    private var wokeSaid = false
 
     private var listening = false
     private var speaking = false
@@ -98,7 +122,7 @@ class VoiceController(
     /** While Claude works with nothing to say, a "still working" line now and then; anything else resets it. */
     private fun keepTimer() {
         val s = machine.state
-        if (s.phase != VoicePhase.THINKING || s.awaiting == 0 || s.question != null) {
+        if (s.phase != VoicePhase.THINKING || s.awaiting == 0 || s.question != null || s.earlySaid) {
             timerGen++
             timerSet = false
             updates = 0
@@ -126,7 +150,7 @@ class VoiceController(
         turns.clear()
         for (e in history) {
             when (e) {
-                is ChatEvent.User -> turns.addLast(Turn(false))
+                is ChatEvent.User -> turns.addLast(Turn(false, unclear = false))
                 is ChatEvent.TurnEnd -> if (e.interrupted) turns.clear() else if (!e.woke) turns.removeFirstOrNull()
                 is ChatEvent.Status -> if (e.state == "stopped" || e.state == "asleep") turns.clear()
                 else -> Unit
@@ -142,43 +166,103 @@ class VoiceController(
         for (e in events) {
             when (e) {
                 // A message sent while Claude works is logged at once but answered after the turns before it.
-                is ChatEvent.User -> turns.addLast(Turn(e.id in sent))
+                is ChatEvent.User -> turns.addLast(Turn(e.id in sent, unclear = unprompted))
                 is ChatEvent.Assistant -> {
+                    if (turns.isEmpty()) unprompted = true
                     sinceEnd += e.text
                     turns.firstOrNull()?.takeIf { it.voice }?.blocks?.add(e.text)
                 }
-                is ChatEvent.Tool -> if (turns.firstOrNull()?.voice == true) input(VoiceInput.Activity(e.summary, e.name))
+                is ChatEvent.Tool -> {
+                    if (turns.isEmpty()) unprompted = true
+                    if (turns.firstOrNull()?.voice == true) input(VoiceInput.Activity(e.summary, e.name))
+                }
                 is ChatEvent.Permission -> if (e.id !in answered) {
+                    if (turns.isEmpty()) unprompted = true
                     input(VoiceInput.PermissionAsked(VoiceQuestion(e.id, e.tool, e.summary)))
                 }
                 is ChatEvent.PermissionAnswer -> input(VoiceInput.PermissionGone(e.id))
                 // Background work Claude handed off finished and it said so: the user hears it, as it's what they
                 // asked for. The text went to the oldest waiting turn too, but was never its reply.
-                is ChatEvent.TurnEnd -> if (e.woke) {
-                    turns.firstOrNull()?.blocks?.clear()
-                    val spoken = SpokenText.forSpeech(sinceEnd.toList())
-                    sinceEnd.clear()
-                    input(VoiceInput.Unprompted(spoken))
-                } else {
-                    sinceEnd.clear()
-                    val t = turns.removeFirstOrNull()
-                    if (e.interrupted) {
-                        // Stopping drops every queued message too: none of them gets a turn of its own.
-                        val voiceTurns = listOfNotNull(t).plus(turns).count { it.voice }
-                        turns.clear()
-                        repeat(voiceTurns) { input(VoiceInput.TurnEnded(true, null)) }
-                    } else if (t != null && t.voice) {
-                        if (e.ok || t.blocks.isNotEmpty()) input(VoiceInput.ReplyReady(SpokenText.forSpeech(t.blocks)))
-                        else input(VoiceInput.TurnEnded(false, e.error))
-                    }
+                is ChatEvent.TurnEnd -> {
+                    partial = ""
+                    if (e.woke) wokeEnded() else turnEnded(e)
                 }
                 // Claude stopped (asleep, restarted): turns it had are over.
                 is ChatEvent.Status -> if (e.state == "stopped" || e.state == "asleep") {
                     repeat(turns.count { it.voice }) { input(VoiceInput.TurnEnded(true, null)) }
                     turns.clear()
+                    partial = ""
+                    unprompted = false
+                    wokeSaid = false
                 }
                 else -> Unit
             }
+        }
+        // Only once the whole batch is in: a turn end in it settles whose text it was.
+        speakEarly()
+    }
+
+    /** The reply being typed right now, after each poll ([ChatSync.onPartial]). */
+    @Synchronized
+    fun onPartial(p: ChatPartial?) {
+        partial = p?.text.orEmpty()
+        if (turns.isEmpty() && partial.isNotBlank()) unprompted = true
+        speakEarly()
+    }
+
+    /** Says a reply's `<spoken>` part the moment it is complete, if it can only be the reply it's said for. */
+    private fun speakEarly() {
+        val head = turns.firstOrNull()
+        when {
+            head == null -> if (!wokeSaid) {
+                // A woke turn (no message of ours open): its words are said as they'll be at its end.
+                spokenSoFar(sinceEnd)?.let { wokeSaid = true; input(VoiceInput.Unprompted(it)) }
+            }
+            head.voice && head.early == null && !head.unclear ->
+                spokenSoFar(head.blocks)?.let { head.early = it; input(VoiceInput.EarlyReply(it)) }
+        }
+    }
+
+    /** The `<spoken>` part of [blocks] and the text still streaming, once its closing tag is in; else null. */
+    private fun spokenSoFar(blocks: List<String>): String? {
+        val all = if (partial.isBlank()) blocks else blocks + partial
+        if (all.none { SpokenText.extract(it) != null }) return null
+        return SpokenText.forSpeech(all).takeIf { it.isNotBlank() }
+    }
+
+    private fun wokeEnded() {
+        val head = turns.firstOrNull()
+        head?.blocks?.clear()
+        val spoken = SpokenText.forSpeech(sinceEnd.toList())
+        sinceEnd.clear()
+        turns.forEach { it.unclear = false }
+        unprompted = false
+        val said = wokeSaid || head?.early != null
+        wokeSaid = false
+        if (head?.early != null) {
+            // What was said early as the waiting message's reply was this woke turn's: that reply is still to come.
+            head.early = null
+            input(VoiceInput.EarlyReplyRetracted)
+        }
+        if (!said) input(VoiceInput.Unprompted(spoken))
+    }
+
+    private fun turnEnded(e: ChatEvent.TurnEnd) {
+        sinceEnd.clear()
+        wokeSaid = false
+        val t = turns.removeFirstOrNull()
+        if (turns.isEmpty()) unprompted = false
+        if (e.interrupted) {
+            // Stopping drops every queued message too: none of them gets a turn of its own.
+            val voiceTurns = listOfNotNull(t).plus(turns).count { it.voice }
+            turns.clear()
+            unprompted = false
+            repeat(voiceTurns) { input(VoiceInput.TurnEnded(true, null)) }
+        } else if (t != null && t.voice) {
+            // Said early already: the machine only closes the turn (never says it twice, even if the final text's
+            // spoken part reads differently).
+            if (e.ok || t.blocks.isNotEmpty()) input(VoiceInput.ReplyReady(SpokenText.forSpeech(t.blocks)))
+            else input(VoiceInput.TurnEnded(false, e.error))
         }
     }
 
