@@ -10,9 +10,6 @@ import com.lilayam.dellservertools.core.voice.SpeechOut
 import com.lilayam.dellservertools.core.voice.VoiceChat
 import com.lilayam.dellservertools.core.voice.VoiceController
 import com.lilayam.dellservertools.core.voice.VoiceInput
-import com.lilayam.dellservertools.core.voice.AudioRoute
-import com.lilayam.dellservertools.core.voice.VadTuning
-import com.lilayam.dellservertools.core.voice.VoiceActivityDetector
 import com.lilayam.dellservertools.core.voice.VoicePhase
 import java.io.Closeable
 import java.io.File
@@ -365,57 +362,6 @@ class FakeVoiceAudioTest {
         } finally {
             s.close()
         }
-    }
-
-    /** 16 kHz mono 16-bit PCM of a speech.py WAV, scaled to an RMS level in dBFS. */
-    private fun pcm(wav: File, db: Double): ShortArray {
-        val b = java.nio.ByteBuffer.wrap(wav.readBytes(), 44, (wav.length() - 44).toInt()).order(java.nio.ByteOrder.LITTLE_ENDIAN)
-        val raw = ShortArray(b.remaining() / 2) { b.short }
-        val gain = Math.pow(10.0, db / 20) / Math.pow(10.0, VoiceActivityDetector.levelDb(raw) / 20)
-        return ShortArray(raw.size) { (raw[it] * gain).coerceIn(-32768.0, 32767.0).toInt().toShort() }
-    }
-
-    /** Runs the detector over [audio] in 20 ms frames; when it fired (ms), or null. */
-    private fun detect(tuning: VadTuning, audio: ShortArray): Long? {
-        val vad = VoiceActivityDetector(tuning)
-        val frame = ShortArray(320)
-        var i = 0
-        while (i + frame.size <= audio.size) {
-            System.arraycopy(audio, i, frame, 0, frame.size)
-            i += frame.size
-            if (vad.feed(VoiceActivityDetector.levelDb(frame))) return i / 16L
-        }
-        return null
-    }
-
-    @Test
-    fun `the barge-in detector hears the user over the phone's voice, never the voice alone`() {
-        val claude = voiceTool.say("Here is the long story. It goes on for quite a while, with many details, so that you " +
-            "have plenty of time to cut in and say something else.")
-        val user = voiceTool.say("Wait, stop, do the other one instead.")
-        for ((route, echoDb, userDb) in listOf(Triple(AudioRoute.SPEAKER, -50.0, -22.0), Triple(AudioRoute.BLUETOOTH, -42.0, -18.0))) {
-            val tuning = VadTuning.forRoute(route)
-            // What's left of Claude's voice after echo cancelling, on a faint noise floor.
-            val rnd = java.util.Random(7)
-            val echo = pcm(claude, echoDb).map { (it + rnd.nextGaussian() * 10).toInt().toShort() }.toShortArray()
-            assertEquals(null, detect(tuning, echo), "$route: Claude's own voice cut itself off")
-            // The user starts talking 2 s in.
-            val talk = pcm(user, userDb)
-            val mixed = ShortArray(echo.size) { i ->
-                val u = i - 32_000
-                (echo[i] + (if (u in talk.indices) talk[u].toInt() else 0)).coerceIn(-32768, 32767).toShort()
-            }
-            val at = detect(tuning, mixed)
-            assertTrue(at != null && at > 2_000, "$route: user not detected ($at)")
-            val lag = at!! - 2_000 - leadingSilenceMs(talk)
-            println("barge-in $route: detected ${lag} ms after the user's voice started")
-            assertTrue(lag < 1_000, "$route: detected after $lag ms")
-        }
-    }
-
-    private fun leadingSilenceMs(pcm: ShortArray): Long {
-        val first = pcm.indexOfFirst { kotlin.math.abs(it.toInt()) > 300 }.coerceAtLeast(0)
-        return first / 16L
     }
 
     companion object {

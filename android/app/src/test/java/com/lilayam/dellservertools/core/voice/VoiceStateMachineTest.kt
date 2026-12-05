@@ -47,7 +47,7 @@ class VoiceStateMachineTest {
         // The background mic closes before Claude talks.
         assertEquals(listOf(VoiceEffect.CancelListening, VoiceEffect.Speak("Answer.")), fx)
         assertFalse(m.state.listeningAlong)
-        // Nothing but SpeechDone (or a cut-in or barge-in, which stop the voice first) opens the recognizer.
+        // Nothing but SpeechDone (or the mic or a cut-in, which stop the voice first) opens the recognizer.
         assertFalse(m.on(VoiceInput.Activity("x")).contains(VoiceEffect.StartListening))
         assertEquals(listOf(VoiceEffect.StartListening), m.on(VoiceInput.SpeechDone))
     }

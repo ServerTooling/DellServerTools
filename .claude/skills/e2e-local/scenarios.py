@@ -590,7 +590,7 @@ class Run:
         self.check(s, "woke reply said out loud", spoken is not None)
 
     def s_interrupt(self):
-        """Cut Claude's voice short with a tap and say something new; talking over it (barge-in) if supported."""
+        """Cut Claude's voice short with a tap and say something new (talking over it never interrupts, by design)."""
         s = "interrupt"
         self.new_session(s)
         self.speak_mode()
@@ -612,9 +612,9 @@ class Run:
         self.timing(s, "after cut-in", q["_seen"], q["seq"])
         self.check(s, "the new message was sent and answered", bool(re.search(r"\b4\b|four", ans, re.I)),
                    f"heard {q['text']!r}, answer {ans[:60]!r}")
-        self.skip(s, "talk over Claude while it thinks / speaks (barge-in)",
-                  "not in this build: voice barge-in is being built on branch voice-barge-in; today the mic is "
-                  "closed while Claude thinks or speaks (half duplex)")
+        self.skip(s, "talk over Claude while it speaks (barge-in)",
+                  "by design: the mic is off while Claude speaks (it heard its own voice); only the mic, a tap or "
+                  "play/pause interrupts")
 
     def s_reaction(self):
         """👍 on a yes/no question is handed to Claude as the answer, and Claude acts on it."""

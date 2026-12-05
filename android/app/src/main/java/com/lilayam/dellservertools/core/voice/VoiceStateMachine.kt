@@ -37,19 +37,16 @@ data class VoiceState(
      * words are heard), so the user can send another message without waiting for the reply.
      */
     val listeningAlong: Boolean = false,
-    /** The user's voice cut Claude's off: their words are being captured, and count as talking before any arrive. */
-    val bargedIn: Boolean = false,
-) {
-    /** The user is talking (holding the mic, words already heard, or their voice cut Claude off): nothing may cut them off. */
-    val userTalking: Boolean
-        get() = phase == VoicePhase.LISTENING && (mic == MicMode.HOLD || heard.isNotEmpty() || bargedIn)
-
     /**
-     * Whether the user's voice may cut Claude's voice off ([VoiceInput.BargeIn]): hands-free while Claude talks, and
-     * while a question is asked (it listens for the answer anyway).
+     * The permission question (or its "say yes or no" repeat) is being said out loud. Nothing heard counts as an
+     * answer then: the mic is off, and words that still turn up are the phone's own voice ("Say yes or no") or
+     * left over from before. Only the buttons, or the mic once the voice stopped, answer.
      */
-    val hearsOverSpeech: Boolean
-        get() = phase == VoicePhase.NEEDS_OK || (phase == VoicePhase.SPEAKING && mic == MicMode.OPEN)
+    val asking: Boolean = false,
+) {
+    /** The user is talking (holding the mic, or words already heard): nothing may cut them off. */
+    val userTalking: Boolean
+        get() = phase == VoicePhase.LISTENING && (mic == MicMode.HOLD || heard.isNotEmpty())
 }
 
 /** What the driver (speech engines, chat) must do; the machine itself has no side effects. */
@@ -58,15 +55,9 @@ sealed interface VoiceEffect {
 
     /**
      * Listen in the background while Claude works (hands-free): like [StartListening], but a status line being said
-     * goes on (what the recognizer hears of it is dropped as echo).
+     * goes on, and the mic opens once it's over (never while it plays: the phone would hear itself).
      */
     data object ListenAlong : VoiceEffect
-
-    /**
-     * The user's voice cut Claude off: listen at once, with no gap, starting from the audio that was detected so
-     * their first words aren't lost.
-     */
-    data object CaptureBargeIn : VoiceEffect
 
     /** Stop and deliver what was heard (release of hold-to-talk). */
     data object FinishListening : VoiceEffect
@@ -83,7 +74,8 @@ sealed interface VoiceEffect {
 
     /**
      * A short line while Claude works ("One sec.", "Still working."), so a driver knows they were heard. Said only
-     * while nothing else is said or heard, and never changes the phase: anything else said cuts it off.
+     * while nothing else is said or heard, and never changes the phase: anything else said cuts it off. The
+     * background mic pauses while it plays.
      */
     data class Status(val text: String) : VoiceEffect
 }
@@ -121,13 +113,6 @@ sealed interface VoiceInput {
     /** Claude has been working a while with nothing said: time for a "still working" line. */
     data object StillWorking : VoiceInput
 
-    /**
-     * The user's voice was detected over Claude's own (echo-cancelled mic, voice activity detection): Claude's voice
-     * stops at once, the rest of what it was saying is dropped (the text stays on screen), and their words are
-     * captured and sent as a normal message. Claude's work goes on.
-     */
-    data object BargeIn : VoiceInput
-
     /** Tap anywhere, or the steering-wheel / headset play-pause button: cut Claude's voice short. */
     data object CutIn : VoiceInput
     data object StopWork : VoiceInput
@@ -136,11 +121,12 @@ sealed interface VoiceInput {
 }
 
 /**
- * Speak mode, as a pure state machine (unit-tested without Android). Hands-free, the mic is always open: while Claude
- * works the recognizer listens along ([VoiceEffect.ListenAlong]) and what it hears is sent as another message; while
- * Claude talks the recognizer is off (the phone would hear itself), and the driver instead watches the echo-cancelled
- * mic for the user's voice ([VoiceState.hearsOverSpeech]), which cuts Claude off ([VoiceInput.BargeIn]). The user is
- * never cut off: a reply or question that arrives while they talk waits until they finish.
+ * Speak mode, as a pure state machine (unit-tested without Android). Hands-free, the mic is open whenever Claude
+ * isn't talking: while Claude works the recognizer listens along ([VoiceEffect.ListenAlong]) and what it hears is
+ * sent as another message. While Claude talks (a reply, or a permission question) nothing listens: the phone would
+ * hear its own voice and take it for the user's (it cut replies off, and could answer "yes" to its own question).
+ * Only the user's hand interrupts Claude's voice: the mic (pressed or tapped), a tap anywhere, or the play/pause
+ * button. The user is never cut off: a reply or question that arrives while they talk waits until they finish.
  */
 class VoiceStateMachine(initial: VoiceState = VoiceState()) {
     var state: VoiceState = initial
@@ -156,7 +142,7 @@ class VoiceStateMachine(initial: VoiceState = VoiceState()) {
                 // Answering the question by voice: the mic opens, the question stays.
                 VoicePhase.NEEDS_OK -> {
                     fx += VoiceEffect.StopSpeaking
-                    state = s.copy(mic = MicMode.HOLD, heard = "", error = null)
+                    state = s.copy(mic = MicMode.HOLD, heard = "", error = null, asking = false)
                     fx += VoiceEffect.StartListening
                 }
                 else -> listen(fx, MicMode.HOLD)
@@ -178,7 +164,12 @@ class VoiceStateMachine(initial: VoiceState = VoiceState()) {
                     state = s.copy(mic = MicMode.OPEN)
                     listenAlong(fx)
                 }
-                VoicePhase.NEEDS_OK -> Unit
+                // Cutting the question short to answer it now; once it's been said the mic already listens.
+                VoicePhase.NEEDS_OK -> if (s.asking) {
+                    fx += VoiceEffect.StopSpeaking
+                    state = s.copy(heard = "", error = null, asking = false)
+                    fx += VoiceEffect.StartListening
+                }
                 VoicePhase.IDLE -> listen(fx, MicMode.OPEN)
             }
             is VoiceInput.Heard -> when {
@@ -198,7 +189,7 @@ class VoiceStateMachine(initial: VoiceState = VoiceState()) {
                         else -> {
                             fx += VoiceEffect.Send(text)
                             state = s.copy(phase = VoicePhase.THINKING, heard = text, activity = "", activityTool = "",
-                                awaiting = s.awaiting + 1, listeningAlong = false, bargedIn = false)
+                                awaiting = s.awaiting + 1, listeningAlong = false)
                             // Heard and sent: say so at once, unless something that waited is said instead; and
                             // hands-free, keep listening while Claude works on it.
                             if (!deliverQueued(fx)) {
@@ -208,12 +199,17 @@ class VoiceStateMachine(initial: VoiceState = VoiceState()) {
                         }
                     }
                 }
+                // Never while the question is being said: whatever turns up then can't be the user's answer.
+                s.phase == VoicePhase.NEEDS_OK && s.asking -> Unit
                 s.phase == VoicePhase.NEEDS_OK -> if (!input.final) {
                     state = s.copy(heard = input.text)
                 } else {
                     val q = s.question
                     when (val yes = yesNo(input.text)) {
-                        null -> { state = s.copy(heard = input.text, said = SAY_YES_OR_NO); fx += VoiceEffect.Speak(SAY_YES_OR_NO) }
+                        null -> {
+                            state = s.copy(heard = input.text, said = SAY_YES_OR_NO, asking = true)
+                            fx += VoiceEffect.Speak(SAY_YES_OR_NO)
+                        }
                         else -> if (q != null) { fx += VoiceEffect.Answer(q.id, yes); answered(fx) }
                     }
                 }
@@ -261,7 +257,7 @@ class VoiceStateMachine(initial: VoiceState = VoiceState()) {
             VoiceInput.SpeechDone -> when (s.phase) {
                 VoicePhase.SPEAKING -> afterSpeech(fx)
                 // The question has been asked out loud: listen for yes or no.
-                VoicePhase.NEEDS_OK -> { state = s.copy(heard = ""); fx += VoiceEffect.StartListening }
+                VoicePhase.NEEDS_OK -> { state = s.copy(heard = "", asking = false); fx += VoiceEffect.StartListening }
                 else -> Unit
             }
             is VoiceInput.PermissionAsked -> if (s.question?.id != input.question.id && s.queuedQuestion?.id != input.question.id) {
@@ -281,21 +277,6 @@ class VoiceStateMachine(initial: VoiceState = VoiceState()) {
             VoiceInput.StillWorking -> if (s.phase == VoicePhase.THINKING && s.awaiting > 0 && s.question == null && !s.earlySaid) {
                 fx += VoiceEffect.Status(stillWorking(s.activityTool))
             }
-            VoiceInput.BargeIn -> when (s.phase) {
-                // The rest of the reply is dropped, not kept for later: the user wants to talk now.
-                VoicePhase.SPEAKING -> if (s.mic == MicMode.OPEN) {
-                    fx += VoiceEffect.StopSpeaking
-                    state = s.copy(phase = VoicePhase.LISTENING, heard = "", error = null, bargedIn = true)
-                    fx += VoiceEffect.CaptureBargeIn
-                }
-                // Answering over the question.
-                VoicePhase.NEEDS_OK -> {
-                    fx += VoiceEffect.StopSpeaking
-                    state = s.copy(heard = "")
-                    fx += VoiceEffect.CaptureBargeIn
-                }
-                else -> Unit  // too late (Claude's voice already ended): the mic is already open
-            }
             VoiceInput.CutIn -> when (s.phase) {
                 VoicePhase.SPEAKING -> {
                     fx += VoiceEffect.StopSpeaking
@@ -304,7 +285,7 @@ class VoiceStateMachine(initial: VoiceState = VoiceState()) {
                 // Cutting the question short: listen for the answer at once.
                 VoicePhase.NEEDS_OK -> {
                     fx += VoiceEffect.StopSpeaking
-                    state = s.copy(heard = "")
+                    state = s.copy(heard = "", asking = false)
                     fx += VoiceEffect.StartListening
                 }
                 VoicePhase.IDLE -> listen(fx, MicMode.OPEN)
@@ -335,7 +316,7 @@ class VoiceStateMachine(initial: VoiceState = VoiceState()) {
         }
         // Each flag only means something in its phase.
         if (state.phase != VoicePhase.THINKING && state.listeningAlong) state = state.copy(listeningAlong = false)
-        if (state.phase != VoicePhase.LISTENING && state.bargedIn) state = state.copy(bargedIn = false)
+        if (state.phase != VoicePhase.NEEDS_OK && state.asking) state = state.copy(asking = false)
         return fx
     }
 
@@ -347,8 +328,7 @@ class VoiceStateMachine(initial: VoiceState = VoiceState()) {
     }
 
     private fun listen(fx: MutableList<VoiceEffect>, mic: MicMode = state.mic) {
-        state = state.copy(phase = VoicePhase.LISTENING, mic = mic, heard = "", error = null, listeningAlong = false,
-            bargedIn = false)
+        state = state.copy(phase = VoicePhase.LISTENING, mic = mic, heard = "", error = null, listeningAlong = false)
         fx += VoiceEffect.StartListening
     }
 
@@ -377,7 +357,8 @@ class VoiceStateMachine(initial: VoiceState = VoiceState()) {
             state = s.copy(queuedReply = s.said)
         }
         val text = askFor(q)
-        state = state.copy(phase = VoicePhase.NEEDS_OK, question = q, heard = "", said = text, listeningAlong = false)
+        state = state.copy(phase = VoicePhase.NEEDS_OK, question = q, heard = "", said = text, listeningAlong = false,
+            asking = true)
         fx += VoiceEffect.Speak(text)
     }
 

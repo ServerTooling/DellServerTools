@@ -60,7 +60,7 @@ Per-scenario timeouts (`--timeout`, default 240 s per wait); `--only project,bac
 | --- | --- | --- |
 | project | says "write a file called hello dot text that says apple, then commit it" | a new commit holding a hello file with "apple", clean tree, reply said (device: SAID OUT LOUD on screen + audio focus) |
 | background | says "start a helper in the background … wait twenty seconds … say banana"; then "six times seven?" | background 1 -> 0, 42 answered within 30 s while the helper runs, a woke turn with "banana", said out loud |
-| interrupt | agent: stops a turn mid-command with a message queued; device: taps Cut in while Claude speaks and says a new question | turn ends `interrupted` at once, the next question answered; voice barge-in is SKIP until it exists |
+| interrupt | agent: stops a turn mid-command with a message queued; device: taps Cut in while Claude speaks and says a new question | turn ends `interrupted` at once, the next question answered; voice barge-in is SKIP by design (only the mic, a tap or play/pause interrupts) |
 | reaction | asks for a yes/no question, then 👍 on it (device: long-press the reply) | reaction `answer: true`, the reaction turn, "👍 reacted" line, Claude creates approved.txt only after |
 | permission | a helper must run an un-allowed `touch` | the question reaches the phone (device: the card), Allow once, the file exists, woke turn |
 | resilience | resent message id; agent restarted mid-turn; runner killed mid-turn; device: agent down while sending, phone network off (`svc wifi/data`) | delivered once, turn finishes across the restart, next message answered, replay from 0 identical, no seq gaps |

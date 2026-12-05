@@ -21,13 +21,10 @@ import com.lilayam.dellservertools.core.voice.VoiceController
 import com.lilayam.dellservertools.core.voice.VoiceInput
 import com.lilayam.dellservertools.voice.AndroidSpeechIn
 import com.lilayam.dellservertools.voice.AndroidSpeechOut
-import com.lilayam.dellservertools.voice.AndroidVoiceWatch
-import com.lilayam.dellservertools.voice.PcmSource
 import com.lilayam.dellservertools.core.claude.ChatEvent
 import com.lilayam.dellservertools.core.voice.VoicePhase
 import com.lilayam.dellservertools.core.voice.VoiceStateMachine
 import android.util.Log
-import kotlin.math.sqrt
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -91,11 +88,14 @@ class VoiceLoopDeviceTest {
         }
     }
 
-    /** The real recognizer, recording what it reported. */
-    private class RecordingIn(private val real: SpeechIn) : SpeechIn {
+    /** The real recognizer, recording what it reported, and every start while Claude's voice was talking. */
+    private class RecordingIn(private val real: SpeechIn, private val talking: () -> String? = { null }) : SpeechIn {
         val log = CopyOnWriteArrayList<String>()
-        override fun start(listener: SpeechIn.Listener) = real.start(wrap(listener))
-        override fun startAfterBargeIn(listener: SpeechIn.Listener) { log += "barge-in"; real.startAfterBargeIn(wrap(listener)) }
+        val startsOverVoice = CopyOnWriteArrayList<String>()
+        override fun start(listener: SpeechIn.Listener) {
+            talking()?.let { startsOverVoice += it }
+            real.start(wrap(listener))
+        }
         private fun wrap(listener: SpeechIn.Listener) = object : SpeechIn.Listener {
             override fun onPartial(text: String) { log += "partial:$text"; listener.onPartial(text) }
             override fun onFinal(text: String) { log += "final:$text"; listener.onFinal(text) }
@@ -265,62 +265,7 @@ class VoiceLoopDeviceTest {
         assertTrue("statuses: ${out.statuses}", out.statuses.contains("One sec."))
     }
 
-    // ---------------------------------------------------------------- barge-in (always-on listening)
-
-    /**
-     * The phone's mic as the barge-in watcher hears it, in real time: faint noise, what is left of Claude's voice
-     * after echo cancelling while it talks ([echo], ~30 dB down, as a phone's canceller leaves it), and the user
-     * when [talk] is called.
-     */
-    private inner class FakeMic(private val out: RecordingOut, private val echo: ShortArray) {
-        private val pending = java.util.concurrent.ConcurrentLinkedQueue<ShortArray>()
-        @Volatile var talkedAt = 0L
-
-        fun talk(pcm: ShortArray) {
-            pending += pcm
-            talkedAt = System.currentTimeMillis()
-        }
-
-        fun source(): PcmSource = object : PcmSource {
-            private val started = System.nanoTime()
-            private var delivered = 0L
-            private var echoPos = 0
-            private var user: ShortArray? = null
-            private var userPos = 0
-            private val rnd = java.util.Random(1)
-            @Volatile private var closed = false
-
-            override fun read(buf: ShortArray): Int {
-                if (closed) return -1
-                val due = started + (delivered + buf.size) * 1_000_000_000L / 16_000
-                val wait = due - System.nanoTime()
-                if (wait > 0) Thread.sleep(wait / 1_000_000, (wait % 1_000_000).toInt())
-                for (i in buf.indices) {
-                    var v = rnd.nextGaussian() * 10  // about -70 dBFS
-                    if (out.current != null && echo.isNotEmpty()) { v += echo[echoPos]; echoPos = (echoPos + 1) % echo.size }
-                    if (user == null) { user = pending.poll(); userPos = 0 }
-                    user?.let { u -> v += u[userPos++]; if (userPos >= u.size) user = null }
-                    buf[i] = v.coerceIn(-32768.0, 32767.0).toInt().toShort()
-                }
-                delivered += buf.size
-                return buf.size
-            }
-
-            override fun close() { closed = true }
-        }
-    }
-
-    /** PCM scaled to an RMS level in dBFS. */
-    private fun atLevel(pcm: ShortArray, db: Double): ShortArray {
-        val rms = sqrt(pcm.sumOf { it.toDouble() * it } / pcm.size.coerceAtLeast(1)) / 32768.0
-        val gain = if (rms <= 0) 0.0 else Math.pow(10.0, db / 20) / rms
-        return ShortArray(pcm.size) { (pcm[it] * gain).coerceIn(-32768.0, 32767.0).toInt().toShort() }
-    }
-
-    private fun pcmOf(bytes: ByteArray): ShortArray {
-        val b = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
-        return ShortArray(bytes.size / 2) { b.getShort(it * 2) }
-    }
+    // ---------------------------------------------------------------- hands-free: only the mic interrupts Claude
 
     private class Rig(val client: ClaudeHostClient, val chat: String, val voice: VoiceController, val out: RecordingOut,
                       val input: RecordingIn, val sentAt: CopyOnWriteArrayList<Pair<String, Long>>,
@@ -328,24 +273,22 @@ class VoiceLoopDeviceTest {
         fun users() = client.events(chat, 0, 0).events.filterIsInstance<ChatEvent.User>().map { it.text }
     }
 
-    /** Speak mode with barge-in on: the recognizer hears queued [utterances], the watcher hears a [FakeMic]. */
-    private fun bargeInRig(echoOf: String): Pair<Rig, FakeMic> {
+    /** Speak mode: the recognizer hears queued [utterances]. */
+    private fun handsFreeRig(): Rig {
         val client = ClaudeHostClient(args.getString("agentHost") ?: "10.0.2.2", args.getString("agentPort")!!.toInt(),
             args.getString("agentDevice") ?: "Pixel-test", args.getString("agentSecret")!!)
         val id = client.startChat("myproject").id
         val sync = ChatSync(client.chatApi(), id, MemoryCache(), waitSeconds = 5)
         val realOut = AndroidSpeechOut(context)
         val out = RecordingOut(realOut)
-        val mic = FakeMic(out, atLevel(pcmOf(synthesize(echoOf)), -50.0))
-        val watch = AndroidVoiceWatch(context) { mic.source() }
-        val input = RecordingIn(AndroidSpeechIn(context, watch) { audioSource() })
+        val input = RecordingIn(AndroidSpeechIn(context) { audioSource() }) { out.current }
         val sentAt = CopyOnWriteArrayList<Pair<String, Long>>()
         val interrupts = java.util.concurrent.atomic.AtomicInteger()
         val voice = VoiceController(input, out, object : VoiceChat {
             override fun sendVoice(text: String): String { sentAt += text to System.currentTimeMillis(); return sync.enqueue(text, voice = true).id }
             override fun interrupt() { interrupts.incrementAndGet(); client.interrupt(id) }
             override fun answer(id: String, allow: Boolean) = client.answerPermission(sync.chatId, id, allow)
-        }, later = { ms, block -> scope.launch { kotlinx.coroutines.delay(ms); block() } }, watch = watch)
+        }, later = { ms, block -> scope.launch { kotlinx.coroutines.delay(ms); block() } })
         cleanup += { realOut.shutdown() }
         cleanup += { voice.close() }
         cleanup += { sync.stop() }
@@ -358,15 +301,15 @@ class VoiceLoopDeviceTest {
                 "finished=${out.finished} statuses=${out.statuses} sent=${sentAt.map { it.first }} " +
                 "events=${runCatching { client.events(id, 0, 0).events }.getOrElse { it }}"
         }
-        return rig to mic
+        return rig
     }
 
-    private fun timing(what: String, ms: Long) = Log.i("BargeInTiming", "$what: $ms ms")
+    private fun timing(what: String, ms: Long) = Log.i("VoiceTiming", "$what: $ms ms")
 
     /** (a) and (d): talking while Claude works sends a new message at once; the status lines trigger nothing. */
     @Test
     fun talkingWhileClaudeWorksSendsANewMessage() {
-        val (rig, _) = bargeInRig("unused")
+        val rig = handsFreeRig()
         val second = synthesize("Hi, hello, can you hear me?")
         utterances += synthesize("Please do this slowly.")
         rig.voice.input(VoiceInput.MicTapped)
@@ -391,39 +334,39 @@ class VoiceLoopDeviceTest {
         assertEquals(0, rig.interrupts.get())
     }
 
-    /** (b): talking over Claude's voice stops it quickly, and the words said over it go out as a message. */
+    /** (b): pressing the mic over Claude's voice stops it quickly, and what the user then says goes out. */
     @Test
-    fun talkingOverClaudeStopsItsVoiceAndSendsTheWords() {
-        val (rig, mic) = bargeInRig("Once upon a time there was a small server in a cold basement.")
-        val user = atLevel(pcmOf(synthesize("Hi, hello, can you hear me?")), -22.0)
+    fun pressingTheMicOverClaudeStopsItsVoiceAndSendsTheWords() {
+        val rig = handsFreeRig()
         utterances += synthesize("Tell me a story.")
         rig.voice.input(VoiceInput.MicTapped)
         waitFor("the story to be said", 60_000) { rig.out.current?.startsWith("Once upon") == true }
-        Thread.sleep(2_500)  // its own voice (echo) alone triggers nothing
-        assertTrue("cut itself off: ${rig.out.stops}", rig.out.stops.isEmpty() && rig.out.current != null)
-        mic.talk(user)
+        Thread.sleep(1_500)
+        utterances += synthesize("Hi, hello, can you hear me?")
+        val pressedAt = System.currentTimeMillis()
+        rig.voice.input(VoiceInput.MicPressed)
         waitFor("the voice to stop", 5_000) { rig.out.stops.isNotEmpty() }
-        val stopped = rig.out.stops[0] - mic.talkedAt
+        val stopped = rig.out.stops[0] - pressedAt
+        waitFor("the words to be heard", 30_000) { rig.input.log.any { it.startsWith("final:") && it.contains("hear") } }
+        rig.voice.input(VoiceInput.MicReleased)
         waitFor("the words to be sent", 30_000) { rig.sentAt.size >= 2 }
-        val sent = rig.sentAt[1].second - mic.talkedAt
-        timing("speaking: speech start -> TTS stopped", stopped)
-        timing("speaking: speech start -> message sent", sent)
+        timing("speaking: mic pressed -> TTS stopped", stopped)
         assertTrue("heard: ${rig.sentAt[1].first}", rig.sentAt[1].first.lowercase().contains("hear"))
         assertTrue("the story was cut: ${rig.out.finished}", rig.out.finished.none { it.startsWith("Once upon") })
         assertTrue("TTS stopped in $stopped ms", stopped < 1_500)
         assertEquals(0, rig.interrupts.get())
-        assertTrue(rig.input.log.contains("barge-in"))
+        assertTrue("listened over the voice: ${rig.input.startsOverVoice}", rig.input.startsOverVoice.isEmpty())
     }
 
-    /** (c): Claude's voice alone, played to the end, never cuts itself off. */
+    /** (c): Claude's voice plays to the end with no recognizer running, then the mic opens again. */
     @Test
-    fun claudesOwnVoiceNeverCutsItselfOff() {
-        val (rig, _) = bargeInRig("Once upon a time there was a small server in a cold basement. Every night it ran the tests.")
+    fun claudesVoicePlaysOutWithTheMicOffThenTheMicOpens() {
+        val rig = handsFreeRig()
         utterances += synthesize("Tell me a story.")
         rig.voice.input(VoiceInput.MicTapped)
         waitFor("the story to play out", 90_000) { rig.out.finished.any { it.startsWith("Once upon") } }
         assertTrue("stops: ${rig.out.stops}", rig.out.stops.isEmpty())
-        assertTrue(rig.input.log.none { it == "barge-in" })
+        assertTrue("listened over the voice: ${rig.input.startsOverVoice}", rig.input.startsOverVoice.isEmpty())
         assertEquals(1, rig.sentAt.size)
         waitFor("the mic to open again", 5_000) { rig.voice.state.value.phase == VoicePhase.LISTENING }
     }

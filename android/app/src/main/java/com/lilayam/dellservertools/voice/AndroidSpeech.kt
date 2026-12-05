@@ -22,31 +22,21 @@ import java.util.UUID
 
 /**
  * Speech to text with Android's [SpeechRecognizer]. A new recognizer for every utterance, destroyed as soon as it
- * has a result. It never runs while [AndroidSpeechOut] says a reply (it has no echo cancelling: the phone would hear
- * itself); [AndroidVoiceWatch] listens then instead.
+ * has a result. It never runs while [AndroidSpeechOut] says a reply or a question (it has no echo cancelling: the
+ * phone would hear itself); only the mic button or a tap interrupts Claude's voice.
  *
  * [audioSource] feeds a recording instead of the mic (Android 13+, `EXTRA_AUDIO_SOURCE`): the voice loop test plays
  * a synthetic "Hi, hello, can you hear me?" through the real recognizer this way.
  */
 class AndroidSpeechIn(
     private val context: Context,
-    /** After a barge-in, the recognizer hears what [watch] caught (Android 13+), so the first words aren't lost. */
-    val watch: AndroidVoiceWatch? = null,
     private val audioSource: (() -> ParcelFileDescriptor?)? = null,
 ) : SpeechIn {
     private val main = Handler(Looper.getMainLooper())
     private var recognizer: SpeechRecognizer? = null
     private var source: ParcelFileDescriptor? = null
 
-    override fun start(listener: SpeechIn.Listener) = begin(listener, audioSource)
-
-    override fun startAfterBargeIn(listener: SpeechIn.Listener) {
-        // Taken now, on the caller's thread: the watcher stops right after this returns.
-        val caught = watch?.handOff()
-        begin(listener, caught?.let { pfd -> { pfd } } ?: audioSource)
-    }
-
-    private fun begin(listener: SpeechIn.Listener, audioSource: (() -> ParcelFileDescriptor?)?) {
+    override fun start(listener: SpeechIn.Listener) {
         main.post {
             release()
             if (!SpeechRecognizer.isRecognitionAvailable(context)) {

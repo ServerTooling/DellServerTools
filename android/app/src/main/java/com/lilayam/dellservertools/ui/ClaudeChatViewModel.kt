@@ -31,10 +31,8 @@ import com.lilayam.dellservertools.core.voice.VoiceChat
 import com.lilayam.dellservertools.core.voice.VoiceController
 import com.lilayam.dellservertools.core.voice.VoiceInput
 import com.lilayam.dellservertools.core.voice.VoiceState
-import com.lilayam.dellservertools.core.voice.VoiceWatch
 import com.lilayam.dellservertools.voice.AndroidSpeechIn
 import com.lilayam.dellservertools.voice.AndroidSpeechOut
-import com.lilayam.dellservertools.voice.AndroidVoiceWatch
 import com.lilayam.dellservertools.voice.VoiceService
 import java.io.File
 import java.io.IOException
@@ -504,7 +502,7 @@ class ClaudeChatViewModel(app: Application) : AndroidViewModel(app) {
             viewModelScope.launch { withContext(Dispatchers.Default) { delay(ms) }; block() }
         }, timer = { ms, block ->
             viewModelScope.launch { withContext(Dispatchers.Default) { delay(ms) }; block() }
-        }, watch = voiceWatchFactory(getApplication(), input))
+        })
         v.seed(_state.value.sync.events)
         voice = v
         voiceJob = viewModelScope.launch { v.state.collectLatest { vs -> _state.update { it.copy(voice = vs) } } }
@@ -580,13 +578,7 @@ class ClaudeChatViewModel(app: Application) : AndroidViewModel(app) {
         /** The speech engines; tests replace them with scripted ones. */
         @Volatile
         var speechFactory: (Application) -> Pair<SpeechIn, SpeechOut> = { app ->
-            AndroidSpeechIn(app, watch = AndroidVoiceWatch(app)) to AndroidSpeechOut(app)
-        }
-
-        /** What hears the user over Claude's voice (barge-in), for the recognizer [speechFactory] made. */
-        @Volatile
-        var voiceWatchFactory: (Application, SpeechIn) -> VoiceWatch = { _, input ->
-            (input as? AndroidSpeechIn)?.watch ?: VoiceWatch.None
+            AndroidSpeechIn(app) to AndroidSpeechOut(app)
         }
 
         /** Whether the app may use the mic; tests decide it themselves. */

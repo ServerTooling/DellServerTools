@@ -18,12 +18,6 @@ interface SpeechIn {
 
     fun start(listener: Listener)
 
-    /**
-     * Start listening right after [VoiceWatch] heard the user over Claude's voice: at once, and from the audio it
-     * already caught when the engine can (else from now on: the first syllables may be lost).
-     */
-    fun startAfterBargeIn(listener: Listener) = start(listener)
-
     /** Stop listening and deliver what was heard. */
     fun finish()
 
@@ -68,9 +62,6 @@ class VoiceController(
     private val later: (ms: Long, block: () -> Unit) -> Unit = { _, block -> block() },
     /** Runs a block after [ms] for the "still working" lines; never fires unless given (tests drive it by hand). */
     private val timer: (ms: Long, block: () -> Unit) -> Unit = { _, _ -> },
-    /** Hears the user over Claude's voice (hands-free barge-in); none: only a tap or the mic cuts Claude off. */
-    private val watch: VoiceWatch = VoiceWatch.None,
-    private val clock: () -> Long = System::currentTimeMillis,
 ) {
     private val machine = VoiceStateMachine()
     private val _state = MutableStateFlow(machine.state)
@@ -109,19 +100,13 @@ class VoiceController(
 
     private var listening = false
 
+    /** Bumped for every recognizer started: a late callback from one cancelled earlier is ignored. */
+    private var listenToken = 0
+
     /** The recognizer running is the background one (hands-free while Claude works). */
     private var listeningAlong = false
     private var speaking = false
 
-    /** [watch] is on (Claude talking hands-free), and whether it already heard the user. */
-    private var watching = false
-    private var watchHeard = false
-
-    /** When the current utterance started: voice detected in its first [BARGE_IN_GRACE_MS] is its own echo. */
-    private var speakStartedAt = 0L
-
-    /** What the phone says, so the recognizer hearing it isn't taken for the user. */
-    private val echo = EchoGuard()
     /** The voice was cut off by this batch of effects: the mic waits [MIC_GAP_MS] for the speaker to go quiet. */
     private var cutOff = false
     private var generation = 0
@@ -141,7 +126,6 @@ class VoiceController(
         _state.value = machine.state
         cutOff = false
         fx.forEach(::run)
-        if (watching && !watchHeard) watchIfWanted()  // e.g. the mic closed (HOLD) while Claude talks
         keepTimer()
     }
 
@@ -297,60 +281,26 @@ class VoiceController(
     fun close() {
         generation++
         timerGen++
+        statusToken++
         if (speaking || statusSaying) speechOut.stop()
         statusSaying = false
         if (listening) speechIn.cancel()
-        unwatch()
         speaking = false
         listening = false
         listeningAlong = false
-    }
-
-    /** While Claude talks hands-free, the user's voice cuts it off. */
-    private fun watchIfWanted() {
-        if (!speaking || !machine.state.hearsOverSpeech) { unwatch(); return }
-        if (watching) return
-        watching = true
-        watchHeard = false
-        watch.start {
-            synchronized(this) {
-                if (watching && !watchHeard && speaking) {
-                    if (clock() - speakStartedAt < BARGE_IN_GRACE_MS) {
-                        // The detector fires once; start it again so the user can still cut in a moment later.
-                        watching = false
-                        watch.stop()
-                        watchIfWanted()
-                    } else {
-                        watchHeard = true
-                        input(VoiceInput.BargeIn)
-                    }
-                }
-            }
-        }
-    }
-
-    private fun unwatch() {
-        if (!watching) return
-        watching = false
-        watch.stop()
-    }
-
-    private fun quiet() {
-        echo.quiet(clock())
     }
 
     private fun run(fx: VoiceEffect) {
         when (fx) {
             VoiceEffect.StartListening -> {
                 val gen = ++generation
-                unwatch()
                 // A background recognizer becomes this one.
                 if (listening) { listening = false; speechIn.cancel() }
                 // Half duplex: never listen while speaking (the phone would hear itself). Cutting the voice off leaves
                 // the speaker a moment to go quiet; after it finished by itself (or said nothing) the mic opens at
                 // once, or the user's first words, said the moment the voice stops, are lost.
                 if (speaking || statusSaying) {
-                    speechOut.stop(); speaking = false; statusSaying = false; cutOff = true; quiet()
+                    speechOut.stop(); speaking = false; statusSaying = false; statusToken++; cutOff = true
                 }
                 if (cutOff) {
                     later(MIC_GAP_MS) { synchronized(this) { if (gen == generation) startListening(along = false) } }
@@ -358,18 +308,14 @@ class VoiceController(
                     startListening(along = false)
                 }
             }
-            // Already listening along (a blank reply re-arming it): nothing to restart.
+            // Already listening along (a blank reply re-arming it): nothing to restart. A status line being said
+            // opens it once it's over ([resumeAlong]).
             VoiceEffect.ListenAlong -> if (!(listening && listeningAlong)) {
                 val gen = ++generation
                 if (listening) { listening = false; speechIn.cancel() }
-                later(MIC_GAP_MS) { synchronized(this) { if (gen == generation) startListening(along = true) } }
-            }
-            VoiceEffect.CaptureBargeIn -> {
-                ++generation
-                if (listening) { listening = false; speechIn.cancel() }
-                startListening(along = false, afterBargeIn = true)
-                // After the recognizer took the audio caught so far: the watcher's job is done.
-                unwatch()
+                later(MIC_GAP_MS) {
+                    synchronized(this) { if (gen == generation && !statusSaying && !speaking) startListening(along = true) }
+                }
             }
             VoiceEffect.FinishListening -> if (listening) speechIn.finish()
             VoiceEffect.CancelListening -> {
@@ -380,39 +326,33 @@ class VoiceController(
                 if (listening) { listening = false; speechIn.cancel() }
                 generation++
                 speaking = true
-                speakStartedAt = clock()
                 statusSaying = false  // the reply's voice flushes the status line
-                echo.saying(fx.text)
+                statusToken++
                 val gen = generation
                 speechOut.speak(fx.text) {
                     synchronized(this) {
                         if (gen == generation && speaking) {
                             speaking = false
-                            quiet()
-                            unwatch()
                             input(VoiceInput.SpeechDone)
                         }
                     }
                 }
-                watchIfWanted()
             }
             VoiceEffect.StopSpeaking -> if (speaking) {
                 speaking = false
                 generation++
                 cutOff = true
                 speechOut.stop()
-                quiet()
-                // A barge-in keeps the watcher's audio for the capture that follows (CaptureBargeIn).
-                if (!watchHeard) unwatch()
             }
-            // Never over the user or a reply: a status line is only worth saying into silence (or the background
-            // mic, which drops what it hears of it).
+            // Never over the user or a reply: a status line is only worth saying into silence. Half duplex here too:
+            // the background mic pauses while it's said (the phone would hear itself) and opens again after.
             is VoiceEffect.Status -> if (!speaking && (!listening || listeningAlong)) {
+                if (listening) { listening = false; speechIn.cancel() }
+                generation++
                 val token = ++statusToken
                 statusSaying = true
-                echo.saying(fx.text)
                 speechOut.status(fx.text) {
-                    synchronized(this) { if (token == statusToken) { statusSaying = false; quiet() } }
+                    synchronized(this) { if (token == statusToken) { statusSaying = false; resumeAlong() } }
                 }
             }
             is VoiceEffect.Send -> sent += chat.sendVoice(fx.text)
@@ -421,46 +361,44 @@ class VoiceController(
         }
     }
 
-    private fun isEcho(text: String) =
-        echo.isEcho(text, clock(), singleWords = machine.state.phase != VoicePhase.NEEDS_OK)
+    /** A status line is over: the background mic it paused opens again, if Claude is still being listened along to. */
+    private fun resumeAlong() {
+        val s = machine.state
+        if (s.phase == VoicePhase.THINKING && s.listeningAlong && !listening && !speaking) startListening(along = true)
+    }
 
-    private fun startListening(along: Boolean, afterBargeIn: Boolean = false) {
+    private fun startListening(along: Boolean) {
         listening = true
         listeningAlong = along
+        val token = ++listenToken
         val listener = object : SpeechIn.Listener {
-            // The phone's own voice heard back (a status line, the tail of a reply just cut off) is never the user's.
+            /** This recognizer is the one running: never one cancelled before, nor anything while Claude talks. */
+            private fun live() = listening && token == listenToken && !speaking && !statusSaying
+
             override fun onPartial(text: String) = synchronized(this@VoiceController) {
-                if (listening && !isEcho(text)) input(VoiceInput.Heard(text, final = false))
+                if (live()) input(VoiceInput.Heard(text, final = false))
             }
 
             override fun onFinal(text: String) = synchronized(this@VoiceController) {
-                if (listening) {
+                if (live()) {
                     listening = false
-                    input(if (isEcho(text)) VoiceInput.HeardNothing else VoiceInput.Heard(text, final = true))
+                    input(VoiceInput.Heard(text, final = true))
                 }
             }
 
             override fun onNothing() = synchronized(this@VoiceController) {
-                if (listening) { listening = false; input(VoiceInput.HeardNothing) }
+                if (live()) { listening = false; input(VoiceInput.HeardNothing) }
             }
 
             override fun onError(message: String) = synchronized(this@VoiceController) {
-                if (listening) { listening = false; input(VoiceInput.ListenFailed(message)) }
+                if (live()) { listening = false; input(VoiceInput.ListenFailed(message)) }
             }
         }
-        if (afterBargeIn) speechIn.startAfterBargeIn(listener) else speechIn.start(listener)
+        speechIn.start(listener)
     }
 
     companion object {
         const val MIC_GAP_MS = 300L
-
-        /**
-         * Voice detected this soon after an utterance starts is ignored. The phone speaker leaks the first word of
-         * Claude's voice into the mic before the echo canceller has adapted (seen: "Yes." and "Sorry." cut replies
-         * off), and the user can't have reacted to speech that has barely begun. A little over the detector's own
-         * settle time ([VadTuning.settleMs]).
-         */
-        const val BARGE_IN_GRACE_MS = 1_000L
 
         /** Claude's replies take 10 to 30 seconds: the first "still working" comes before the silence feels lost. */
         const val FIRST_UPDATE_MS = 10_000L
