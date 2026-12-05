@@ -30,7 +30,7 @@ interface SpeechOut {
     fun speak(text: String, onDone: () -> Unit)
 
     /**
-     * A short status line while Claude works ("Got it.", "Still working."). Cut off by [stop] or by the next
+     * A short status line while Claude works ("One sec.", "Still working."). Cut off by [stop] or by the next
      * [speak]. Engines without a status voice just finish.
      */
     fun status(text: String, onDone: () -> Unit) = onDone()
@@ -100,6 +100,9 @@ class VoiceController(
 
     private var listening = false
     private var speaking = false
+
+    /** The voice was cut off by this batch of effects: the mic waits [MIC_GAP_MS] for the speaker to go quiet. */
+    private var cutOff = false
     private var generation = 0
 
     /** A status line is being said (it never counts as [speaking]: the phase doesn't change for it). */
@@ -115,6 +118,7 @@ class VoiceController(
     fun input(i: VoiceInput) {
         val fx = machine.on(i)
         _state.value = machine.state
+        cutOff = false
         fx.forEach(::run)
         keepTimer()
     }
@@ -282,9 +286,15 @@ class VoiceController(
         when (fx) {
             VoiceEffect.StartListening -> {
                 val gen = ++generation
-                // Half duplex: never listen while speaking, and leave the speaker a moment to go quiet.
-                if (speaking || statusSaying) { speechOut.stop(); speaking = false; statusSaying = false }
-                later(MIC_GAP_MS) { synchronized(this) { if (gen == generation) startListening() } }
+                // Half duplex: never listen while speaking. Cutting the voice off leaves the speaker a moment to go
+                // quiet; after it finished by itself (or said nothing) the mic opens at once, or the user's first
+                // words, said the moment the voice stops, are lost.
+                if (speaking || statusSaying) { speechOut.stop(); speaking = false; statusSaying = false; cutOff = true }
+                if (cutOff) {
+                    later(MIC_GAP_MS) { synchronized(this) { if (gen == generation) startListening() } }
+                } else {
+                    startListening()
+                }
             }
             VoiceEffect.FinishListening -> if (listening) speechIn.finish()
             VoiceEffect.CancelListening -> {
@@ -306,7 +316,7 @@ class VoiceController(
                     }
                 }
             }
-            VoiceEffect.StopSpeaking -> if (speaking) { speaking = false; generation++; speechOut.stop() }
+            VoiceEffect.StopSpeaking -> if (speaking) { speaking = false; cutOff = true; generation++; speechOut.stop() }
             // Never over the user or a reply: a status line is only worth saying into silence.
             is VoiceEffect.Status -> if (!speaking && !listening) {
                 val token = ++statusToken
