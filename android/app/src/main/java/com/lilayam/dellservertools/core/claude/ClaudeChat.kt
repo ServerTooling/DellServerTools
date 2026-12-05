@@ -93,6 +93,14 @@ enum class PermissionMode(val wire: String, val label: String, val description: 
     }
 }
 
+/**
+ * The emoji a Claude message can get (linux-agent/API.md, `chat/react`, agent 1.6.3+). 👍 and 👎 on Claude's latest
+ * message answer it (yes / no) without typing; the others tell Claude with the next message.
+ */
+object Reactions {
+    val ALL = listOf("👍", "❤️", "✅", "😂", "🙏", "🚀", "👎")
+}
+
 data class ChatFile(val fileId: String, val name: String, val size: Long, val mime: String) {
     val isImage: Boolean get() = mime.startsWith("image/")
 }
@@ -102,8 +110,12 @@ sealed interface ChatEvent {
     val seq: Long
     val time: Double
 
+    /** [emoji] is set when this is an answer reaction handed to Claude (agent 1.6.3+, `reaction: true`). */
     data class User(override val seq: Long, override val time: Double, val id: String, val text: String,
-                    val voice: Boolean, val files: List<ChatFile>) : ChatEvent
+                    val voice: Boolean, val files: List<ChatFile>, val emoji: String? = null,
+                    val target: Long? = null) : ChatEvent {
+        val reaction: Boolean get() = emoji != null
+    }
 
     data class Assistant(override val seq: Long, override val time: Double, val text: String) : ChatEvent
 
@@ -128,6 +140,10 @@ sealed interface ChatEvent {
     /** The permission mode changed: [requested] when Claude is in another mode than asked (Auto not available). */
     data class ModeChanged(override val seq: Long, override val time: Double, val mode: String, val requested: String?) :
         ChatEvent
+
+    /** The user reacted to Claude's message [target] with [emoji] (null: removed); [answer]: it went to Claude. */
+    data class Reaction(override val seq: Long, override val time: Double, val target: Long, val emoji: String?,
+                        val answer: Boolean) : ChatEvent
 
     /** A type this app doesn't know (a newer agent): kept for its seq, never shown. */
     data class Unknown(override val seq: Long, override val time: Double, val type: String) : ChatEvent
@@ -184,8 +200,15 @@ object ClaudeChatJson {
         val seq = o.optLong("seq")
         val t = o.optDouble("t", 0.0)
         return when (val type = o.optString("type")) {
-            "user" -> ChatEvent.User(seq, t, o.optString("id"), o.optString("text"), o.optBoolean("voice"),
-                o.optJSONArray("files").objects().map(::file))
+            "user" -> {
+                val reaction = o.optBoolean("reaction") && o.optString("emoji").isNotEmpty() && !o.isNull("emoji")
+                ChatEvent.User(seq, t, o.optString("id"), o.optString("text"), o.optBoolean("voice"),
+                    o.optJSONArray("files").objects().map(::file),
+                    emoji = if (reaction) o.optString("emoji") else null,
+                    target = if (reaction && o.has("target")) o.optLong("target") else null)
+            }
+            "reaction" -> ChatEvent.Reaction(seq, t, o.optLong("target"),
+                if (o.isNull("emoji")) null else o.optString("emoji").takeIf { it.isNotEmpty() }, o.optBoolean("answer"))
             "assistant" -> ChatEvent.Assistant(seq, t, o.optString("text"))
             "tool" -> ChatEvent.Tool(seq, t, o.optString("id"), o.optString("name"), o.optString("summary"))
             "tool_done" -> ChatEvent.ToolDone(seq, t, o.optString("id"), o.optBoolean("error"))
@@ -219,8 +242,12 @@ object ClaudeChatJson {
         val o = JSONObject().put("seq", e.seq).put("t", e.time)
         fun files(list: List<ChatFile>) = JSONArray(list.map(::fileJson))
         when (e) {
-            is ChatEvent.User -> o.put("type", "user").put("id", e.id).put("text", e.text).put("voice", e.voice)
-                .put("files", files(e.files))
+            is ChatEvent.User -> {
+                o.put("type", "user").put("id", e.id).put("text", e.text).put("voice", e.voice).put("files", files(e.files))
+                if (e.emoji != null) o.put("reaction", true).put("emoji", e.emoji).put("target", e.target ?: JSONObject.NULL)
+            }
+            is ChatEvent.Reaction -> o.put("type", "reaction").put("target", e.target)
+                .put("emoji", e.emoji ?: JSONObject.NULL).put("answer", e.answer)
             is ChatEvent.Assistant -> o.put("type", "assistant").put("text", e.text)
             is ChatEvent.Tool -> o.put("type", "tool").put("id", e.id).put("name", e.name).put("summary", e.summary)
             is ChatEvent.ToolDone -> o.put("type", "tool_done").put("id", e.id).put("error", e.error)

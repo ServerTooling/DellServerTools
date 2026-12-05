@@ -564,6 +564,33 @@ def send(chat_id, req, env):
     return {"ok": True, "duplicate": bool(r.get("duplicate")), "seq": r.get("seq")}
 
 
+# Kept in step with chat_runner.REACTIONS (a test checks).
+REACTIONS = ("👍", "❤️", "✅", "😂", "🙏", "🚀", "👎")
+
+
+def react(chat_id, req, env):
+    """An emoji on one of Claude's messages (`seq` of an assistant event), replacing any before; null removes it.
+    The runner owns the event log, so it checks the message and decides whether the reaction answers Claude."""
+    d = chat_dir(chat_id)
+    seq, emoji = req.get("seq"), req.get("emoji")
+    if emoji == "\u2764":  # a heart without its emoji variation selector is the same heart
+        emoji = "❤️"
+    if emoji is not None and emoji not in REACTIONS:
+        raise ChatError(400, "bad_request", "emoji: one of " + " ".join(REACTIONS) + " or null")
+    if not isinstance(seq, int) or isinstance(seq, bool) or seq < 1:
+        raise ChatError(400, "bad_request", "seq: the seq of one of Claude's messages")
+    if "emoji" not in req:
+        raise ChatError(400, "bad_request", "emoji is required (null removes the reaction)")
+    ensure_runner(d, env)
+    mark_opened(d)
+    r = _runner_call(d, {"op": "react", "seq": seq, "emoji": emoji})
+    if not r.get("ok"):
+        code = r.get("code") or "bad_request"
+        raise ChatError(404 if code == "unknown_message" else 409 if code == "stopping" else 400, code,
+                        r.get("error") or "couldn't react")
+    return {"ok": True, "answer": bool(r.get("answer")), "seq": r.get("seq")}
+
+
 def _runner_call(d, req):
     try:
         return call(d, req)

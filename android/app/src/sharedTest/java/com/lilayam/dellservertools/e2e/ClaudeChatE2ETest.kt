@@ -18,6 +18,8 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.longClick
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.lilayam.dellservertools.testing.FakeClaudeHost
 import com.lilayam.dellservertools.testing.ScriptedSpeech
@@ -134,6 +136,55 @@ class ClaudeChatE2ETest : E2ETest() {
         send("share the report")
         waitForTag("file-report.txt")
         waitForText("Here is the report.")
+    }
+
+    @Test
+    fun reactToAReplyWithALongPress() {
+        agent.hasReactions = true
+        pairAndOpen()
+        switchToInApp()
+        send("should I deploy")
+        waitForText("You said: should I deploy")
+
+        // Long-press the reply: the emoji row; a heart is silent (no turn) and shows as a chip under the reply.
+        compose.onNodeWithTag("msg-claude").performTouchInput { longClick() }
+        waitForTag("msg-react-row")
+        tap("react-heart")
+        waitForTag("msg-reaction")
+        compose.onNodeWithTag("msg-reaction").assertContentDescriptionEquals("Reacted ❤️")
+        assertTrue(compose.onAllNodes(hasTestTag("msg-react-row")).fetchSemanticsNodes().isEmpty())
+        val reply = agent.chat.reactions.single().substringBefore(' ')
+        assertEquals("$reply ❤️", agent.chat.reactions.single())
+        assertEquals(1, agent.chat.sent.size)
+
+        // 👍 replaces it and, on the latest reply, answers Claude: a small "reacted" line, then Claude's next reply.
+        compose.onNodeWithTag("msg-claude").performTouchInput { longClick() }
+        waitForTag("react-thumbs-up")
+        tap("react-thumbs-up")
+        waitForTag("msg-reacted")
+        compose.onNodeWithTag("msg-reacted").assertTextContains("👍 reacted")
+        waitUntil { agent.chat.sent.size == 2 }
+        assertTrue(agent.chat.sent.last().text.startsWith("[Reaction] 👍 on your message:"))
+        assertEquals(listOf("$reply ❤️", "$reply 👍"), agent.chat.reactions)
+
+        // The same emoji again removes it.
+        waitUntil { compose.onAllNodes(hasTestTag("msg-reaction")).fetchSemanticsNodes().isNotEmpty() }
+        compose.onAllNodes(hasTestTag("msg-claude")).onFirst().performTouchInput { longClick() }
+        waitForTag("react-thumbs-up")
+        tap("react-thumbs-up")
+        waitUntil { agent.chat.reactions.size == 3 }
+        assertEquals("$reply none", agent.chat.reactions.last())
+    }
+
+    @Test
+    fun noReactionsOnAnOlderAgent() {
+        pairAndOpen()
+        switchToInApp()
+        send("hello there")
+        waitForText("You said: hello there")
+        compose.onNodeWithTag("msg-claude").performTouchInput { longClick() }
+        compose.waitForIdle()
+        assertTrue(compose.onAllNodes(hasTestTag("msg-react-row")).fetchSemanticsNodes().isEmpty())
     }
 
     @Test

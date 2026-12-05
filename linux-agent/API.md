@@ -140,13 +140,15 @@ below); Remote Control sessions keep whatever the Claude app sets.
 ```json
 {"agentVersion": "1.4.0", "apiVersion": 1, "hostname": "mypc",
  "defaults": {"model": "Claude's default", "effort": "default"}, "user": "Me",
- "features": ["chat", "permission_mode", "sessions", "move_to_remote_control", "rename_session"], "capabilities": {"ffmpeg": true, "whisper": false}}
+ "features": ["chat", "permission_mode", "sessions", "move_to_remote_control", "rename_session",
+  "reactions"], "capabilities": {"ffmpeg": true, "whisper": false}}
 ```
 
 `features` (1.2.0+) lists optional parts of the API; a client hides in-app chat unless it holds `chat`, and the
 chat's permission mode picker unless it holds `permission_mode` (1.3.0+). `sessions` (1.4.0+): several chats per
 folder next to Remote Control, the sessions list and archive (`GET sessions`, `chat/start` with `chat`, `session` or
-`takeOver`); without it a client shows the older either/or mode switch.
+`takeOver`); without it a client shows the older either/or mode switch. `reactions` (1.6.3+): emoji reactions on
+Claude's messages (`chat/react`); without it a client hides them.
 `capabilities`: what the PC adds to audio/video attachments (`ffmpeg`: frames and 16 kHz audio; `whisper`:
 a transcript, when `whisper-cli`/`whisper-cpp` and `WHISPER_MODEL` exist).
 
@@ -405,7 +407,7 @@ Every event has `seq`, `t` (Unix time, fractional) and `type`:
 
 | `type` | Fields | Means |
 | --- | --- | --- |
-| `user` | `id`, `text`, `voice`, `files` [{`fileId`, `name`, `size`, `mime`}] | a message the agent accepted |
+| `user` | `id`, `text`, `voice`, `files` [{`fileId`, `name`, `size`, `mime`}], `reaction`?, `emoji`?, `target`? | a message the agent accepted; `reaction: true` (1.6.3+) when it is an answer reaction (`chat/react`) handed to Claude, with its `emoji` and `target` (the reacted message's `seq`): show it as a small "👍 reacted" line, not a bubble |
 | `assistant` | `text` | a finished block of Claude's reply (may hold `<spoken>…</spoken>`) |
 | `tool` | `id`, `name`, `summary` | Claude used a tool (`summary`: one line, e.g. `Bash: npm test`) |
 | `tool_done` | `id`, `error` | that tool finished |
@@ -414,6 +416,7 @@ Every event has `seq`, `t` (Unix time, fractional) and `type`:
 | `file` | `fileId`, `name`, `size`, `mime`, `caption` | Claude shared a file; download with `GET /api/v1/file` |
 | `turn_end` | `ok`, `interrupted`, `error`? | Claude finished (or was stopped, or failed) |
 | `status` | `state`: `ready`, `starting`, `idle`, `asleep`, `stopped` | the runner or Claude started or stopped |
+| `reaction` | `target`, `emoji`, `answer` | (1.6.3+) the user reacted to the assistant event `target` (its `seq`) with `emoji`, replacing any reaction before; `emoji: null` removed it. `answer`: it was handed to Claude as a turn (a `user` event with `reaction: true` follows) |
 | `mode` | `mode`, `requested`? | the permission mode changed (1.3.0+): picked in the app, or by Claude (leaving plan mode); `requested` when Claude is in another mode than asked (e.g. `auto` isn't available, so `default`) |
 
 Unknown types and fields: ignore. History is kept until the chat is deleted.
@@ -428,6 +431,34 @@ Remote Control, the turns it had there. They carry Claude's times in `t`, each p
 `{"chat": "<id>"}`. `interrupt` stops the current turn (and queued messages; open permission questions are
 denied); Claude keeps the conversation. `stop` ends the runner (the next message starts it again). `delete`
 removes the chat and its files from the PC. **200** `{"ok": true}`.
+
+### `POST /api/v1/chat/react` (1.6.3+, feature `reactions`)
+
+```json
+{"chat": "0123456789abcdef", "seq": 12, "emoji": "👍"}
+```
+
+An emoji on one of Claude's messages (`seq` of an `assistant` event in the chat), like a messaging app's long-press
+reactions. `emoji` is one of `👍` `❤️` `✅` `😂` `🙏` `🚀` `👎` (a bare `❤` counts as `❤️`), or `null` to remove the
+reaction. One reaction per message: a new one replaces it; the same one again changes nothing. Every reaction
+(and removal) is logged as a `reaction` event, so every phone shows it.
+
+What Claude sees:
+
+- **Answer** (`answer: true`): `👍` or `👎` on Claude's *latest* message, with no turn running, nothing queued and
+  nothing said since it. It goes to Claude at once as a typed user message (mode line, `voice: false`), logged as a
+  `user` event with `reaction: true`: `[Reaction] 👍 on your message: "<the first 200 characters of it>"`. 👍 means
+  yes / go ahead to what that message asked, 👎 means no; Claude's system prompt says it approves only that quoted
+  message's question.
+- **Silent** (every other reaction, or `👍`/`👎` on an older message or while Claude works): no turn. Reactions
+  Claude hasn't heard about yet go before the user's next message (an answer reaction counts) as one line, e.g.
+  `[Reactions since your last turn: ✅ on "…", ❤️ on "…"]`; replacing or removing one before then changes that line.
+  Removing a reaction Claude was already told about is shown in the app only.
+
+A reaction only ever points at the message it is on, so a 👍 on an old message never approves anything newer.
+**200** `{"ok": true, "answer": true, "seq": 15}` (`seq`: the `reaction` event's; `null` when nothing changed).
+**400** `bad_request` (emoji not in the list, `seq` not a number, `emoji` missing), **404** `unknown_chat` /
+`unknown_message` (`seq` isn't one of Claude's messages in this chat), **503** `runner_failed`.
 
 ### `POST /api/v1/chat/permission`
 
