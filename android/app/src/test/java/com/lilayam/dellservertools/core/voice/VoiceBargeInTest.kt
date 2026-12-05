@@ -112,6 +112,7 @@ class VoiceBargeInTest {
         asked()
         voice.onEvents(listOf(reply("<spoken>$answer</spoken>"), end()))
         assertTrue(speech.output.speaking)
+        now += VoiceController.BARGE_IN_GRACE_MS + 1  // past the start of its voice, where its own echo leaks
     }
 
     @Test
@@ -144,6 +145,7 @@ class VoiceBargeInTest {
         asked("check the build")
         voice.onPartial(ChatPartial(1, "<spoken>The build is green so far.</spoken> Details"))
         assertTrue(speech.output.speaking)
+        now += VoiceController.BARGE_IN_GRACE_MS + 1
         speech.input.say("great, deploy it")
         assertEquals(listOf("check the build", "great, deploy it"), chat.sent)
         voice.onEvents(listOf(reply("<spoken>The build is green so far.</spoken> Details."), end()))
@@ -158,6 +160,7 @@ class VoiceBargeInTest {
         voice.onEvents(listOf(reply("<spoken>The tests finished: all pass.</spoken>"),
             ChatEvent.TurnEnd(++seq, 0.0, true, false, null, woke = true)))
         assertTrue(speech.output.speaking)
+        now += VoiceController.BARGE_IN_GRACE_MS + 1
         speech.input.say("thanks, now push")
         assertFalse(speech.output.speaking)
         assertEquals(listOf("thanks, now push"), chat.sent)
@@ -172,10 +175,48 @@ class VoiceBargeInTest {
     }
 
     @Test
-    fun `one word of the reply is still the user's`() {
-        claudeSaying("Stop me if this is the wrong answer.")
+    fun `one word the reply never said is the user's`() {
+        claudeSaying("Here is a long answer about the build.")
         speech.input.say("stop")
+        assertFalse(speech.output.speaking)
         assertEquals("stop", chat.sent.last())
+    }
+
+    @Test
+    fun `the first word of the reply leaking into the mic is not the user's`() {
+        for ((reply, leaked) in listOf(
+            "Yes. Everything from our sessions is merged into main." to "yes",
+            "Sorry. Short version: it works." to "sorry",
+        )) {
+            setUp()
+            claudeSaying(reply)
+            speech.input.say(leaked)
+            assertEquals(listOf("tell me"), chat.sent, leaked)
+            assertEquals(VoicePhase.LISTENING, state.phase, leaked)  // ready for the user, nothing sent
+        }
+    }
+
+    @Test
+    fun `voice in the first second of an utterance does not cut it off`() {
+        asked()
+        voice.onEvents(listOf(reply("<spoken>Here is a long answer about the build.</spoken>"), end()))
+        now += VoiceController.BARGE_IN_GRACE_MS - 1
+        speech.input.say("stop")  // the watcher fires, but too soon after the voice began
+        assertTrue(speech.output.speaking)
+        assertEquals(listOf("tell me"), chat.sent)
+        assertTrue(speech.watch.watching, "watching again, so a later interruption still works")
+        now += 2
+        speech.input.say("wait, change of plan")
+        assertFalse(speech.output.speaking)
+        assertEquals("wait, change of plan", chat.sent.last())
+    }
+
+    @Test
+    fun `a different sentence over Claude's voice cuts in`() {
+        claudeSaying("Yes. Everything from our sessions is merged into main.")
+        speech.input.say("wait, change of plan")
+        assertFalse(speech.output.speaking)
+        assertEquals("wait, change of plan", chat.sent.last())
     }
 
     @Test
@@ -205,6 +246,7 @@ class VoiceBargeInTest {
         asked("delete the branch")
         voice.onEvents(listOf(ChatEvent.Permission(++seq, 0.0, "00000000000000d1", "Bash", "Bash: git", "git")))
         assertTrue(speech.watch.watching)
+        now += VoiceController.BARGE_IN_GRACE_MS + 1
         speech.input.say("no")
         assertFalse(speech.output.speaking)
         assertEquals(listOf("00000000000000d1 false"), chat.answers)

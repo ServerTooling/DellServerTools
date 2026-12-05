@@ -140,16 +140,23 @@ class EchoGuard(private val tailMs: Long = 2_500) {
     }
 
     /**
-     * Whether [heard] is only the phone's own words: a run of them in order. A single word from a long reply is taken
-     * for the user's (they may well say "stop" while Claude says it), a single word from a short status line isn't,
-     * unless [singleWords] is false: answering "Allow it? Say yes or no." with "no" is the user, while "yes or no"
-     * is still its echo.
+     * Whether [heard] is only the phone's own words. The recognizer picks up the start of Claude's voice through the
+     * phone speaker as one or two words ("yes", "sorry"), and a recognizer's wording is loose, so:
+     *  - a run of words in order from something said is echo, whatever its length;
+     *  - a short utterance (up to [SHORT_UTTERANCE] words) is echo when each word occurs in what was said, in any
+     *    order: the user's own one or two words are almost always a command ("stop", "wait") that Claude's text
+     *    doesn't happen to contain, while a leaked word always does.
+     * [singleWords] false lifts the single-word case: answering "Allow it? Say yes or no." with "no" is the user,
+     * while "yes or no" is still its echo.
      */
     fun isEcho(heard: String, now: Long, singleWords: Boolean = true): Boolean {
         said.removeAll { it.until < now }
         val h = words(heard)
         if (h.isEmpty()) return false
-        return said.any { s -> (h.size > 1 || (singleWords && s.words.size <= SHORT_LINE)) && containsRun(s.words, h) }
+        if (h.size == 1 && !singleWords) return false
+        return said.any { s ->
+            containsRun(s.words, h) || (h.size <= SHORT_UTTERANCE && h.all { it in s.words })
+        }
     }
 
     private fun containsRun(all: List<String>, part: List<String>): Boolean {
@@ -160,9 +167,9 @@ class EchoGuard(private val tailMs: Long = 2_500) {
 
     companion object {
         private const val MAX_KEPT = 8
-        private const val SHORT_LINE = 6
+        private const val SHORT_UTTERANCE = 2
 
         fun words(text: String): List<String> =
-            text.lowercase().replace(Regex("[^\\p{L}\\p{N}' ]"), " ").split(' ').filter { it.isNotBlank() }
+            text.lowercase().replace('\u2019', '\'').replace(Regex("[^\\p{L}\\p{N}' ]"), " ").split(' ').filter { it.isNotBlank() }
     }
 }
