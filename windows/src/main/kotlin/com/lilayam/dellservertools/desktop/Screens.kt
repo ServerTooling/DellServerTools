@@ -266,10 +266,24 @@ fun ProxmoxScreen(services: Services, profile: ServerProfile, onBack: () -> Unit
         val controller = remember { ProxmoxController(scope, services.trust) }
         val state by controller.state.collectAsState()
         LaunchedEffect(Unit) { controller.connect(profile, secret) }
+        var guestRoute by remember { mutableStateOf<com.lilayam.dellservertools.desktop.guests.GuestRoute?>(null) }
+        val route = guestRoute
+        val client = controller.activeClient
+        if (route != null && client != null) {
+            com.lilayam.dellservertools.desktop.guests.GuestsHost(
+                client, route, onExit = { guestRoute = null }, onResourcesChanged = controller::refresh,
+            )
+            return@SecretGate
+        }
         Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(onClick = onBack, modifier = Modifier.testTag("back")) { Text("Back") }
                 OutlinedButton(onClick = controller::refresh, modifier = Modifier.testTag("refreshProxmox")) { Text("Refresh") }
+                state.nodes.firstOrNull()?.let { n ->
+                    OutlinedButton(onClick = { guestRoute = com.lilayam.dellservertools.desktop.guests.GuestRoute.CreateCt(n.name) }, modifier = Modifier.testTag("newCt")) { Text("New CT") }
+                    OutlinedButton(onClick = { guestRoute = com.lilayam.dellservertools.desktop.guests.GuestRoute.CreateVm(n.name) }, modifier = Modifier.testTag("newVm")) { Text("New VM") }
+                    OutlinedButton(onClick = { guestRoute = com.lilayam.dellservertools.desktop.guests.GuestRoute.Restore(n.name) }, modifier = Modifier.testTag("restoreBackup")) { Text("Restore") }
+                }
                 OutlinedButton(onClick = onShell, modifier = Modifier.testTag("hostShell")) { Text("Host shell") }
             }
             Text(
@@ -287,6 +301,14 @@ fun ProxmoxScreen(services: Services, profile: ServerProfile, onBack: () -> Unit
                         Column(Modifier.padding(12.dp)) {
                             Text("${g.guestType?.label} ${g.vmid} ${g.name} on ${g.node}: ${g.status}")
                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                g.guestType?.let { type ->
+                                    OutlinedButton(
+                                        onClick = {
+                                            guestRoute = com.lilayam.dellservertools.desktop.guests.GuestRoute.Guest(g.node, type, g.vmid ?: 0, g.name.orEmpty())
+                                        },
+                                        modifier = Modifier.testTag("details:${g.vmid}"),
+                                    ) { Text("Details") }
+                                }
                                 if (g.isRunning) {
                                     GuestButton(g, "shutdown", controller)
                                     GuestButton(g, "reboot", controller)
