@@ -15,6 +15,10 @@ import org.json.JSONObject
  * "share" shares a file, "slow" works until it is stopped. [replies] overrides the next answers.
  */
 class FakeClaudeChats {
+    companion object {
+        val REACTIONS = listOf("👍", "❤️", "✅", "😂", "🙏", "🚀", "👎")
+    }
+
     class Refused(val status: Int, val code: String, message: String, val received: Long? = null) : Exception(message)
 
     data class Sent(val chat: String, val id: String, val text: String, val voice: Boolean, val files: List<String>)
@@ -30,6 +34,9 @@ class FakeClaudeChats {
 
     @Volatile
     var interrupts = 0
+
+    /** "seq emoji" (or "seq none") for each `chat/react` the agent accepted, in order. */
+    val reactions = CopyOnWriteArrayList<String>()
 
     /** Every permission mode the app asked for, in order. */
     val modes = CopyOnWriteArrayList<String>()
@@ -339,6 +346,40 @@ class FakeClaudeChats {
         } else {
             finish(c, if (c.permissionVoice) "<spoken>OK, I won't run it.</spoken>" else "OK, I won't run it.")
         }
+    }
+
+    /**
+     * `chat/react` like the agent 1.6.3+: only an assistant event, only the listed emoji (null removes); 👍/👎 on
+     * the latest reply of an idle chat with nothing said since goes to Claude as a reaction `user` message (a turn).
+     */
+    @Synchronized
+    fun react(req: JSONObject): JSONObject {
+        val c = chat(req.optString("chat"))
+        if (!req.has("emoji")) throw Refused(400, "bad_request", "emoji is required")
+        val emoji = if (req.isNull("emoji")) null else req.optString("emoji")
+        if (emoji != null && emoji !in REACTIONS) throw Refused(400, "bad_request", "emoji not allowed")
+        val target = req.opt("seq") as? Number ?: throw Refused(400, "bad_request", "seq must be a number")
+        val seq = target.toLong()
+        val reacted = c.events.firstOrNull { it.optLong("seq") == seq && it.optString("type") == "assistant" }
+            ?: throw Refused(404, "unknown_message", "seq isn't one of Claude's messages here")
+        val current = c.events.lastOrNull { it.optString("type") == "reaction" && it.optLong("target") == seq }
+            ?.let { if (it.isNull("emoji")) null else it.optString("emoji") }
+        if (current == emoji) return JSONObject().put("ok", true).put("answer", false).put("seq", JSONObject.NULL)
+        val lastAssistant = c.events.lastOrNull { it.optString("type") == "assistant" }?.optLong("seq")
+        val lastUser = c.events.lastOrNull { it.optString("type") == "user" }?.optLong("seq") ?: 0
+        val answer = emoji in listOf("👍", "👎") && seq == lastAssistant && seq > lastUser && !c.busy && c.queue.isEmpty()
+        reactions += "$seq ${emoji ?: "none"}"
+        val e = emit(c, "reaction", JSONObject().put("target", seq).put("emoji", emoji ?: JSONObject.NULL).put("answer", answer))
+        if (answer) {
+            val text = "[Reaction] $emoji on your message: \"${reacted.optString("text").take(200)}\""
+            val m = Sent(c.id, "reaction-" + newId(16), text, false, emptyList())
+            c.ids += m.id
+            sent += m
+            emit(c, "user", JSONObject().put("id", m.id).put("text", text).put("voice", false).put("files", JSONArray())
+                .put("reaction", true).put("emoji", emoji).put("target", seq))
+            turn(c, m)
+        }
+        return JSONObject().put("ok", true).put("answer", answer).put("seq", e.getLong("seq"))
     }
 
     /** `chat/permission_mode`: only the four modes; the switch shows as a `mode` event, like the agent. */

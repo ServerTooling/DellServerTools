@@ -819,6 +819,150 @@ class ChatTest(unittest.TestCase):
         code, _ = self.get(f"/api/v1/file?chat={cid}&file={f['fileId']}", headers={"Range": "bytes=99-"})
         self.assertEqual(416, code)
 
+    # ------------------------------------------------------------------ reactions
+
+    def react(self, cid, seq, emoji):
+        return self.post("/api/v1/chat/react", {"chat": cid, "seq": seq, "emoji": emoji})
+
+    def said(self):
+        """The text of the last message handed to Claude."""
+        return [e["data"] for e in fake_log() if e["kind"] == "stdin"
+                and e["data"]["type"] == "user"][-1]["message"]["content"][0]["text"]
+
+    def turn(self, cid, text, after=0):
+        """Sends text, waits for Claude's reply; returns (the reply's assistant event, last seq)."""
+        self.send(cid, text)
+        evs = self.events_until(cid, self.ended(), after=after)
+        return next(e for e in evs if e["type"] == "assistant"), evs[-1]["seq"]
+
+    def test_reactions_are_in_step_and_explained_to_claude(self):
+        import chat_runner
+        self.assertEqual(chat.REACTIONS, chat_runner.REACTIONS)
+        self.assertEqual(("👍", "❤️", "✅", "😂", "🙏", "🚀", "👎"), chat.REACTIONS)
+        self.assertIn("[Reaction]", chat_runner.SYSTEM_PROMPT)
+        self.assertIn("only that quoted message", chat_runner.SYSTEM_PROMPT)
+        self.assertIn("reactions", self.get("/api/v1/info")[1]["features"])
+
+    def test_thumbs_up_on_the_latest_message_answers_claude(self):
+        cid = self.start()
+        reply, last = self.turn(cid, "should I deploy?")
+        code, body = self.react(cid, reply["seq"], "👍")
+        self.assertEqual(200, code, body)
+        self.assertTrue(body["answer"])
+        evs = self.events_until(cid, self.ended(), after=last)
+        reaction = next(e for e in evs if e["type"] == "reaction")
+        self.assertEqual((reply["seq"], "👍", True), (reaction["target"], reaction["emoji"], reaction["answer"]))
+        user = next(e for e in evs if e["type"] == "user")
+        expected = '[Reaction] 👍 on your message: "You said: should I deploy?"'
+        self.assertEqual((expected, False, True, "👍", reply["seq"]),
+                         (user["text"], user["voice"], user["reaction"], user["emoji"], user["target"]))
+        self.assertLess(reaction["seq"], user["seq"])
+        self.assertEqual("[Typed mode", self.said()[:11])
+        self.assertTrue(self.said().endswith("\n\n" + expected))
+        self.assertTrue(next(e for e in evs if e["type"] == "turn_end")["ok"])
+        # The title stays the user's first words, not the reaction.
+        self.assertEqual("should I deploy?", self.summary(cid)["title"])
+
+    def test_other_reactions_wait_for_the_next_message(self):
+        cid = self.start()
+        reply, last = self.turn(cid, "hello")
+        code, body = self.react(cid, reply["seq"], "✅")
+        self.assertEqual(200, code, body)
+        self.assertFalse(body["answer"])
+        evs = self.events_until(cid, lambda e: any(x["type"] == "reaction" for x in e), after=last)
+        self.assertFalse(next(e for e in evs if e["type"] == "reaction")["answer"])
+        time.sleep(0.5)
+        code, body = self.get(f"/api/v1/chat/events?chat={cid}&after={evs[-1]['seq']}&wait=0")
+        self.assertEqual([], body["events"])  # no turn
+        self.assertFalse(body["chat"]["busy"])
+        sent = len([e for e in fake_log() if e["kind"] == "stdin"])
+        _, last = self.turn(cid, "next one", after=evs[-1]["seq"])
+        self.assertGreater(len([e for e in fake_log() if e["kind"] == "stdin"]), sent)
+        self.assertIn('\n\n[Reactions since your last turn: ✅ on "You said: hello"]\n\nnext one', self.said())
+        self.turn(cid, "and again", after=last)
+        self.assertNotIn("[Reactions", self.said())
+
+    def test_reactions_replace_and_remove(self):
+        cid = self.start()
+        reply, last = self.turn(cid, "hello")
+        for emoji in ("❤️", "😂"):
+            self.assertEqual(200, self.react(cid, reply["seq"], emoji)[0])
+        reply2, last = self.turn(cid, "more", after=last)
+        self.assertIn('[Reactions since your last turn: 😂 on "You said: hello"]', self.said())
+        self.assertNotIn("❤️", self.said())
+        self.assertEqual(200, self.react(cid, reply2["seq"], "🚀")[0])
+        code, body = self.react(cid, reply2["seq"], None)
+        self.assertEqual(200, code, body)
+        evs = self.events_until(cid, lambda e: sum(x["type"] == "reaction" for x in e) >= 2, after=last)
+        self.assertEqual([("🚀", reply2["seq"]), (None, reply2["seq"])],
+                         [(e["emoji"], e["target"]) for e in evs if e["type"] == "reaction"])
+        self.turn(cid, "last", after=last)
+        self.assertNotIn("[Reactions", self.said())
+
+    def test_pending_reactions_survive_the_runner_sleeping(self):
+        cid = self.start()
+        reply, last = self.turn(cid, "hello")
+        self.assertEqual(200, self.react(cid, reply["seq"], "🙏")[0])
+        self.assertEqual(200, self.post("/api/v1/chat/stop", {"chat": cid})[0])
+        deadline = time.time() + 10
+        while chat.runner_state(chat.chat_dir(cid))["running"] and time.time() < deadline:
+            time.sleep(0.1)
+        self.turn(cid, "back", after=last)
+        self.assertIn('[Reactions since your last turn: 🙏 on "You said: hello"]', self.said())
+
+    def test_thumbs_up_on_an_older_message_is_silent(self):
+        cid = self.start()
+        first, last = self.turn(cid, "one")
+        _, last = self.turn(cid, "two", after=last)
+        code, body = self.react(cid, first["seq"], "👍")
+        self.assertEqual(200, code, body)
+        self.assertFalse(body["answer"])
+        time.sleep(0.5)
+        code, body = self.get(f"/api/v1/chat/events?chat={cid}&after={last}&wait=0")
+        self.assertEqual(["reaction"], [e["type"] for e in body["events"]])
+        self.turn(cid, "three", after=last)
+        self.assertIn('[Reactions since your last turn: 👍 on "You said: one"]', self.said())
+
+    def test_thumbs_up_while_claude_works_is_silent(self):
+        cid = self.start()
+        reply, last = self.turn(cid, "hello")
+        self.send(cid, "slow please")
+        code, body = self.react(cid, reply["seq"], "👍")
+        self.assertEqual(200, code, body)
+        self.assertFalse(body["answer"])
+        self.events_until(cid, self.ended(), after=last)
+
+    def test_reaction_quotes_and_history_leave_out_the_reactions_line(self):
+        import chat_runner
+        self.assertEqual("Yes. Shall I go on?", chat_runner.quote("<spoken>Yes.</spoken>\n Shall I  go on?", 200))
+        self.assertEqual("abcd…", chat_runner.quote("abcdefgh", 5))
+        f = TMP / "transcript.jsonl"
+        f.write_text(json.dumps({"type": "user", "uuid": "u1", "timestamp": "2026-01-01T00:00:00Z", "message": {
+            "role": "user", "content": chat_runner.TYPED_LINE + '\n\n[Reactions since your last turn: ✅ on "x"]'
+                                       "\n\nnext one"}}) + "\n")
+        evs = chat_runner.transcript_history(f)
+        self.assertEqual(["next one"], [e["text"] for e in evs if e["type"] == "user"])
+
+    def test_bad_reactions_are_refused(self):
+        cid = self.start()
+        reply, last = self.turn(cid, "hello")
+        user_seq = next(e for e in self.events_until(cid, self.ended()) if e["type"] == "user")["seq"]
+        for body, status, code in [
+                ({"chat": cid, "seq": reply["seq"], "emoji": "🤡"}, 400, "bad_request"),
+                ({"chat": cid, "seq": reply["seq"], "emoji": "👍👍"}, 400, "bad_request"),
+                ({"chat": cid, "seq": reply["seq"]}, 400, "bad_request"),
+                ({"chat": cid, "seq": "1", "emoji": "👍"}, 400, "bad_request"),
+                ({"chat": cid, "seq": True, "emoji": "👍"}, 400, "bad_request"),
+                ({"chat": cid, "seq": user_seq, "emoji": "👍"}, 404, "unknown_message"),
+                ({"chat": cid, "seq": 9999, "emoji": "👍"}, 404, "unknown_message"),
+                ({"chat": "0" * 16, "seq": reply["seq"], "emoji": "👍"}, 404, "unknown_chat")]:
+            got, resp = self.post("/api/v1/chat/react", body)
+            self.assertEqual((status, code), (got, resp.get("code")), body)
+        code, _ = self.agent.request("POST", "/api/v1/chat/react", {"chat": cid, "seq": reply["seq"], "emoji": "👍"})
+        self.assertEqual(401, code)
+        code, body = self.get(f"/api/v1/chat/events?chat={cid}&after={last}&wait=0")
+        self.assertEqual([], body["events"])
+
     # ------------------------------------------------------------------ security
 
     def test_chat_endpoints_need_a_signature(self):
