@@ -266,6 +266,14 @@ fun ProxmoxScreen(services: Services, profile: ServerProfile, onBack: () -> Unit
         val controller = remember { ProxmoxController(scope, services.trust) }
         val state by controller.state.collectAsState()
         LaunchedEffect(Unit) { controller.connect(profile, secret) }
+        val tools = com.lilayam.dellservertools.desktop.node.rememberToolStack()
+        val workbench = remember {
+            com.lilayam.dellservertools.desktop.node.NodeWorkbench(scope, { controller.connectedClient }, { controller.state.value.resources }, controller::refresh)
+        }
+        if (tools.current != null) {
+            com.lilayam.dellservertools.desktop.node.NodeToolsHost(workbench, tools, onSshCommand = { onShell() })
+            return@SecretGate
+        }
         Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(onClick = onBack, modifier = Modifier.testTag("back")) { Text("Back") }
@@ -278,6 +286,7 @@ fun ProxmoxScreen(services: Services, profile: ServerProfile, onBack: () -> Unit
             )
             state.error?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.testTag("pveError")) }
             state.message?.let { Text(it, modifier = Modifier.testTag("pveMessage")) }
+            if (state.version != null) com.lilayam.dellservertools.desktop.node.NodeToolsBar(tools, state.nodes.map { it.name })
             LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 items(state.nodes, key = { it.id }) { n ->
                     Card(Modifier.fillMaxWidth().testTag("node:${n.name}")) { Text("Node ${n.name} (${n.status})", Modifier.padding(12.dp)) }
@@ -287,6 +296,7 @@ fun ProxmoxScreen(services: Services, profile: ServerProfile, onBack: () -> Unit
                         Column(Modifier.padding(12.dp)) {
                             Text("${g.guestType?.label} ${g.vmid} ${g.name} on ${g.node}: ${g.status}")
                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                com.lilayam.dellservertools.desktop.node.GuestToolButtons(g, tools)
                                 if (g.isRunning) {
                                     GuestButton(g, "shutdown", controller)
                                     GuestButton(g, "reboot", controller)
