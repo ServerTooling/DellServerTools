@@ -1,0 +1,33 @@
+# CLAUDE.md (windows/)
+
+Windows desktop app: Kotlin + Compose Desktop (JVM), packaged with `compose.desktop` nativeDistributions. Read the
+root `CLAUDE.md` first; its rules (no real IPs/secrets, `192.0.2.x`, legacy iDRAC algorithms only for iDRAC
+connections, tests for every behavior, no new dependencies without justification) apply here.
+
+- Build/test from `windows/`: `./gradlew test`, `./gradlew run`, `./gradlew packageMsi` (Windows only).
+- `core/` is shared with Android by source directory, not copied: never edit core for desktop needs; work around it
+  in `desktop/`. Do not add Android-only code to core. Exclude `core/update/` (see build file).
+- `desktop/` holds controllers (`TerminalController`, `ProxmoxController`, ... plain classes on a `CoroutineScope`,
+  testable without UI) and Compose screens. Screens hold wiring only; give widgets a `testTag`.
+- Controllers' scopes must use real threads (`rememberControllerScope`), never `rememberCoroutineScope`, or Compose
+  UI tests never go idle.
+- Secrets: `SecretStore` + `SecretProtector` (DPAPI on Windows). Never plaintext, never logged.
+- Tests run headless on Linux: JUnit 5 with kotlin.test, Compose UI via `runComposeUiTest`, fakes from the Android
+  tree (copied by `syncSharedTests`). Never hit a live server.
+- Release stream: tag prefix `windows-v*` with `--latest=false`; only the Android workflow may mark "latest".
+
+## Parity checklist (Android screen -> desktop)
+
+| Android | Desktop |
+|---|---|
+| HomeScreen (profiles list/add/edit/delete) | done (`ProfilesScreen`, `ProfileEditScreen`) |
+| TerminalScreen + quick commands | done (`TerminalScreen`); paste-script/upload and on-screen key bar missing |
+| IdracScreenScreen (console preview) | done (`IdracPreviewScreen`); auto-refresh missing |
+| JNLP import | missing |
+| ProxmoxScreens / ProxmoxViewModel | partial: login, TLS pinning, nodes/guests, start/shutdown/reboot/stop |
+| GuestActions, Create CT/VM, Edit guest, VmHardwareSections, Clone, Restore, Backup jobs, Firewall, Graphs, Node disks/system, Permissions, Storage | missing (core builders already compile in this module) |
+| ProxmoxShellScreen / GuestShell, VncScreen | missing (core/vnc and core/proxmox TermProxy/VncProxy are shared) |
+| ClaudeHostScreen / chat | missing (core/claude compiles here; CLAUDE_DEVICE secret kind exists; no permission/model/effort controls) |
+| RunnersScreen | missing (core `RunnersClient` compiles here) |
+| WebScreen | missing (plan: open the default browser) |
+| Updater (UpdateViewModel) | missing (plan: only `windows-v*` releases, never releases/latest) |

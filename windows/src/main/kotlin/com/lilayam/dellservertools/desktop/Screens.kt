@@ -1,0 +1,301 @@
+package com.lilayam.dellservertools.desktop
+
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.toComposeImageBitmap
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.dp
+import com.lilayam.dellservertools.core.ServerProfile
+import com.lilayam.dellservertools.core.ServerType
+import org.jetbrains.skia.Image as SkiaImage
+
+private val editableTypes = listOf(ServerType.IDRAC6, ServerType.PROXMOX)
+
+@Composable
+fun ProfilesScreen(
+    services: Services,
+    onAdd: () -> Unit,
+    onEdit: (String) -> Unit,
+    onOpen: (ServerProfile) -> Unit,
+    onPreview: (String) -> Unit,
+) {
+    val profiles by services.profiles.collectAsState()
+    Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text("Servers", style = MaterialTheme.typography.headlineSmall)
+            Button(onClick = onAdd, modifier = Modifier.testTag("addServer")) { Text("Add server") }
+        }
+        if (profiles.isEmpty()) Text("No servers yet. Add an iDRAC6 or a Proxmox VE host.", modifier = Modifier.testTag("emptyHint"))
+        LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            items(profiles, key = { it.id }) { p ->
+                Card(Modifier.fillMaxWidth().testTag("server:${p.displayName}")) {
+                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(p.displayName, style = MaterialTheme.typography.titleMedium)
+                        Text("${p.type.label} - ${p.host}:${p.port}")
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            if (p.type != ServerType.LINUX_CLAUDE) {
+                                Button(onClick = { onOpen(p) }, modifier = Modifier.testTag("open:${p.displayName}")) {
+                                    Text(if (p.type == ServerType.PROXMOX) "Open" else "Terminal")
+                                }
+                            }
+                            if (p.type == ServerType.IDRAC6) {
+                                OutlinedButton(onClick = { onPreview(p.id) }, modifier = Modifier.testTag("preview:${p.displayName}")) {
+                                    Text("Screen preview")
+                                }
+                            }
+                            OutlinedButton(onClick = { onEdit(p.id) }, modifier = Modifier.testTag("edit:${p.displayName}")) { Text("Edit") }
+                            TextButton(onClick = { services.delete(p.id) }, modifier = Modifier.testTag("delete:${p.displayName}")) {
+                                Text("Delete")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun ProfileEditScreen(services: Services, profileId: String?, onDone: () -> Unit) {
+    val existing = remember(profileId) { profileId?.let(services::profile) }
+    var type by remember { mutableStateOf(existing?.type ?: ServerType.IDRAC6) }
+    var name by remember { mutableStateOf(existing?.name.orEmpty()) }
+    var host by remember { mutableStateOf(existing?.host.orEmpty()) }
+    var username by remember { mutableStateOf(existing?.username ?: "root") }
+    var port by remember { mutableStateOf((existing?.port ?: ServerProfile.defaultPort(type)).toString()) }
+    var sshPort by remember { mutableStateOf((existing?.sshPort ?: 22).toString()) }
+    var webPort by remember { mutableStateOf((existing?.webPort ?: 443).toString()) }
+    var realm by remember { mutableStateOf(existing?.realm ?: "pam") }
+    var tokenId by remember { mutableStateOf(existing?.apiTokenId.orEmpty()) }
+    var secret by remember { mutableStateOf("") }
+    var remember by remember { mutableStateOf(existing?.rememberPassword ?: false) }
+    val valid = host.isNotBlank() && username.isNotBlank() && port.toIntOrNull() != null
+
+    Column(Modifier.fillMaxSize().padding(16.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(if (existing == null) "Add server" else "Edit server", style = MaterialTheme.typography.headlineSmall)
+        if (existing == null) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                editableTypes.forEach { t ->
+                    FilterChip(
+                        selected = type == t,
+                        onClick = {
+                            type = t
+                            port = ServerProfile.defaultPort(t).toString()
+                        },
+                        label = { Text(t.label) },
+                        modifier = Modifier.testTag("type:${t.name}"),
+                    )
+                }
+            }
+        }
+        Field("Name", name, { name = it }, "name")
+        Field("Host or IP", host, { host = it }, "host")
+        Field("Username", username, { username = it }, "username")
+        Field(if (type == ServerType.IDRAC6) "SSH port" else "API / web port", port, { port = it }, "port")
+        if (type == ServerType.IDRAC6) Field("Web (HTTPS) port, for the screen preview", webPort, { webPort = it }, "webPort")
+        if (type == ServerType.PROXMOX) {
+            Field("SSH port (shell)", sshPort, { sshPort = it }, "sshPort")
+            Field("Realm (pam or pve)", realm, { realm = it }, "realm")
+            Field("API token ID (optional, user@realm!name)", tokenId, { tokenId = it }, "tokenId")
+        }
+        OutlinedTextField(
+            value = secret,
+            onValueChange = { secret = it },
+            label = { Text(if (type == ServerType.PROXMOX && tokenId.isNotBlank()) "API token secret" else "Password") },
+            visualTransformation = PasswordVisualTransformation(),
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth().testTag("field:secret"),
+        )
+        Row {
+            Checkbox(checked = remember, onCheckedChange = { remember = it }, modifier = Modifier.testTag("rememberPassword"))
+            Text("Remember (encrypted with Windows DPAPI)", modifier = Modifier.padding(top = 12.dp))
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(
+                enabled = valid,
+                modifier = Modifier.testTag("saveServer"),
+                onClick = {
+                    val base = existing ?: ServerProfile(type = type, name = name, host = host, username = username)
+                    services.save(
+                        base.copy(
+                            name = name.trim(),
+                            host = host.trim(),
+                            username = username.trim(),
+                            port = port.toInt(),
+                            sshPort = sshPort.toIntOrNull() ?: 22,
+                            webPort = webPort.toIntOrNull() ?: 443,
+                            realm = realm.ifBlank { "pam" },
+                            apiTokenId = tokenId.trim(),
+                            rememberPassword = remember,
+                        ),
+                        secret,
+                    )
+                    onDone()
+                },
+            ) { Text("Save") }
+            OutlinedButton(onClick = onDone, modifier = Modifier.testTag("cancelEdit")) { Text("Cancel") }
+        }
+    }
+}
+
+@Composable
+private fun Field(label: String, value: String, onChange: (String) -> Unit, tag: String) {
+    OutlinedTextField(value, onChange, label = { Text(label) }, singleLine = true, modifier = Modifier.fillMaxWidth().testTag("field:$tag"))
+}
+
+/** Supplies the stored secret, or asks for it, then shows [content]. */
+@Composable
+fun SecretGate(services: Services, profile: ServerProfile, onBack: () -> Unit, content: @Composable (String) -> Unit) {
+    var secret by remember(profile.id) { mutableStateOf(services.storedSecret(profile)) }
+    val current = secret
+    if (current != null) {
+        content(current)
+        return
+    }
+    var typed by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onBack,
+        title = { Text("Password for ${profile.displayName}") },
+        text = {
+            OutlinedTextField(
+                typed, { typed = it },
+                visualTransformation = PasswordVisualTransformation(),
+                singleLine = true,
+                modifier = Modifier.testTag("gatePassword"),
+            )
+        },
+        confirmButton = { TextButton(onClick = { secret = typed }, modifier = Modifier.testTag("gateOk")) { Text("Connect") } },
+        dismissButton = { TextButton(onClick = onBack) { Text("Cancel") } },
+    )
+}
+
+@Composable
+fun FingerprintDialog(what: String, prompt: FingerprintPrompt, onTrust: () -> Unit, onReject: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onReject,
+        title = { Text(if (prompt.changed) "$what CHANGED" else "Trust this $what?") },
+        text = { Text("SHA-256 fingerprint:\n${prompt.fingerprint}", modifier = Modifier.testTag("fingerprintText")) },
+        confirmButton = { TextButton(onClick = onTrust, modifier = Modifier.testTag("trustOk")) { Text("Trust") } },
+        dismissButton = { TextButton(onClick = onReject, modifier = Modifier.testTag("trustCancel")) { Text("Cancel") } },
+    )
+}
+
+@Composable
+fun IdracPreviewScreen(services: Services, profile: ServerProfile, onBack: () -> Unit) {
+    SecretGate(services, profile, onBack) { password ->
+        val scope = rememberControllerScope()
+        val controller = remember { IdracPreviewController(scope, services.trust) }
+        val state by controller.state.collectAsState()
+        LaunchedEffect(Unit) { controller.refresh(profile, password) }
+        Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = onBack, modifier = Modifier.testTag("back")) { Text("Back") }
+                Button(onClick = { controller.refresh(profile, password) }, enabled = !state.loading, modifier = Modifier.testTag("refreshPreview")) {
+                    Text(if (state.loading) "Loading..." else "Refresh")
+                }
+            }
+            state.error?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.testTag("previewError")) }
+            state.image?.let { bytes ->
+                val bitmap = remember(bytes) { SkiaImage.makeFromEncoded(bytes).toComposeImageBitmap() }
+                Image(bitmap, "Server screen", Modifier.fillMaxWidth().testTag("previewImage"))
+            }
+            state.certPrompt?.let {
+                FingerprintDialog("iDRAC certificate", it, { controller.trustCertificate(profile, password) }, controller::rejectCertificate)
+            }
+        }
+    }
+}
+
+@Composable
+fun ProxmoxScreen(services: Services, profile: ServerProfile, onBack: () -> Unit, onShell: () -> Unit) {
+    SecretGate(services, profile, onBack) { secret ->
+        val scope = rememberControllerScope()
+        val controller = remember { ProxmoxController(scope, services.trust) }
+        val state by controller.state.collectAsState()
+        LaunchedEffect(Unit) { controller.connect(profile, secret) }
+        Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = onBack, modifier = Modifier.testTag("back")) { Text("Back") }
+                OutlinedButton(onClick = controller::refresh, modifier = Modifier.testTag("refreshProxmox")) { Text("Refresh") }
+                OutlinedButton(onClick = onShell, modifier = Modifier.testTag("hostShell")) { Text("Host shell") }
+            }
+            Text(
+                state.version?.let { "Proxmox VE $it" } ?: if (state.loading) "Connecting..." else "Not connected",
+                modifier = Modifier.testTag("pveVersion"),
+            )
+            state.error?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.testTag("pveError")) }
+            state.message?.let { Text(it, modifier = Modifier.testTag("pveMessage")) }
+            LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                items(state.nodes, key = { it.id }) { n ->
+                    Card(Modifier.fillMaxWidth().testTag("node:${n.name}")) { Text("Node ${n.name} (${n.status})", Modifier.padding(12.dp)) }
+                }
+                items(state.guests, key = { it.id }) { g ->
+                    Card(Modifier.fillMaxWidth().testTag("guest:${g.vmid}")) {
+                        Column(Modifier.padding(12.dp)) {
+                            Text("${g.guestType?.label} ${g.vmid} ${g.name} on ${g.node}: ${g.status}")
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                if (g.isRunning) {
+                                    GuestButton(g, "shutdown", controller)
+                                    GuestButton(g, "reboot", controller)
+                                    GuestButton(g, "stop", controller)
+                                } else {
+                                    GuestButton(g, "start", controller)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            state.certPrompt?.let {
+                FingerprintDialog("Proxmox certificate", it, { controller.trustCertificate(profile, secret) }, controller::rejectCertificate)
+            }
+        }
+    }
+}
+
+@Composable
+private fun GuestButton(guest: com.lilayam.dellservertools.core.proxmox.ClusterResource, action: String, controller: ProxmoxController) {
+    OutlinedButton(onClick = { controller.guestAction(guest, action) }, modifier = Modifier.testTag("$action:${guest.vmid}")) {
+        Text(action.replaceFirstChar(Char::uppercase))
+    }
+}
+
+/**
+ * A scope on real background threads for a screen's controller. Not rememberCoroutineScope: the terminal's refresh
+ * loop would otherwise run on the UI clock, which in UI tests never goes idle.
+ */
+@Composable
+fun rememberControllerScope(): kotlinx.coroutines.CoroutineScope {
+    val scope = remember { kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Default) }
+    androidx.compose.runtime.DisposableEffect(scope) { onDispose { scope.coroutineContext[kotlinx.coroutines.Job]?.cancel() } }
+    return scope
+}

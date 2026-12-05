@@ -1,0 +1,54 @@
+package com.lilayam.dellservertools.desktop
+
+import com.lilayam.dellservertools.core.ServerProfile
+import com.lilayam.dellservertools.desktop.storage.ProfileStore
+import com.lilayam.dellservertools.desktop.storage.SecretKind
+import com.lilayam.dellservertools.desktop.storage.SecretStore
+import com.lilayam.dellservertools.desktop.storage.TrustStore
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+
+/** The app's persistence in one place; the UI holds no business logic. */
+class Services(
+    private val profileStore: ProfileStore,
+    val secrets: SecretStore,
+    val trust: TrustStore,
+) {
+    private val _profiles = MutableStateFlow(profileStore.load())
+    val profiles: StateFlow<List<ServerProfile>> = _profiles.asStateFlow()
+
+    fun profile(id: String): ServerProfile? = _profiles.value.firstOrNull { it.id == id }
+
+    /** Adds or replaces [profile]. The password (or Proxmox API token secret) is kept only when the profile remembers it. */
+    fun save(profile: ServerProfile, secret: String?) {
+        val list = _profiles.value
+        _profiles.value = if (list.any { it.id == profile.id }) list.map { if (it.id == profile.id) profile else it } else list + profile
+        profileStore.save(_profiles.value)
+        val kind = secretKind(profile)
+        if (profile.rememberPassword) {
+            // A blank field on edit keeps the stored secret.
+            if (!secret.isNullOrEmpty()) secrets.save(profile.id, kind, secret)
+        } else {
+            secrets.save(profile.id, kind, null)
+        }
+    }
+
+    fun delete(id: String) {
+        _profiles.value = _profiles.value.filterNot { it.id == id }
+        profileStore.save(_profiles.value)
+        secrets.deleteAll(id)
+    }
+
+    fun storedSecret(profile: ServerProfile): String? = secrets.load(profile.id, secretKind(profile))
+
+    companion object {
+        fun secretKind(profile: ServerProfile) = if (profile.usesApiToken) SecretKind.API_TOKEN else SecretKind.PASSWORD
+
+        fun open(dir: java.io.File) = Services(
+            ProfileStore(java.io.File(dir, "profiles.json")),
+            SecretStore.forCurrentOs(dir),
+            TrustStore(java.io.File(dir, "trust.json")),
+        )
+    }
+}
