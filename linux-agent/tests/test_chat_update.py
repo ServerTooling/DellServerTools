@@ -186,7 +186,9 @@ class StaleRunnerTest(unittest.TestCase):
         d, old_pid = self.run_old(cid, old_code(legacy=True), {**server.ENV, "FAKE_CLAUDE_BG_SECONDS": "2"})
         self.direct(d, "run it in the background")
         self.wait_events(cid, lambda evs: len(self.ends(evs)) == 1)
-        self.assertEqual((True, 1), chat._log_quiet(d))
+        # The helper's `background` event can land just before or just after the turn_end (the fake starts it on
+        # its own thread), and a fresh one counts as "maybe in a turn": only the task count is certain here.
+        self.assertEqual(1, chat._log_quiet(d)[1])
         self.assertFalse(chat.refresh_runner(d, server.ENV))
         self.assertEqual(old_pid, chat.runner_info(d)["pid"])
         evs = self.wait_events(cid, lambda evs: self.updated(evs))
