@@ -424,7 +424,7 @@ Every event has `seq`, `t` (Unix time, fractional) and `type`:
 | `permission` | `id`, `tool`, `summary`, `detail` | Claude asks to use a tool; answer with `chat/permission` |
 | `permission_answer` | `id`, `allow`, `auto`? | answered (`auto`: denied because the turn was stopped) |
 | `file` | `fileId`, `name`, `size`, `mime`, `caption` | Claude shared a file; download with `GET /api/v1/file` |
-| `turn_end` | `ok`, `interrupted`, `error`?, `woke`? | Claude finished (or was stopped, or failed). `woke: true` (1.6.4+): a turn Claude started by itself when a background task finished; it answers no `user` message |
+| `turn_end` | `ok`, `interrupted`, `error`?, `woke`?, `folded`? | Claude finished (or was stopped, or failed). There is one per `user` event, so counting them tells whether Claude is still working. `woke: true` (1.6.4+): a turn Claude started by itself (a background task finished, a helper agent handed back its report); it answers no `user` message. `folded: true` (agents after 1.6.8): this message was taken into the turn that just ended (a message sent while Claude works can be answered in the running turn) or dropped when that turn was stopped; it has no reply of its own, so show nothing for it (`ok: true`) |
 | `background` | `count`, `tasks` [description] | (1.6.4+) the background agents/commands Claude has running changed; `tasks` lists the top-level ones |
 | `status` | `state`: `ready`, `starting`, `idle`, `asleep`, `stopped`, `updated`; `version`?, `from`? | the runner or Claude started or stopped. `updated` (agents after 1.6.5): the agent restarted this chat's runner on its new code (`version`; `from`: the version it ran, when that runner said) |
 | `reaction` | `target`, `emoji`, `answer` | (1.6.3+) the user reacted to the assistant event `target` (its `seq`) with `emoji`, replacing any reaction before; `emoji: null` removed it. `answer`: it was handed to Claude as a turn (a `user` event with `reaction: true` follows) |
@@ -442,18 +442,20 @@ Compaction (feature `auto_compact`): every turn re-reads the whole conversation,
 takes a minute before its first word, long before Claude Code compacts by itself (near the full context window).
 The runner therefore notes, after each turn, how many tokens Claude read in the turn's last API call (input plus
 cache read plus cache creation). Past `CHAT_COMPACT_TOKENS` (default 60000; `0` turns it off) and once the chat has
-been quiet for `CHAT_COMPACT_IDLE_SECONDS` (default 15) with no turn running, nothing queued, no open permission
+been quiet for `CHAT_COMPACT_IDLE_SECONDS` (default 90: voice chats have long pauses) with no turn running, nothing queued, no open permission
 question and no background agents or commands (those would die if Claude had to restart), it sends Claude
 `/compact`, asking it to keep decisions, open branches/PRs, the user's rules and running or queued work. That logs
 `compact` `running`, then `done` (or `failed`). The compaction answers no message: it has **no `turn_end`**, its
-summary isn't shown, and the chat is `busy` while it runs. Messages sent meanwhile are queued and answered after it,
-each with its own `turn_end`. After a compaction, or a failed one, the conversation has to grow by half the threshold
+summary isn't shown, and the chat is `busy` while it runs. Messages sent meanwhile wait in the agent and go to Claude
+as soon as it is done, each with its own `turn_end`. After a compaction, or a failed one, the conversation has to grow by half the threshold
 before the next.
 
 ### `POST /api/v1/chat/interrupt`, `/stop`, `/delete`
 
 `{"chat": "<id>"}`. `interrupt` stops the current turn (and queued messages; open permission questions are
-denied); Claude keeps the conversation. `stop` ends the runner (the next message starts it again). `delete`
+denied); Claude keeps the conversation. Background agents and commands keep running (agents after 1.6.8) and report
+in a `woke` turn when done; a turn Claude doesn't stop within a few seconds is ended by restarting Claude, unless
+background work is running, which would die with it: then the turn is just marked ended (`interrupted`). `stop` ends the runner (the next message starts it again). `delete`
 removes the chat and its files from the PC. **200** `{"ok": true}`.
 
 ### `POST /api/v1/chat/react` (1.6.3+, feature `reactions`)

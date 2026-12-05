@@ -13,6 +13,9 @@ What it does with a user message (the text after the agent's mode line):
   * "crash"       exits in the middle of the turn;
   * "background"  starts a background task and ends the turn; ~1 s later (FAKE_CLAUDE_BG_SECONDS) the task finishes
                   and Claude starts a turn by itself to report it, as Claude Code does for a task notification;
+  * "handback"    the same with a subagent that hands its report back: that turn's origin is {"kind": "peer", …};
+  * "fold"        works ~1.5 s (FAKE_CLAUDE_FOLD_SECONDS) and takes in every message that arrived meanwhile, answering
+                  them all in one turn with one result, as Claude Code does with a message sent mid-turn;
   * otherwise: in voice mode "<spoken>Yes, I can hear you.</spoken> You said: …", typed "You said: …".
 A message that is only "/compact [instructions]" (no mode line) compacts like Claude Code 2.1 over stream-json:
 system status "compacting", status with compact_result, init, compact_boundary {pre_tokens, post_tokens}, the
@@ -22,7 +25,12 @@ boundary instead).
 Usage: every turn grows the conversation by FAKE_CLAUDE_TURN_TOKENS (default 1000) from FAKE_CLAUDE_BASE_TOKENS
 (default 3000), reported like Claude Code: each assistant message's usage is that API call's, the result's usage adds
 up the turn's calls and lists the last one in `iterations`.
-Every argv and stdin message goes to FAKE_CLAUDE_LOG (JSON lines), when set.
+Like Claude Code 2.1, each result lists the `uuid`s of the user messages its turn took in (`user_message_uuids`;
+FAKE_CLAUDE_NO_UUIDS: left out, as older versions do), and with CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS it says
+system/session_state_changed "running" and "idle" (idle only once nothing is queued and no background task runs).
+An interrupt control_request stops the turn (FAKE_CLAUDE_IGNORE_INTERRUPT: it doesn't), kills background tasks unless
+it has `spare_background_tasks`, and drops queued messages with `cancel_queued`.
+Every argv and stdin message goes to FAKE_CLAUDE_LOG (JSON lines, with the time), when set.
 """
 import json
 import os
@@ -40,7 +48,7 @@ interrupt = threading.Event()
 def log(kind, data):
     if LOG:
         with open(LOG, "a") as f:
-            f.write(json.dumps({"kind": kind, "data": data, "pid": os.getpid()}) + "\n")
+            f.write(json.dumps({"kind": kind, "data": data, "pid": os.getpid(), "t": time.time()}) + "\n")
 
 
 def emit(obj):
@@ -130,9 +138,24 @@ def tool_use(name, inp, sid, result="ok", error=False):
                                                     "is_error": error}]}})
 
 
+NO_UUIDS = bool(os.environ.get("FAKE_CLAUDE_NO_UUIDS"))
+STATE_EVENTS = bool(os.environ.get("CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS"))
+taken = []        # uuids of the user messages the turn running now took in
+bg_tasks = {}     # task_id -> task, while running
+state = {"now": "idle"}
+
+
+def say_state(new, sid):
+    if STATE_EVENTS and state["now"] != new:
+        state["now"] = new
+        emit({"type": "system", "subtype": "session_state_changed", "state": new, "session_id": sid})
+
+
 def result(sid, ok=True, text="", **extra):
+    uuids = {} if NO_UUIDS or not taken else {"user_message_uuid": taken[0], "user_message_uuids": list(taken)}
     emit({"type": "result", "subtype": "success" if ok else "error_during_execution", "is_error": not ok,
-          "result": text, "session_id": sid, "usage": turn_usage(), **extra})
+          "result": text, "session_id": sid, "usage": turn_usage(), **uuids, **extra})
+    taken.clear()
     context["tokens"] += TURN_TOKENS
 
 
@@ -161,24 +184,49 @@ def compact(sid):
     context["tokens"], context["calls"] = BASE_TOKENS + post, []
 
 
-def start_background(sid, voice):
+def start_background(sid, voice, handback=False):
     """Starts a background task inside the turn, as Claude does: it is running before the turn's result."""
     task = {"task_id": "a" + uuid.uuid4().hex[:16], "task_type": "local_agent", "description": "Run the tests"}
-    emit({"type": "system", "subtype": "background_tasks_changed", "tasks": [task], "session_id": sid})
-    threading.Thread(target=background_job, args=(sid, voice, task), daemon=True).start()
+    bg_tasks[task["task_id"]] = task
+    emit({"type": "system", "subtype": "background_tasks_changed", "tasks": list(bg_tasks.values()), "session_id": sid})
+    threading.Thread(target=background_job, args=(sid, voice, task, handback), daemon=True).start()
 
 
-def background_job(sid, voice, task):
+def kill_background(sid):
+    """A plain interrupt ends background tasks with the turn, as Claude Code does."""
+    if bg_tasks:
+        for tid in list(bg_tasks):
+            emit({"type": "system", "subtype": "task_notification", "task_id": tid, "status": "stopped",
+                  "session_id": sid})
+        bg_tasks.clear()
+        emit({"type": "system", "subtype": "background_tasks_changed", "tasks": [], "session_id": sid})
+
+
+def background_job(sid, voice, task, handback):
     """A background task: done after a while, then the turn Claude starts by itself to give its result."""
     time.sleep(float(os.environ.get("FAKE_CLAUDE_BG_SECONDS", "1")))
-    emit({"type": "system", "subtype": "task_notification", "task_id": task["task_id"], "status": "completed",
-          "summary": "All tests pass.", "session_id": sid})
-    emit({"type": "system", "subtype": "background_tasks_changed", "tasks": [], "session_id": sid})
     with turn_lock:
+        if bg_tasks.pop(task["task_id"], None) is None:
+            return  # killed
+        emit({"type": "system", "subtype": "task_notification", "task_id": task["task_id"], "status": "completed",
+              "summary": "All tests pass.", "session_id": sid})
+        emit({"type": "system", "subtype": "background_tasks_changed", "tasks": list(bg_tasks.values()),
+              "session_id": sid})
+        say_state("running", sid)
         emit({"type": "system", "subtype": "init", "session_id": sid, "cwd": os.getcwd(), "tools": []})
         say = "The tests finished: all pass."
         reply_text(f"<spoken>{say}</spoken>" if voice else say, sid)
-        result(sid, True, say, origin={"kind": "task-notification", "producer": "session-task"})
+        if handback:  # a subagent's report, as Claude Code delivers it
+            origin = {"kind": "peer", "from": task["task_id"], "senderTaskId": task["task_id"],
+                      "body": "[Subagent hand-back] The text below is the final report of a subagent.\n  All pass."}
+        else:
+            origin = {"kind": "task-notification", "producer": "session-task"}
+        result(sid, True, say, origin=origin)
+        if not bg_tasks and not pending_input():
+            say_state("idle", sid)
+
+
+pending_input = lambda: False  # main() points this at its input queue
 
 
 turn_lock = threading.Lock()
@@ -208,7 +256,13 @@ def main():
             if msg.get("type") == "control_request":
                 sub = msg["request"].get("subtype")
                 if sub == "interrupt":
-                    interrupt.set()
+                    if not os.environ.get("FAKE_CLAUDE_IGNORE_INTERRUPT"):
+                        interrupt.set()
+                    if not msg["request"].get("spare_background_tasks"):
+                        kill_background(sid)
+                    if msg["request"].get("cancel_queued"):
+                        with cv:
+                            queue[:] = [m for m in queue if m is None]
                 if sub == "set_permission_mode":
                     if os.environ.get("FAKE_CLAUDE_NO_MODE_CONTROL"):
                         emit({"type": "control_response", "response": {
@@ -230,11 +284,15 @@ def main():
             queue.append(None)
             cv.notify()
 
+    global pending_input
+    pending_input = lambda: any(m is not None for m in queue)
     threading.Thread(target=read_stdin, daemon=True).start()
     first = True
     held = False
     while True:
         if held:  # the last turn is over
+            if not bg_tasks and not pending_input():
+                say_state("idle", sid)
             turn_lock.release()
             held = False
         with cv:
@@ -245,6 +303,9 @@ def main():
             return 0
         turn_lock.acquire()  # one turn at a time, like Claude Code: a background task's turn waits for this one
         held = True
+        say_state("running", sid)
+        if msg.get("uuid"):
+            taken.append(msg["uuid"])
         if first:
             emit({"type": "system", "subtype": "init", "session_id": sid, "cwd": os.getcwd(), "tools": [],
                   "permissionMode": mode})
@@ -293,11 +354,26 @@ def main():
             else:
                 reply_text("Done slowly.", sid)
                 result(sid, True, "Done slowly.")
-        elif "background" in said_first.lower():
+        elif "background" in said_first.lower() or "handback" in said_first.lower():
             say = "I started the tests in the background."
             reply_text(f"<spoken>{say}</spoken>" if voice else say, sid)
-            start_background(sid, voice)
+            start_background(sid, voice, handback="handback" in said_first.lower())
             result(sid, True, say)
+        elif "fold" in said_first.lower():
+            # Claude Code takes a message sent mid-turn into the running turn: one reply, one result for all.
+            time.sleep(float(os.environ.get("FAKE_CLAUDE_FOLD_SECONDS", "1.5")))
+            with cv:
+                more = [m for m in queue if m is not None]
+                queue[:] = [m for m in queue if m is None]
+            says = [f"You said: {said_first}"]
+            for m in more:
+                log("folded", m)
+                if m.get("uuid"):
+                    taken.append(m["uuid"])
+                t2 = user_text(m["message"]["content"])[0]
+                says.append("Also: " + (t2.split("\n\n", 1)[1] if "\n\n" in t2 else t2).split("\n")[0])
+            reply_text(" ".join(says), sid)
+            result(sid, True, " ".join(says))
         elif "crash" in said_first.lower():
             emit({"type": "stream_event", "session_id": sid, "parent_tool_use_id": None,
                   "event": {"type": "content_block_start", "index": 0, "content_block": {"type": "text"}}})

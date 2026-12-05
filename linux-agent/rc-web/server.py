@@ -606,6 +606,14 @@ class Handler(BaseHTTPRequestHandler):
         # The request line and the caller's login only: never headers (signatures) or bodies (secrets).
         sys.stderr.write("%s %s\n" % (self.headers.get("Tailscale-User-Login", "-"), fmt % args))
 
+    def handle_one_request(self):
+        # The phone drops long polls and downloads whenever it likes (network change, app paused): writing the
+        # response then fails, which is no error of ours and needs no traceback in the log.
+        try:
+            super().handle_one_request()
+        except (BrokenPipeError, ConnectionResetError):
+            self.close_connection = True
+
     def _authorized(self):
         if self.client_address[0] not in ("127.0.0.1", "::1"):
             return False

@@ -213,6 +213,93 @@ class ChatTest(unittest.TestCase):
                                 after=evs[-1]["seq"])
         self.assertFalse(any(e.get("woke") for e in evs if e["type"] == "turn_end"))
 
+    def busy(self, cid):
+        code, body = self.get("/api/v1/chats?folder=myproject")
+        return next(c for c in body["chats"] if c["id"] == cid)["busy"]
+
+    def restart_runner(self, cid, **env):
+        d = chat.chat_dir(cid)
+        chat.stop_runner(d)
+        chat.ensure_runner(d, {**server.ENV, **env})
+
+    def assert_folded(self, cid):
+        """A message sent mid-turn that Claude takes into the running turn: one reply, and still a turn_end per
+        message, so the chat goes idle and the next message gets its own turn."""
+        self.send(cid, "fold: look at this")
+        evs = self.events_until(cid, lambda e: any(x["type"] == "user" for x in e))
+        time.sleep(0.3)  # the turn is running
+        self.send(cid, "and this too")
+        evs = self.events_until(cid, self.ended(2), timeout=30)
+        ends = [e for e in evs if e["type"] == "turn_end"]
+        self.assertEqual([None, True], [e.get("folded") for e in ends])
+        self.assertTrue(all(e["ok"] and not e.get("woke") for e in ends))
+        self.assertEqual(["You said: fold: look at this Also: and this too"],
+                         [e["text"] for e in evs if e["type"] == "assistant"])
+        deadline = time.time() + 5
+        while self.busy(cid) and time.time() < deadline:
+            time.sleep(0.1)
+        self.assertFalse(self.busy(cid))
+        self.send(cid, "next one")
+        more = self.events_until(cid, self.ended(), after=evs[-1]["seq"])
+        self.assertIn("You said: next one", [e.get("text") for e in more])
+        self.assertFalse(any(e.get("folded") for e in more if e["type"] == "turn_end"))
+        return evs
+
+    def test_a_message_folded_into_the_running_turn_ends_with_it(self):
+        cid = self.start()
+        mark = len(fake_log())
+        self.assert_folded(cid)
+        # Each message carries a uuid, and Claude listed both in the one result.
+        sent = [m["data"] for m in fake_log()[mark:] if m["kind"] == "stdin" and m["data"].get("type") == "user"]
+        self.assertTrue(all(m.get("uuid") for m in sent))
+        self.assertEqual(len(sent), len({m["uuid"] for m in sent}))
+
+    def test_without_message_uuids_claude_going_idle_ends_folded_messages(self):
+        cid = self.start()
+        self.restart_runner(cid, FAKE_CLAUDE_NO_UUIDS="1")
+        self.assert_folded(cid)
+
+    def test_a_subagent_hand_back_wakes_claude_and_its_turn_is_marked_woke(self):
+        cid = self.start()
+        self.send(cid, "handback: run the tests")
+        evs = self.events_until(cid, lambda e: any(x["type"] == "turn_end" and x.get("woke") for x in e))
+        ends = [e for e in evs if e["type"] == "turn_end"]
+        self.assertEqual([None, True], [e.get("woke") for e in ends])
+        self.assertFalse(self.busy(cid))
+        # The hand-back answered no message of ours: the next one gets its own reply and turn_end.
+        self.send(cid, "still there?")
+        more = self.events_until(cid, self.ended(), after=evs[-1]["seq"])
+        self.assertIn("You said: still there?", [e.get("text") for e in more])
+        self.assertFalse(any(e.get("woke") for e in more if e["type"] == "turn_end"))
+
+    def test_only_messages_from_elsewhere_are_woke(self):
+        import chat_runner
+        r = chat_runner.Runner.__new__(chat_runner.Runner)
+        logged = []
+        r.log = type("L", (), {"append": lambda self, t, **f: logged.append((t, f))})()
+        r.lock = __import__("threading").RLock()
+        r.queue_cv = __import__("threading").Condition(r.lock)
+        r.partial_path = TMP / "no-partial.json"
+        r.partial = {"text": ""}
+        for name, val in dict(compacting=None, turn_context=0, context=0, measure_floor=False, compact_floor=0,
+                              interrupted=False, uuids_seen=False, last_result=0.0, last_activity=0.0,
+                              restart_for_mode=False, asks={}, background=0, queue=[], stopping=False,
+                              proc=None).items():
+            setattr(r, name, val)
+        for origin, woke in [(None, False), ({"kind": "human"}, False), ({"kind": "peer", "from": "a1"}, True),
+                             ({"kind": "task-notification", "producer": "session-task"}, True),
+                             ({"kind": "coordinator"}, True)]:
+            r.pending, r.inflight = 1, [["u1", 0.0]]
+            logged.clear()
+            r.on_result({"type": "result", "subtype": "success", "is_error": False, **({"origin": origin} if origin else {})})
+            self.assertEqual(woke, bool(logged[0][1].get("woke")), origin)
+            self.assertEqual(1 if woke else 0, r.pending, origin)
+        # A turn Claude started by itself that took a message of ours in answers it.
+        r.pending, r.inflight = 1, [["u1", 0.0]]
+        logged.clear()
+        r.on_result({"type": "result", "subtype": "success", "origin": {"kind": "peer"}, "user_message_uuids": ["u1"]})
+        self.assertEqual((0, None), (r.pending, logged[0][1].get("woke")))
+
     def test_mode_can_switch_every_message(self):
         cid = self.start()
         self.send(cid, "one", voice=True)
@@ -718,6 +805,61 @@ class ChatTest(unittest.TestCase):
         self.assertTrue(end["interrupted"])
         self.assertFalse(end["ok"])
 
+    def argvs(self, mark):
+        return [m for m in fake_log()[mark:] if m["kind"] == "argv"]
+
+    def stop_while_helpers_run(self, **env):
+        cid = self.start()
+        self.restart_runner(cid, FAKE_CLAUDE_BG_SECONDS="6", FAKE_CLAUDE_SLOW_SECONDS="4", **env)
+        self.send(cid, "background: run the tests")
+        evs = self.events_until(cid, self.ended())
+        mark = len(fake_log())
+        self.send(cid, "slow please")
+        evs += self.events_until(cid, lambda e: any(x["type"] == "user" for x in e), after=evs[-1]["seq"])
+        time.sleep(0.5)
+        code, body = self.post("/api/v1/chat/interrupt", {"chat": cid})
+        self.assertEqual(200, code, body)
+        evs += self.events_until(cid, lambda e: any(x["type"] == "turn_end" for x in e), after=evs[-1]["seq"])
+        end = [e for e in evs if e["type"] == "turn_end"][-1]
+        self.assertTrue(end["interrupted"])
+        self.assertFalse(self.busy(cid))
+        # The helper kept running in the same Claude and reports when it's done.
+        evs += self.events_until(cid, lambda e: any(x["type"] == "turn_end" and x.get("woke") and
+                                                    "all pass" in json.dumps(e) for x in e),
+                                 after=evs[-1]["seq"], timeout=30)
+        self.assertNotIn("idle", [e.get("state") for e in evs if e["type"] == "status"])
+        self.assertEqual([1, 0], [e["count"] for e in evs if e["type"] == "background"])
+        self.assertEqual([], self.argvs(mark))
+        stops = [m["data"]["request"] for m in fake_log()[mark:] if m["kind"] == "stdin"
+                 and m["data"].get("type") == "control_request" and m["data"]["request"]["subtype"] == "interrupt"]
+        self.assertEqual([{"subtype": "interrupt", "cancel_queued": True, "spare_background_tasks": True}], stops)
+        return cid, evs
+
+    def test_stop_while_helpers_run_ends_the_turn_and_keeps_the_helpers(self):
+        self.stop_while_helpers_run()
+
+    def test_stop_that_claude_ignores_does_not_kill_running_helpers(self):
+        cid, evs = self.stop_while_helpers_run(FAKE_CLAUDE_IGNORE_INTERRUPT="1")
+        # Given up on after the grace time, not ended by killing Claude.
+        stop = next(e for e in evs if e["type"] == "user" and e["text"] == "slow please")
+        end = next(e for e in evs if e["type"] == "turn_end" and e["interrupted"])
+        self.assertGreaterEqual(end["t"] - stop["t"], 2.5)
+        self.send(cid, "still there?")
+        more = self.events_until(cid, self.ended(), after=evs[-1]["seq"])
+        self.assertIn("You said: still there?", [e.get("text") for e in more])
+
+    def test_stop_that_claude_ignores_with_no_helpers_ends_claude(self):
+        cid = self.start()
+        self.restart_runner(cid, FAKE_CLAUDE_IGNORE_INTERRUPT="1")
+        self.send(cid, "slow please")
+        self.events_until(cid, lambda e: any(x["type"] == "user" for x in e))
+        time.sleep(0.5)
+        self.post("/api/v1/chat/interrupt", {"chat": cid})
+        evs = self.events_until(cid, lambda e: any(x.get("state") == "idle" for x in e))
+        end = next(e for e in evs if e["type"] == "turn_end")
+        self.assertTrue(end["interrupted"])
+        self.assertFalse(self.busy(cid))
+
     def test_claude_crash_ends_the_turn_and_the_next_message_resumes(self):
         cid = self.start()
         self.send(cid, "crash now")
@@ -810,6 +952,35 @@ class ChatTest(unittest.TestCase):
         reply = next(e for e in evs if e.get("text") == "You said: meanwhile")
         self.assertLess(done["seq"], reply["seq"])
         self.assertEqual(2, sum(1 for e in evs if e["type"] == "turn_end"))
+        # Held back while compacting and handed to Claude right after, so the compaction's result can't be taken
+        # for its answer.
+        stdin = [m for m in fake_log()[self.log_mark:] if m["kind"] == "stdin" and m["data"].get("type") == "user"]
+        texts = [m["data"]["message"]["content"][0]["text"] for m in stdin]
+        compact_at = next(m["t"] for m, t in zip(stdin, texts) if t.startswith("/compact"))
+        meanwhile_at = next(m["t"] for m, t in zip(stdin, texts) if t.endswith("meanwhile"))
+        self.assertGreaterEqual(meanwhile_at - compact_at, 1.5)
+        self.assertFalse(self.busy(cid))
+
+    def test_stop_while_compacting_drops_the_waiting_message_and_lets_the_compaction_finish(self):
+        cid = self.compacting_chat(FAKE_CLAUDE_COMPACT_SECONDS="2")
+        self.send(cid, "hello")
+        evs = self.events_until(cid, lambda e: any(x["type"] == "compact" for x in e))
+        self.send(cid, "meanwhile")
+        code, body = self.post("/api/v1/chat/interrupt", {"chat": cid})
+        self.assertEqual((200, False), (code, body.get("busy")), body)
+        evs += self.events_until(cid, self.compacted, after=evs[-1]["seq"])
+        self.assertEqual("done", [e for e in evs if e["type"] == "compact"][-1]["state"])
+        self.assertTrue([e for e in evs if e["type"] == "turn_end"][-1]["interrupted"])
+        self.assertFalse(any(m["kind"] == "stdin" and m["data"].get("type") == "control_request"
+                             for m in fake_log()[self.log_mark:]))
+        self.assertFalse(any(m["kind"] == "stdin" and "meanwhile" in json.dumps(m["data"])
+                             for m in fake_log()[self.log_mark:]))
+
+    def test_compaction_waits_for_90_quiet_seconds_by_default(self):
+        # Voice chats have 20-30 s gaps between messages: a 15 s wait started compactions mid-conversation.
+        import chat_runner
+        self.assertNotIn("CHAT_COMPACT_IDLE_SECONDS", os.environ)
+        self.assertEqual(90, chat_runner.COMPACT_IDLE_SECONDS)
 
     def test_no_compaction_while_a_permission_question_is_open(self):
         cid = self.compacting_chat()
