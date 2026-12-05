@@ -4,8 +4,12 @@
 #   jvm      Android unit + integration + Robolectric E2E (contract tests against the real agent, fake voice)
 #   device   emulator: connectedDebugAndroidTest, then the fake-audio voice loop (voice_device.sh), then the real UI
 #            driven against a local agent (ui_drive.py). Sequential: they share the emulator.
-# Usage: run_all.sh [--only agent,jvm,device] [--model haiku] [--no-real-claude] [--keep-emulator]
+#   scenarios  human-style scenarios with the real `claude`: agent_scenarios.py (no device: signed API + host fake
+#            voice), then scenarios.py (the real app UI on the emulator, fake mic, real recognizer and TTS). With the
+#            device layer also running, scenarios.py runs at the end of that layer instead (one emulator).
+# Usage: run_all.sh [--only agent,jvm,device,scenarios] [--model haiku] [--no-real-claude] [--keep-emulator]
 # Logs: $E2E_OUT (default /tmp/e2e-local)/<layer>.log. Exit 0 only if every layer that ran passed.
+# A layer that needs the emulator but has no KVM access ends at once with exit 3, shown as BLOCKED.
 set -uo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 REPO=${E2E_REPO:-$(cd "$HERE/../../.." && pwd)}
@@ -17,7 +21,7 @@ OUT=${E2E_OUT:-/tmp/e2e-local}
 WORKERS=${E2E_GRADLE_WORKERS:-16}
 # E2E_GRADLE_ARGS: extra flags, e.g. --no-daemon when a stale daemon from a deleted checkout breaks builds.
 GRADLE=(./gradlew --parallel "-Dorg.gradle.workers.max=$WORKERS" ${E2E_GRADLE_ARGS:-})
-ONLY=agent,jvm,device MODEL=${E2E_MODEL:-} REAL=1 KEEP=0
+ONLY=agent,jvm,device,scenarios MODEL=${E2E_MODEL:-} REAL=1 KEEP=0
 while [ $# -gt 0 ]; do
   case $1 in
     --only) ONLY=$2; shift ;;
@@ -48,16 +52,52 @@ layer_jvm() {
   (cd "$REPO/android" && "${GRADLE[@]}" testDebugUnitTest --rerun)  # --rerun: a cached green run proves nothing
 }
 
+has() { case ",$ONLY," in *",$1,"*) return 0 ;; esac; return 1; }
+
+boot_or_blocked() {  # 0 booted; 3 no KVM (BLOCKED); 1 failed
+  "$HERE/emulator.sh" boot; local rc=$?
+  [ $rc = 3 ] && echo "BLOCKED device: no KVM access (log in at the PC or add user to kvm group)"
+  return $rc
+}
+
+device_scenarios() {
+  if [ "$REAL" = 1 ] && command -v claude >/dev/null; then
+    (cd /tmp && python3 "$HERE/scenarios.py" --model "${MODEL:-haiku}")
+  else
+    echo "SKIPPED device scenarios (--no-real-claude or no claude on PATH)"
+  fi
+}
+
 layer_device() {
   local rc=0
-  "$HERE/emulator.sh" boot || return 1
+  boot_or_blocked || return $?
   (cd "$REPO/android" && "${GRADLE[@]}" connectedDebugAndroidTest) || rc=1
   "$HERE/voice_device.sh" || rc=1
   (cd /tmp && python3 "$HERE/ui_drive.py") || rc=1
   if [ "$REAL" = 1 ] && command -v claude >/dev/null; then
     (cd /tmp && python3 "$HERE/ui_drive.py" --real-claude ${MODEL:+--model "$MODEL"}) || rc=1
   fi
+  if has scenarios; then device_scenarios || rc=1; fi
   [ "$KEEP" = 1 ] || "$HERE/emulator.sh" stop
+  return $rc
+}
+
+layer_scenarios() {
+  local rc=0
+  if [ "$REAL" != 1 ] || ! command -v claude >/dev/null; then
+    echo "SKIPPED scenarios (--no-real-claude or no claude on PATH)"; return 0
+  fi
+  (cd /tmp && python3 "$HERE/agent_scenarios.py" --model "${MODEL:-haiku}") || rc=1
+  has device && return $rc  # the device layer runs scenarios.py on its emulator
+  boot_or_blocked; local b=$?
+  if [ $b = 0 ]; then
+    (cd "$REPO/android" && "${GRADLE[@]}" assembleDebug -q) && device_scenarios || rc=1
+    [ "$KEEP" = 1 ] || "$HERE/emulator.sh" stop
+  elif [ $b = 3 ]; then
+    [ $rc = 0 ] && rc=3
+  else
+    rc=1
+  fi
   return $rc
 }
 
@@ -74,7 +114,9 @@ echo "== summary"
 for l in ${ONLY//,/ }; do
   wait "${PID[$l]}"; rc=$?
   [ $rc = 0 ] || fail=1
-  printf '%-7s %s  %s\n' "$l" "$([ $rc = 0 ] && echo PASS || echo "FAIL ($rc)")" "$(tail -1 "$OUT/$l.log")"
-  grep -hE '^(PASS|FAIL|SKIPPED)|FAILED$|FAILED |LAYER1|UI PASS' "$OUT/$l.log" | sed 's/\x1b\[[0-9;]*m//g' | sed 's/^/    /' | head -40
+  case $rc in 0) st=PASS ;; 3) st="BLOCKED (no KVM)" ;; *) st="FAIL ($rc)" ;; esac
+  printf '%-9s %s  %s\n' "$l" "$st" "$(tail -1 "$OUT/$l.log")"
+  grep -hE '^(PASS|FAIL|SKIP|SKIPPED|BLOCKED|INFO|XFAIL|XPASS|SCENARIOS)|FAILED$|FAILED |LAYER1|UI PASS' "$OUT/$l.log" \
+    | sed 's/\x1b\[[0-9;]*m//g' | sed 's/^/    /' | head -60
 done
 exit $fail

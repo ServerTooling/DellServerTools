@@ -10,10 +10,14 @@ OUT=${E2E_OUT:-/tmp/e2e-local}
 TMPROOT=${E2E_TMP:-/tmp/e2e-local/tmp}
 
 "$HERE/emulator.sh" stop
-"${ANDROID_HOME:-$HOME/Android/Sdk}/platform-tools/adb" kill-server 2>/dev/null || true
+# The adb server is shared: stop it only when no other emulator or device (another checkout's run) is attached.
+ADB=${ANDROID_HOME:-$HOME/Android/Sdk}/platform-tools/adb
+sleep 1
+others=$("$ADB" devices 2>/dev/null | awk 'NR>1 && NF' | grep -v "^emulator-${E2E_EMU_PORT:-5580}[[:space:]]" || true)
+if [ -z "$others" ]; then "$ADB" kill-server 2>/dev/null || true; else echo "adb server kept: other devices attached"; fi
 
 mine() {
-  pgrep -u "$(id -u)" -f "$TMPROOT/|real_claude_e2e.py|ui_drive.py|voice_device.sh"
+  pgrep -u "$(id -u)" -f "$TMPROOT/|real_claude_e2e.py|ui_drive.py|voice_device.sh|e2e-local/scenarios.py|agent_scenarios.py"
   for pid in $(pgrep -u "$(id -u)" -f contract_agent.py); do
     [ "$(readlink "/proc/$pid/cwd")" = "$REPO/linux-agent/tests" ] && echo "$pid"
   done

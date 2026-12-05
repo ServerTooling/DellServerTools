@@ -586,6 +586,9 @@ class PairLimiter:
 
 MAX_BODY = 4096
 
+# X-App-Version: informational, so unsigned (API.md); anything else is ignored, never logged.
+APP_VERSION = re.compile(r"^[0-9A-Za-z][0-9A-Za-z.+_-]{0,39}$")
+
 
 class Agent(ThreadingHTTPServer):
     daemon_threads = True
@@ -597,6 +600,7 @@ class Agent(ThreadingHTTPServer):
         self.codes = codes or devices.PairingCodes()
         self.verifier = devices.Verifier(self.store)
         self.pair_limiter = PairLimiter()
+        self.app_versions = {}  # paired device -> the app version it last sent
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -657,10 +661,19 @@ class Handler(BaseHTTPRequestHandler):
     def _signed(self, method, body):
         """The paired device's name, or None after answering 401/429."""
         try:
-            return self.server.verifier.verify(method, self.path, self.headers, body)
+            device = self.server.verifier.verify(method, self.path, self.headers, body)
         except devices.AuthError as e:
             self._json(e.status, {"error": str(e), "code": e.code})
             return None
+        self._note_app_version(device)
+        return device
+
+    def _note_app_version(self, device):
+        """Logs the app version a device sends when it changes (not on every poll); info lists the last ones."""
+        version = self.headers.get("X-App-Version") or ""
+        if APP_VERSION.match(version) and self.server.app_versions.get(device) != version:
+            self.server.app_versions[device] = version
+            sys.stderr.write("device %s: app %s\n" % (device, version))
 
     def do_GET(self):
         if not self._authorized():
@@ -690,7 +703,7 @@ class Handler(BaseHTTPRequestHandler):
         except chat.ChatError as e:
             return self._json(e.status, {"error": str(e), "code": e.code})
         if self.path == "/api/v1/info":
-            return self._json(200, agent_info(user))
+            return self._json(200, {**agent_info(user), "appVersions": dict(self.server.app_versions)})
         if self.path == "/api/v1/folders":
             return self._json(200, {"folders": list_folders(), "user": user, "defaults": claude_defaults()})
         if self.path == "/api/v1/update":
@@ -798,6 +811,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(403, {"error": "Wrong or expired code. Run `claude-rc pair` on the PC for a new one.",
                                     "code": "bad_code"})
         self.server.store.add(name, secret_hex)
+        self._note_app_version(name)
         return self._json(200, {"device": name, **agent_info(self.headers.get("Tailscale-User-Name"))})
 
 

@@ -46,6 +46,10 @@ class FakeClaudeChats {
     @Volatile
     var autoAvailable = true
 
+    /** The `t` of events from now on, instead of the fake's own clock; 0.0 plays older data without times. */
+    @Volatile
+    var eventTime: Double? = null
+
     /** The bytes of the file Claude shares for "share". */
     var sharedBytes: ByteArray = "line one of the report\nline two of the report\n".toByteArray()
 
@@ -256,7 +260,7 @@ class FakeClaudeChats {
 
     private fun emit(c: Chat, type: String, fields: JSONObject = JSONObject()): JSONObject {
         val e = JSONObject(fields.toString()).put("seq", (c.events.lastOrNull()?.optLong("seq") ?: 0) + 1)
-            .put("t", now().toDouble()).put("type", type)
+            .put("t", eventTime ?: now().toDouble()).put("type", type)
         c.events += e
         return e
     }
@@ -336,6 +340,14 @@ class FakeClaudeChats {
     /** Claude's reply so far, as `partial` (while a slow turn runs). */
     @Synchronized
     fun typing(chatId: String, text: String) = setPartial(chat(chatId), text)
+
+    /** A helper finished and woke Claude, which replies [reply] with no message of ours (a `woke` turn). */
+    @Synchronized
+    fun wake(chatId: String, reply: String) {
+        val c = chat(chatId)
+        emit(c, "assistant", JSONObject().put("text", reply))
+        emit(c, "turn_end", JSONObject().put("ok", true).put("interrupted", false).put("woke", true))
+    }
 
     /** A slow turn finishes with [reply]. */
     @Synchronized

@@ -2,6 +2,7 @@ package com.lilayam.dellservertools.e2e
 
 import android.Manifest
 import android.os.Build
+import android.text.format.DateFormat
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -26,6 +27,7 @@ import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.longClick
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.lilayam.dellservertools.core.claude.ChatTime
 import com.lilayam.dellservertools.testing.FakeClaudeHost
 import com.lilayam.dellservertools.testing.ScriptedSpeech
 import com.lilayam.dellservertools.ui.ClaudeChatViewModel
@@ -35,6 +37,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.time.Instant
+import java.time.ZoneId
 
 /**
  * In-app chats on a Linux PC: switching a folder to in-app, typing with Claude (replies, a permission question,
@@ -147,6 +151,40 @@ class ClaudeChatE2ETest : E2ETest() {
         send("share the report")
         waitForTag("file-report.txt")
         waitForText("Here is the report.")
+    }
+
+    @Test
+    fun messagesShowWhenTheyWereSent() {
+        pairAndOpen()
+        switchToInApp()
+        val now = System.currentTimeMillis() / 1000.0
+        // Expected labels use the screen's own inputs; ChatTimeTest pins the exact formats.
+        fun label(t: Double) = ChatTime.label(t, Instant.now(), ZoneId.systemDefault(), DateFormat.is24HourFormat(context))!!
+        fun timeOf(tag: String): String {
+            waitForTag(tag)
+            return compose.onNodeWithTag(tag).fetchSemanticsNode().config[SemanticsProperties.Text].joinToString { it.text }
+        }
+
+        // An older day: the date shows with the time.
+        agent.chat.eventTime = 1_700_000_000.0
+        send("hello there")
+        waitForText("You said: hello there")
+        assertEquals(label(1_700_000_000.0), timeOf("chat-time-u1"))
+        assertEquals(label(1_700_000_000.0), timeOf("chat-time-a2"))
+        assertTrue(timeOf("chat-time-u1").contains("2023"))
+
+        // A helper wakes Claude: its reply gets a time too (today's, so only the time).
+        agent.chat.eventTime = now
+        agent.chat.wake(agent.chat.ids().single(), "The helper finished.")
+        waitForText("The helper finished.")
+        assertEquals(label(now), timeOf("chat-time-a4"))
+
+        // Events without a time (older data): no label, and nothing breaks.
+        agent.chat.eventTime = 0.0
+        send("no clock")
+        waitForText("You said: no clock")
+        compose.onNodeWithTag("chat-time-u6").assertDoesNotExist()
+        compose.onNodeWithTag("chat-time-a7").assertDoesNotExist()
     }
 
     @Test

@@ -90,15 +90,17 @@ data class OutgoingMessage(
 sealed interface ChatItem {
     val key: String
 
+    /** [time] is when the PC got it (Unix seconds); 0 while it is still the phone's own, or from older data. */
     data class Message(override val key: String, val text: String, val voice: Boolean, val files: List<ChatFile>,
-                       val pending: Boolean = false, val failed: Boolean = false) : ChatItem
+                       val pending: Boolean = false, val failed: Boolean = false, val time: Double = 0.0) : ChatItem
 
     /**
      * Claude's reply in one turn (its text blocks). [spoken] is what was said aloud, for a voice turn. [seq] is the
      * block a reaction goes on (the one holding [reaction], else the last); null while it is still being typed.
+     * [time] is its last block's (when Claude finished saying it); 0 while typed, or from older data.
      */
     data class Reply(override val key: String, val text: String, val spoken: String?, val voice: Boolean,
-                     val seq: Long? = null, val reaction: String? = null) : ChatItem
+                     val seq: Long? = null, val reaction: String? = null, val time: Double = 0.0) : ChatItem
 
     /** An answer reaction the PC handed to Claude: shown as a small "👍 reacted" line, not a bubble. */
     data class Reacted(override val key: String, val emoji: String) : ChatItem {
@@ -193,6 +195,7 @@ object ChatTimeline {
         var replyBlocks = mutableListOf<String>()
         val replySeqs = mutableListOf<Long>()
         var replyKey = ""
+        var replyTime = 0.0
         var voiceTurn = false
         var tools = mutableListOf<ToolCall>()
         var toolsKey = ""
@@ -205,7 +208,7 @@ object ChatTimeline {
                 val reacted = replySeqs.lastOrNull { reactions[it] != null }
                 items += ChatItem.Reply(replyKey, SpokenText.display(text),
                     if (voiceTurn) SpokenText.forSpeech(replyBlocks) else null, voiceTurn,
-                    seq = reacted ?: replySeqs.last(), reaction = reacted?.let { reactions[it] })
+                    seq = reacted ?: replySeqs.last(), reaction = reacted?.let { reactions[it] }, time = replyTime)
                 replyBlocks = mutableListOf()
                 replySeqs.clear()
             }
@@ -224,7 +227,7 @@ object ChatTimeline {
                     flushTools(); flushReply()
                     confirmed += e.id
                     items += if (e.emoji != null) ChatItem.Reacted("u${e.seq}", e.emoji)
-                    else ChatItem.Message("u${e.seq}", e.text, e.voice, e.files)
+                    else ChatItem.Message("u${e.seq}", e.text, e.voice, e.files, time = e.time)
                     voiceTurn = e.voice
                     open++
                 }
@@ -233,6 +236,7 @@ object ChatTimeline {
                     if (replyBlocks.isEmpty()) replyKey = "a${e.seq}"
                     replyBlocks += e.text
                     replySeqs += e.seq
+                    replyTime = e.time
                 }
                 is ChatEvent.Tool -> {
                     flushReply()

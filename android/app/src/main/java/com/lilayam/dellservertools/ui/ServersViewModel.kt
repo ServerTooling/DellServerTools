@@ -4,6 +4,7 @@ import android.app.Application
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.lilayam.dellservertools.BuildConfig
 import com.lilayam.dellservertools.core.JnlpParser
 import com.lilayam.dellservertools.core.claude.ChatTarget
 import com.lilayam.dellservertools.core.Reachability
@@ -134,7 +135,7 @@ class ServersViewModel(application: Application) : AndroidViewModel(application)
     fun claudeClient(profile: ServerProfile): ClaudeHostClient? {
         val secret = claudeDeviceSecret(profile) ?: return null
         if (profile.deviceName.isBlank()) return null
-        return ClaudeHostClient(profile.host, profile.port, profile.deviceName, secret)
+        return ClaudeHostClient(profile.host, profile.port, profile.deviceName, secret, appVersion = BuildConfig.VERSION_NAME)
     }
 
     // ------------------------------------------------------------ navigation
@@ -242,7 +243,8 @@ class ServersViewModel(application: Application) : AndroidViewModel(application)
         _state.update { it.copy(pairing = PairingState(busy = true)) }
         viewModelScope.launch {
             val result = withContext(Dispatchers.IO) {
-                runCatching { ClaudeHostClient.pair(profile.host, profile.port, deviceName, secret, code) }
+                runCatching { ClaudeHostClient.pair(profile.host, profile.port, deviceName, secret, code,
+                    appVersion = BuildConfig.VERSION_NAME) }
             }
             result.onSuccess { info ->
                 secrets.save(profile.id, SecretKind.CLAUDE_DEVICE, secret)

@@ -219,4 +219,27 @@ class ChatTimelineTest {
         // The reply being typed can't take a reaction yet.
         assertNull((ChatTimeline.build(emptyList(), ChatPartial(1, "typing"), emptyList()).items.single() as ChatItem.Reply).seq)
     }
+
+    @Test
+    fun `messages and replies carry their time, woke replies too, and it survives the phone's cache`() {
+        val events = listOf(
+            ChatEvent.User(1, 1_700_000_000.25, "a1b2c3d4", "run the tests", false, emptyList()),
+            ChatEvent.Assistant(2, 1_700_000_005.0, "Running them."),
+            ChatEvent.Assistant(3, 1_700_000_009.5, "They pass."),
+            ChatEvent.TurnEnd(4, 1_700_000_010.0, true, false, null),
+            // A helper finished and woke Claude: a reply with no message of ours before it.
+            ChatEvent.Assistant(5, 1_700_000_100.0, "The helper is done."),
+            ChatEvent.TurnEnd(6, 1_700_000_101.0, true, false, null, woke = true),
+        )
+        val cached = CachedChat.fromJson(CachedChat(events.map { ClaudeChatJson.event(ClaudeChatJson.toJson(it)) },
+            emptyList()).toJson())!!.events
+        val items = ChatTimeline.build(cached, ChatPartial(1, "typing"),
+            listOf(OutgoingMessage("mmmmmmmm", "later", false, emptyList()))).items
+        assertEquals(1_700_000_000.25, (items[0] as ChatItem.Message).time)
+        assertEquals(1_700_000_009.5, (items[1] as ChatItem.Reply).time)  // its last block's
+        assertEquals(1_700_000_100.0, (items[2] as ChatItem.Reply).time)
+        // Still being typed or sent: no time yet.
+        assertEquals(0.0, (items[3] as ChatItem.Reply).time)
+        assertEquals(0.0, (items[4] as ChatItem.Message).time)
+    }
 }
