@@ -14,11 +14,13 @@ Each chat is a folder under ~/.cache/claude-rc/chats/<id>/ (mode 700):
   events.jsonl   what the app shows, numbered by seq (written only by the runner)
   partial.json   the reply being typed now
   sock           the runner's socket (only while it runs)
+  updated        a note for the runner the agent just restarted on its new code (it logs `status: updated`)
   files/<fileId>/<name>    uploads from the phone and files Claude shared
   uploads/<uploadId>.part  uploads still arriving
 
 Nothing here passes request data to a shell; chat, upload and file ids are checked against fixed patterns.
 """
+import fcntl
 import json
 import mimetypes
 import os
@@ -59,6 +61,23 @@ MIN_FREE_BYTES = 1024 * 1024 * 1024
 STALE_UPLOAD = 24 * 3600
 EVENTS_PAGE = 500
 MAX_WAIT = 25
+# How often a chat waiting to move to the agent's new code checks whether Claude is done.
+REFRESH_EVERY = float(os.environ.get("CHAT_REFRESH_EVERY", "2"))
+# A turn's last event younger than this (and no turn_end after it) means Claude may still be in it, e.g. a turn it
+# started by itself when a background task finished: those count in no runner's `busy`.
+QUIET_SECONDS = 120
+OUTDATED = ("This chat is still on older code and will update when Claude finishes the current task.")
+
+
+def _code_version(root=HERE.parent):
+    """As chat_runner.code_version: the agent version this code came with."""
+    try:
+        return (Path(root) / "VERSION").read_text().strip()[:32] or "dev"
+    except OSError:
+        return "dev"
+
+
+AGENT_VERSION = _code_version()
 
 
 class ChatError(Exception):
@@ -454,12 +473,17 @@ def call(d, req, timeout=10):
     return json.loads(buf or b"{}")
 
 
-def runner_state(d):
+def runner_info(d):
+    """The runner's ping answer, or None when it isn't running."""
     try:
-        r = call(d, {"op": "ping"}, timeout=2)
-        return {"running": True, "busy": bool(r.get("busy"))}
+        return call(d, {"op": "ping"}, timeout=2)
     except (OSError, ValueError):
-        return {"running": False, "busy": False}
+        return None
+
+
+def runner_state(d):
+    r = runner_info(d)
+    return {"running": r is not None, "busy": bool(r and r.get("busy"))}
 
 
 def running_count():
@@ -481,22 +505,205 @@ def runner_argv(d):
 
 
 def ensure_runner(d, env):
-    if runner_state(d)["running"]:
+    """A runner for the chat, on the agent's current code when it can be: one left on older code by an update is
+    restarted now if it's idle, else as soon as it is (see refresh_runner)."""
+    global _env
+    _env = env
+    info = runner_info(d)
+    if info is not None:
+        if info.get("version") != AGENT_VERSION:
+            refresh_runner(d, env)
         return
     with _spawn_lock:
+        _spawn(d, env)
+
+
+def _spawn(d, env):
+    """Starts the chat's runner unless it runs. Call with _spawn_lock held."""
+    if runner_state(d)["running"]:
+        return
+    if running_count() >= MAX_RUNNING:
+        _make_room()
+    log = open(d / "runner.log", "ab")
+    subprocess.Popen(runner_argv(d), env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=log,
+                     start_new_session=True, cwd=str(d))
+    log.close()
+    for _ in range(100):
         if runner_state(d)["running"]:
             return
-        if running_count() >= MAX_RUNNING:
-            _make_room()
-        log = open(d / "runner.log", "ab")
-        subprocess.Popen(runner_argv(d), env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=log,
-                         start_new_session=True, cwd=str(d))
-        log.close()
-        for _ in range(100):
-            if runner_state(d)["running"]:
-                return
-            time.sleep(0.1)
+        time.sleep(0.1)
     raise ChatError(503, "runner_failed", "The chat couldn't start on the PC (see runner.log in its chat folder).")
+
+
+# ---------------------------------------------------------------------- runners left on older code
+#
+# A runner keeps the code it started with, so after the agent updates, chats opened before it still run the old
+# chat_runner.py, and ops it doesn't know fail. Each is restarted on the current code once it is idle: the
+# conversation carries on with --resume, as after any wake. Restarting while Claude works would end its turn, and
+# its background helpers (which die with Claude) with it, so a busy runner is only marked and restarted the moment
+# it is idle.
+
+_env = None                   # the environment runners start in (server.ENV), from the last ensure_runner/refresh_all
+_chat_locks = {}
+_chat_locks_lock = threading.Lock()
+_watching = set()
+
+
+def _chat_lock(d):
+    """Serializes requests to one chat with its restart, so a message never lands in a runner being replaced."""
+    with _chat_locks_lock:
+        return _chat_locks.setdefault(d.name, threading.RLock())
+
+
+def _events_backwards(d, chunk=65536):
+    """The chat's events, newest first (reads events.jsonl from its end)."""
+    try:
+        f = open(d / "events.jsonl", "rb")
+    except OSError:
+        return
+    with f:
+        end = f.seek(0, os.SEEK_END)
+        rest = b""
+        while end > 0:
+            start = max(0, end - chunk)
+            f.seek(start)
+            lines = (f.read(end - start) + rest).split(b"\n")
+            rest = lines.pop(0) if start > 0 else b""
+            for line in reversed(lines):
+                if line.strip():
+                    try:
+                        yield json.loads(line)
+                    except ValueError:
+                        continue
+            end = start
+
+
+def _log_quiet(d, now=None):
+    """(no turn in progress by the log, background tasks running by the log). An older runner reports neither
+    in its ping: the last `background` event since it started tells what runs, and a last event that belongs in a
+    turn (with no turn_end after it) means Claude may be in one it started by itself."""
+    now = time.time() if now is None else now
+    quiet, background, first = True, 0, True
+    for e in _events_backwards(d):
+        t = e.get("type")
+        if first:
+            first = False
+            if t in ("user", "assistant", "tool", "tool_done", "permission", "permission_answer", "file", "background") \
+                    and now - float(e.get("t") or 0) < QUIET_SECONDS:
+                quiet = False
+        if t == "background":
+            background = int(e.get("count") or 0)
+            break
+        if t == "status" and e.get("state") == "ready":
+            break  # this runner started with none
+    return quiet, background
+
+
+def runner_idle(d, info):
+    """No turn running or queued, no open permission question, no background task, and no turn Claude started
+    by itself in progress (the conditions chat_runner.idle_watch and restart_if_idle use, read from outside)."""
+    if info is None or info.get("busy") or info.get("asks") or info.get("queued"):
+        return False
+    quiet, logged_background = _log_quiet(d)
+    background = info.get("background", logged_background)
+    return quiet and not background and not (d / "partial.json").exists()
+
+
+def _lock_free(d, timeout=5):
+    """Waits for the old runner to let go of runner.lock (it exits just after its socket goes)."""
+    deadline = time.time() + timeout
+    while True:
+        try:
+            with open(d / "runner.lock", "a") as f:
+                fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                fcntl.flock(f, fcntl.LOCK_UN)
+            return True
+        except OSError:
+            if time.time() > deadline:
+                return False
+            time.sleep(0.05)
+
+
+def refresh_runner(d, env=None, watch=True):
+    """Restarts the chat's runner on the current code if it runs older code and is idle; if it's busy, keeps
+    watching (unless `watch` is false) and restarts it once it's idle. Returns True when the runner (if any) is on
+    the current code now."""
+    env = env or _env
+    with _chat_lock(d):
+        info = runner_info(d)
+        if info is None or info.get("version") == AGENT_VERSION:
+            return True
+        if env is None or not runner_idle(d, info):
+            if watch:
+                _watch(d)
+            return False
+        old = info.get("version")  # none: from before runners said
+        stop_runner(d)
+        if runner_state(d)["running"] or not _lock_free(d):
+            if watch:
+                _watch(d)
+            return False
+        _write_json(d / "updated", {"from": old} if old else {})
+        with _spawn_lock:
+            _spawn(d, env)
+        return True
+
+
+def _watch(d):
+    """Checks the chat every REFRESH_EVERY s until its runner is on the current code (or gone)."""
+    with _chat_locks_lock:
+        if d.name in _watching:
+            return
+        _watching.add(d.name)
+
+    def loop():
+        try:
+            while True:
+                time.sleep(REFRESH_EVERY)
+                try:
+                    if refresh_runner(d, watch=False):
+                        return
+                except ChatError:
+                    return  # the new runner didn't start: the next request starts one (and says why if it can't)
+        finally:
+            with _chat_locks_lock:
+                _watching.discard(d.name)
+    threading.Thread(target=loop, daemon=True).start()
+
+
+def refresh_all(env):
+    """After the agent starts: every chat still running older code moves to this code now or once it's idle."""
+    global _env
+    _env = env
+    for d, _ in all_chats():
+        info = runner_info(d)
+        if info is not None and info.get("version") != AGENT_VERSION:
+            try:
+                refresh_runner(d, env)
+            except ChatError:
+                pass
+
+
+def watch_if_outdated(d, info):
+    if info is not None and info.get("version") != AGENT_VERSION:
+        _watch(d)
+
+
+def _op(d, req, env):
+    """One op on the chat's runner (started if need be, on current code when it can be). An op the runner doesn't
+    know means it's older code: it is restarted if idle and the op tried once more, else `runner_outdated`."""
+    with _chat_lock(d):
+        ensure_runner(d, env)
+        r = _runner_call(d, req)
+        if r.get("ok") or r.get("error") != "unknown op":
+            return r
+        if refresh_runner(d, env):
+            ensure_runner(d, env)
+            r = _runner_call(d, req)
+            if r.get("ok") or r.get("error") != "unknown op":
+                return r
+    _watch(d)
+    raise ChatError(409, "runner_outdated", OUTDATED)
 
 
 def _make_room():
@@ -556,9 +763,8 @@ def send(chat_id, req, env):
             raise ChatError(507, "chat_full", "This chat's history is full; start a new chat.")
     except OSError:
         pass
-    ensure_runner(d, env)
+    r = _op(d, {"op": "send", "id": mid, "text": text, "voice": voice, "files": attached}, env)
     mark_opened(d)
-    r = _runner_call(d, {"op": "send", "id": mid, "text": text, "voice": voice, "files": attached})
     if not r.get("ok"):
         raise ChatError(409, r.get("code") or "busy", r.get("error") or "the chat is busy; try again")
     return {"ok": True, "duplicate": bool(r.get("duplicate")), "seq": r.get("seq")}
@@ -581,9 +787,8 @@ def react(chat_id, req, env):
         raise ChatError(400, "bad_request", "seq: the seq of one of Claude's messages")
     if "emoji" not in req:
         raise ChatError(400, "bad_request", "emoji is required (null removes the reaction)")
-    ensure_runner(d, env)
+    r = _op(d, {"op": "react", "seq": seq, "emoji": emoji}, env)
     mark_opened(d)
-    r = _runner_call(d, {"op": "react", "seq": seq, "emoji": emoji})
     if not r.get("ok"):
         code = r.get("code") or "bad_request"
         raise ChatError(404 if code == "unknown_message" else 409 if code == "stopping" else 400, code,
@@ -605,8 +810,7 @@ def set_permission_mode(chat_id, req, env):
     mode = req.get("mode")
     if mode not in PERMISSION_MODES:
         raise ChatError(400, "bad_request", "mode: one of " + ", ".join(PERMISSION_MODES))
-    ensure_runner(d, env)  # the runner owns meta.json and the event log while it runs
-    r = _runner_call(d, {"op": "mode", "mode": mode})
+    r = _op(d, {"op": "mode", "mode": mode}, env)  # the runner owns meta.json and the event log while it runs
     if not r.get("ok"):
         raise ChatError(400, "bad_request", r.get("error") or "couldn't change the mode")
     return {"ok": True, "mode": mode}
@@ -732,6 +936,7 @@ def events(chat_id, after, wait, partial_seen=None):
     wait = max(0, min(MAX_WAIT, wait))
     deadline = time.time() + wait
     stamp = _stamp(d)
+    watch_if_outdated(d, runner_info(d))  # an update left this chat on older code: it moves once it's idle
     while True:
         evs = read_events(d, after)
         partial = read_partial(d)

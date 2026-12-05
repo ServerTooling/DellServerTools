@@ -833,6 +833,8 @@ def main():
     srv = Agent(("127.0.0.1", PORT), allowed)
     print(f"claude-rc agent {agent_update.installed_version()} on http://127.0.0.1:{PORT} for "
           f"{', '.join(sorted(allowed))}; folders under {', '.join(map(str, ROOTS))}", flush=True)
+    # Chats left on the previous version's code by an update move to this code now, or once Claude is done.
+    threading.Thread(target=chat.refresh_all, args=(ENV,), daemon=True).start()
     srv.serve_forever()
 
 

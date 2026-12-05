@@ -352,9 +352,15 @@ class FakeClaudeChats {
      * `chat/react` like the agent 1.6.3+: only an assistant event, only the listed emoji (null removes); 👍/👎 on
      * the latest reply of an idle chat with nothing said since goes to Claude as a reaction `user` message (a turn).
      */
+    /** The chat's runner is on older code and busy (the agent's `runner_outdated`): ops it doesn't know wait. */
+    @Volatile
+    var outdated = false
+
     @Synchronized
     fun react(req: JSONObject): JSONObject {
         val c = chat(req.optString("chat"))
+        if (outdated) throw Refused(409, "runner_outdated",
+            "This chat is still on older code and will update when Claude finishes the current task.")
         if (!req.has("emoji")) throw Refused(400, "bad_request", "emoji is required")
         val emoji = if (req.isNull("emoji")) null else req.optString("emoji")
         if (emoji != null && emoji !in REACTIONS) throw Refused(400, "bad_request", "emoji not allowed")

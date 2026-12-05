@@ -279,6 +279,15 @@ chat keeps going while the agent restarts or updates, and its history lives on t
 has a permission mode the app picks (1.3.0+, like the Claude app's mode sheet); model and effort stay whatever the
 user's Claude settings say.
 
+A chat's runner keeps the code it started with, so after the agent updates, chats opened before still run the old
+version's runner. The agent moves each to its current code (agents after 1.6.5): at once if the runner is idle (no turn running
+or queued, no open permission question, no background task, no turn Claude started by itself in progress), else the
+moment it becomes idle; it never restarts one while Claude works, since that would end the turn and Claude's
+background helpers. It checks on the next request to the chat and right after the agent starts. The conversation
+carries on (`claude --resume`, as after a wake); the chat logs `status` `stopped`, `ready`, then `updated`. A
+request the old runner can't do yet gets **409** `runner_outdated` ("This chat is still on older code and will
+update when Claude finishes the current task.") until then: show that message; never a bare "unknown op".
+
 ### `POST /api/v1/mode` (the older either/or mode; 1.4.0+ clients don't use it)
 
 ```json
@@ -389,7 +398,7 @@ conversation is unarchived. Restarts of Remote Control keep continuing it until 
 - `text` at most 100 000 characters; empty only with files.
 
 **200** `{"ok": true, "duplicate": false, "seq": 12}`. Messages sent while Claude works are queued in order.
-**400** `bad_request` / `unknown_file`, **409** `not_in_app` (before 1.4.0), **429** `too_many_chats`, **503** `runner_failed`,
+**400** `bad_request` / `unknown_file`, **409** `not_in_app` (before 1.4.0) / `runner_outdated`, **429** `too_many_chats`, **503** `runner_failed`,
 **507** `chat_full` (50 MB of history: start a new chat).
 
 ### `GET /api/v1/chat/events?chat=<id>&after=<seq>&wait=<s>[&pn=<n>&pl=<len>]`
@@ -416,7 +425,7 @@ Every event has `seq`, `t` (Unix time, fractional) and `type`:
 | `file` | `fileId`, `name`, `size`, `mime`, `caption` | Claude shared a file; download with `GET /api/v1/file` |
 | `turn_end` | `ok`, `interrupted`, `error`?, `woke`? | Claude finished (or was stopped, or failed). `woke: true` (1.6.4+): a turn Claude started by itself when a background task finished; it answers no `user` message |
 | `background` | `count`, `tasks` [description] | (1.6.4+) the background agents/commands Claude has running changed; `tasks` lists the top-level ones |
-| `status` | `state`: `ready`, `starting`, `idle`, `asleep`, `stopped` | the runner or Claude started or stopped |
+| `status` | `state`: `ready`, `starting`, `idle`, `asleep`, `stopped`, `updated`; `version`?, `from`? | the runner or Claude started or stopped. `updated` (agents after 1.6.5): the agent restarted this chat's runner on its new code (`version`; `from`: the version it ran, when that runner said) |
 | `reaction` | `target`, `emoji`, `answer` | (1.6.3+) the user reacted to the assistant event `target` (its `seq`) with `emoji`, replacing any reaction before; `emoji: null` removed it. `answer`: it was handed to Claude as a turn (a `user` event with `reaction: true` follows) |
 | `mode` | `mode`, `requested`? | the permission mode changed (1.3.0+): picked in the app, or by Claude (leaving plan mode); `requested` when Claude is in another mode than asked (e.g. `auto` isn't available, so `default`) |
 
@@ -459,7 +468,8 @@ What Claude sees:
 A reaction only ever points at the message it is on, so a 👍 on an old message never approves anything newer.
 **200** `{"ok": true, "answer": true, "seq": 15}` (`seq`: the `reaction` event's; `null` when nothing changed).
 **400** `bad_request` (emoji not in the list, `seq` not a number, `emoji` missing), **404** `unknown_chat` /
-`unknown_message` (`seq` isn't one of Claude's messages in this chat), **503** `runner_failed`.
+`unknown_message` (`seq` isn't one of Claude's messages in this chat), **409** `runner_outdated` (the chat's runner
+is on older code that can't react and Claude is working: it updates once Claude is done), **503** `runner_failed`.
 
 ### `POST /api/v1/chat/permission`
 
@@ -480,8 +490,8 @@ A reaction only ever points at the message it is on, so a 👍 on an old message
 Nothing else is accepted (**400** `bad_request`): never `bypassPermissions` or `dontAsk`, which skip the checks.
 A running Claude switches at once (stream-json `set_permission_mode`), even mid-turn; one that can't is restarted
 in the new mode once its turn ends, resuming the conversation. A stopped one starts in it with the next message.
-The change shows as a `mode` event. **200** `{"ok": true, "mode": "acceptEdits"}`, **409** `not_in_app` (before 1.4.0),
-**429** `too_many_chats`, **503** `runner_failed`.
+The change shows as a `mode` event. **200** `{"ok": true, "mode": "acceptEdits"}`, **409** `not_in_app` (before 1.4.0) /
+`runner_outdated`, **429** `too_many_chats`, **503** `runner_failed`.
 
 ### `POST /api/v1/upload?chat=<id>&upload=<uploadId>&name=<name>&offset=<n>&total=<bytes>`
 

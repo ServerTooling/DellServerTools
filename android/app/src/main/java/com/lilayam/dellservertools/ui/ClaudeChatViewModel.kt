@@ -564,7 +564,7 @@ class ClaudeChatViewModel(app: Application) : AndroidViewModel(app) {
                 "unknown_chat", "unknown_session" -> e.message ?: "This session no longer exists on the PC."
                 "not_trusted" -> e.message ?: "Claude hasn't been trusted in this folder yet."
                 "unknown_device", "bad_signature", "unsigned" -> "This PC doesn't know this phone any more. Pair again."
-                else -> e.message ?: "Error ${e.httpStatus}"
+                else -> e.userMessage()
             }
             causes.any { it is UnknownHostException || it is ConnectException } ->
                 "Can't reach the PC. Is Tailscale on (here and on the PC), and is the agent running?"

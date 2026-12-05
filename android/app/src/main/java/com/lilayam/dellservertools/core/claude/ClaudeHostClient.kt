@@ -16,7 +16,20 @@ class ClaudeApiException(
     message: String,
     /** For an upload chunk at the wrong offset (`wrong_offset`): the bytes the PC already has; else -1. */
     val received: Long = -1,
-) : IOException(message)
+) : IOException(message) {
+    /** What to tell the user: a plainer message for the codes that need one, else the agent's own. */
+    fun userMessage(): String = when {
+        code == "runner_outdated" -> RUNNER_OUTDATED
+        // An agent from before runner_outdated passed its runner's bare "unknown op" on.
+        message == "unknown op" -> "This chat is still on older code on the PC. Reopen it to update it."
+        else -> message ?: "Error $httpStatus"
+    }
+
+    companion object {
+        const val RUNNER_OUTDATED =
+            "This chat is still on older code and will update when Claude finishes the current task."
+    }
+}
 
 /** A folder's state as the agent reports it. */
 enum class ClaudeHealth(val label: String) {

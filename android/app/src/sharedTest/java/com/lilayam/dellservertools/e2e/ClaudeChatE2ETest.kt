@@ -208,6 +208,22 @@ class ClaudeChatE2ETest : E2ETest() {
     }
 
     @Test
+    fun aReactionWhileTheChatIsOnOlderCodeSaysItWillUpdate() {
+        agent.hasReactions = true
+        pairAndOpen()
+        switchToInApp()
+        send("hello there")
+        waitForText("You said: hello there")
+        agent.chat.outdated = true
+        compose.onNodeWithTag("msg-claude").performTouchInput { longClick() }
+        waitForTag("msg-react-row")
+        tap("react-heart")
+        waitForText("Couldn't react: This chat is still on older code and will update when Claude finishes the current task.")
+        assertTrue(compose.onAllNodes(hasText("unknown op", substring = true)).fetchSemanticsNodes().isEmpty())
+        assertTrue(agent.chat.reactions.isEmpty())
+    }
+
+    @Test
     fun noReactionsOnAnOlderAgent() {
         pairAndOpen()
         switchToInApp()

@@ -338,6 +338,22 @@ class ClaudeChatIntegrationTest {
     }
 
     @Test
+    fun `a reaction while the chat's runner is on older code says it will update, never unknown op`() {
+        agent.hasReactions = true
+        val id = inApp()
+        client.sendMessage(id, "msg-react-2", "hello", voice = false)
+        waitFor("the reply") { client.events(id, 0, 0).events.any { it is ChatEvent.TurnEnd } }
+        val reply = client.events(id, 0, 0).events.filterIsInstance<ChatEvent.Assistant>().single()
+        agent.chat.outdated = true
+        val e = assertThrows<ClaudeApiException> { client.react(id, reply.seq, "❤️") }
+        assertEquals(409, e.httpStatus)
+        assertEquals("runner_outdated", e.code)
+        assertEquals(ClaudeApiException.RUNNER_OUTDATED, e.userMessage())
+        agent.chat.outdated = false  // restarted on the new code once Claude was done
+        assertFalse(client.react(id, reply.seq, "❤️"))
+    }
+
+    @Test
     fun `a session is renamed with the exact request and the lists show the name`() {
         agent.hasSessions = true
         agent.hasRenameSession = true
