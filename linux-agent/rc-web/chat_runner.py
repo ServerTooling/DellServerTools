@@ -8,7 +8,8 @@ agent restarts or updates. The runner:
   * writes the reply being typed right now to partial.json (replaced, never appended);
   * takes commands on a unix socket (`sock`, mode 600) as one JSON line in, one JSON line out:
       send {id, text, voice, files}   react {seq, emoji}   interrupt   permission {id, allow}   mode {mode}
-      stop   ping
+      stop   ping (answers with the agent version this runner's code is from, so the agent restarts an
+      outdated runner once it's idle)
     and, from chat_mcp.py (the MCP server Claude starts): ask {tool, input}, share {path, caption};
   * starts Claude when a message arrives and resumes the same conversation (--resume) after Claude or the runner
     exited; exits by itself after CHAT_IDLE_SECONDS without work;
@@ -41,6 +42,18 @@ from datetime import datetime
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+
+
+def code_version(root=HERE.parent):
+    """The agent version this code came with (VERSION next to rc-web/), read once at start: a runner keeps the code
+    it started with after the agent updates, and the agent compares this with its own (chat.AGENT_VERSION)."""
+    try:
+        return (Path(root) / "VERSION").read_text().strip()[:32] or "dev"
+    except OSError:
+        return "dev"
+
+
+RUNNER_VERSION = code_version()
 IDLE_SECONDS = int(os.environ.get("CHAT_IDLE_SECONDS", "1200"))
 INTERRUPT_GRACE = float(os.environ.get("CHAT_INTERRUPT_GRACE", "8"))
 MAX_SHARE_BYTES = 200 * 1024 * 1024
@@ -877,7 +890,8 @@ class Runner:
             with self.lock:
                 return {"ok": True, "busy": self.pending > 0 or self.compacting is not None,
                         "claude": bool(self.proc and self.proc.poll() is None),
-                        "asks": len(self.asks), "pid": os.getpid()}
+                        "asks": len(self.asks), "pid": os.getpid(), "version": RUNNER_VERSION,
+                        "queued": len(self.queue), "background": self.background}
         if op == "send":
             return self.send(req)
         if op == "react":
@@ -895,7 +909,7 @@ class Runner:
         if op == "stop":
             threading.Thread(target=self.stop, daemon=True).start()
             return {"ok": True}
-        return {"ok": False, "error": "unknown op"}
+        return {"ok": False, "code": "unknown_op", "error": "unknown op"}
 
     def stop(self, reason="stopped"):
         with self.lock:
@@ -921,6 +935,16 @@ class Runner:
             if idle:
                 self.stop("asleep")
 
+    def note_update(self):
+        """The agent restarted this chat on its new code (chat.restart_runner left a note): say so in the log."""
+        note = self.dir / "updated"
+        try:
+            old = json.loads(note.read_text()).get("from")
+        except (OSError, ValueError, AttributeError):
+            return
+        note.unlink(missing_ok=True)
+        self.log.append("status", state="updated", version=RUNNER_VERSION, **({"from": str(old)[:32]} if old else {}))
+
     def serve(self):
         self.sock_path.unlink(missing_ok=True)
         srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
@@ -933,6 +957,7 @@ class Runner:
         threading.Thread(target=self.worker, daemon=True).start()
         threading.Thread(target=self.idle_watch, daemon=True).start()
         self.log.append("status", state="ready")
+        self.note_update()
         while True:
             conn, _ = srv.accept()
             threading.Thread(target=self.handle, args=(conn,), daemon=True).start()

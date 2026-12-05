@@ -9,7 +9,7 @@ What it does with a user message (the text after the agent's mode line):
   * FAKE_CLAUDE_REPLIES (JSON file {"substring": "reply"}): the first matching reply, else
   * "permission"  asks approve for Bash `ls`, then says whether it was allowed;
   * "share"       writes report.txt in the folder and calls share_file;
-  * "slow"        streams for ~10 s, stopping early on an interrupt control_request;
+  * "slow"        streams for ~10 s (FAKE_CLAUDE_SLOW_SECONDS), stopping early on an interrupt control_request;
   * "crash"       exits in the middle of the turn;
   * "background"  starts a background task and ends the turn; ~1 s later (FAKE_CLAUDE_BG_SECONDS) the task finishes
                   and Claude starts a turn by itself to report it, as Claude Code does for a task notification;
@@ -282,7 +282,7 @@ def main():
         elif "slow" in said_first.lower():
             emit({"type": "stream_event", "session_id": sid, "parent_tool_use_id": None,
                   "event": {"type": "content_block_start", "index": 0, "content_block": {"type": "text"}}})
-            for i in range(100):
+            for i in range(int(float(os.environ.get("FAKE_CLAUDE_SLOW_SECONDS", "10")) * 10)):
                 if interrupt.wait(0.1):
                     break
                 emit({"type": "stream_event", "session_id": sid, "parent_tool_use_id": None,

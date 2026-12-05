@@ -269,7 +269,7 @@ class ClaudeHostViewModel : ViewModel() {
                 "forbidden" -> "The PC refused this phone's Tailscale account. Sign in to Tailscale as the PC's owner."
                 "not_trusted" -> "Claude hasn't been trusted in this folder yet. Start Remote Control once and answer its trust " +
                     "question (or open Claude there on the PC), then switch."
-                else -> e.message ?: "Error ${e.httpStatus}"
+                else -> e.userMessage()
             }
             causes.any { it is UnknownHostException || it is ConnectException } ->
                 "Can't reach the PC. Is Tailscale on (here and on the PC), and is the agent running?"

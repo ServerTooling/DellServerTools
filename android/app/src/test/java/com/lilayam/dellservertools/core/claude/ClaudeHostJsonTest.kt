@@ -57,4 +57,15 @@ class ClaudeHostJsonTest {
         assertTrue(done.updated)
         assertFalse(ClaudeHostJson.updateResult(JSONObject("{}")).updated)
     }
+
+    @Test
+    fun `error codes that need it get a plainer message`() {
+        val outdated = ClaudeApiException(409, "runner_outdated", "whatever the agent said")
+        assertEquals("This chat is still on older code and will update when Claude finishes the current task.",
+            outdated.userMessage())
+        // An agent from before runner_outdated passing its runner's bare reply on.
+        assertEquals("This chat is still on older code on the PC. Reopen it to update it.",
+            ClaudeApiException(400, "bad_request", "unknown op").userMessage())
+        assertEquals("That chat is full.", ClaudeApiException(507, "chat_full", "That chat is full.").userMessage())
+    }
 }
