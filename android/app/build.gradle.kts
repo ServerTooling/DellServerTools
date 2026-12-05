@@ -4,6 +4,11 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+val testForks: Int = (findProperty("testForks") as String?)?.let { value ->
+    value.toIntOrNull()?.takeIf { it > 0 }
+        ?: throw GradleException("-PtestForks must be a positive integer, got '$value'")
+} ?: (Runtime.getRuntime().availableProcessors() / 3).coerceIn(2, 10)
+
 android {
     namespace = "com.lilayam.dellservertools"
     compileSdk = 35
@@ -83,7 +88,10 @@ android {
             it.useJUnitPlatform()
             // Robolectric UI tests leak state between tests in one JVM; give each test class its own.
             it.forkEvery = 1
-            it.maxParallelForks = 2
+            // Forked JVMs are the only test parallelism, so scale them with the machine: a third of the
+            // cores (each fork is ~1 GB with Robolectric), clamped to 2..10 so small CI runners keep
+            // today's 2 and big PCs don't exhaust RAM. Override with -PtestForks=N.
+            it.maxParallelForks = testForks
             it.testLogging {
                 events("failed")
                 exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
