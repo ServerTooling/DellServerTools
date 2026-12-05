@@ -771,8 +771,9 @@ private fun SpeakPanel(state: ClaudeChatUiState, folder: String, host: String, v
             }
             VoicePhase.SPEAKING -> {
                 Text(v.said, color = c.text, fontSize = 22.sp, modifier = Modifier.testTag("speak-said"))
-                Text("Tap anywhere or press play/pause to cut in · full answer saved to chat", color = c.muted, fontSize = 13.sp,
-                    modifier = Modifier.padding(top = 10.dp))
+                // Only a hand cuts in: the mic is off while Claude talks (it would hear the phone's own voice).
+                Text("Tap anywhere, the mic or play/pause to cut in · full answer saved to chat", color = c.muted,
+                    fontSize = 13.sp, modifier = Modifier.padding(top = 10.dp).testTag("speak-hint"))
             }
             VoicePhase.NEEDS_OK -> {
                 Text(v.said, color = c.text, fontSize = 20.sp, modifier = Modifier.testTag("speak-question"))

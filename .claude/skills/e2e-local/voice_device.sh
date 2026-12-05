@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Layer 4: the fake-audio voice loop on the emulator (VoiceLoopDeviceTest, including barge-in: talking while Claude
-# works and over its voice; timings go to logcat under the tag BargeInTiming). The device's TTS synthesizes the user's
+# Layer 4: the fake-audio voice loop on the emulator (VoiceLoopDeviceTest, including hands-free: talking while Claude
+# works, and pressing the mic over its voice; timings go to logcat under the tag VoiceTiming). The device's TTS synthesizes the user's
 # words, the app's AndroidSpeechIn feeds them to the device recognizer (EXTRA_AUDIO_SOURCE), the app talks to this
 # checkout's agent on the host (contract_agent.py: scripted Claude, loopback counts as the Tailscale owner, so it
 # is reachable from the emulator at 10.0.2.2), and AndroidSpeechOut says the replies.
@@ -19,7 +19,7 @@ trap 'exec 3>&- 2>/dev/null; wait 2>/dev/null; rm -rf "$WORK"' EXIT
 # A throwaway device secret for this run only; never printed.
 SECRET=$(python3 -c 'import secrets; print(secrets.token_hex(32))')
 mkfifo "$WORK/in"
-# A long spoken reply for the barge-in scenarios (the user talks over it, or lets it play out).
+# A long spoken reply for the hands-free scenarios (the user presses the mic over it, or lets it play out).
 cat >"$WORK/replies.json" <<'JSON'
 {"story": "<spoken>Once upon a time there was a small server in a cold basement. Every night it ran the tests, sent the reports, and waited patiently for the morning. One day a new fan arrived, and the server finally slept well.</spoken> The end."}
 JSON
