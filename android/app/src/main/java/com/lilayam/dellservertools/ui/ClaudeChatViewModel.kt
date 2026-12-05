@@ -502,6 +502,8 @@ class ClaudeChatViewModel(app: Application) : AndroidViewModel(app) {
             viewModelScope.launch { withContext(Dispatchers.Default) { delay(ms) }; block() }
         }, timer = { ms, block ->
             viewModelScope.launch { withContext(Dispatchers.Default) { delay(ms) }; block() }
+        }, endpointTimer = { ms, block ->
+            viewModelScope.launch { withContext(Dispatchers.Default) { delay(ms) }; block() }
         })
         v.seed(_state.value.sync.events)
         voice = v

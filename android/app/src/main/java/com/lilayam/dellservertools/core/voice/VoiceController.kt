@@ -65,6 +65,11 @@ class VoiceController(
     private val later: (ms: Long, block: () -> Unit) -> Unit = { _, block -> block() },
     /** Runs a block after [ms] for the "still working" lines; never fires unless given (tests drive it by hand). */
     private val timer: (ms: Long, block: () -> Unit) -> Unit = { _, _ -> },
+    /**
+     * Runs a block after [ms] for the app's own end of an utterance ([ENDPOINT_MS]); never fires unless given (tests
+     * drive it by hand).
+     */
+    private val endpointTimer: (ms: Long, block: () -> Unit) -> Unit = { _, _ -> },
 ) {
     private val machine = VoiceStateMachine()
     private val _state = MutableStateFlow(machine.state)
@@ -378,14 +383,43 @@ class VoiceController(
             /** This recognizer is the one running: never one cancelled before, nor anything while Claude talks. */
             private fun live() = listening && token == listenToken && !speaking && !statusSaying
 
+            /** The words on screen, sent if the recognizer doesn't end the utterance itself. */
+            private var lastPartial = ""
+            private var quietGen = 0
+
             override fun onPartial(text: String) = synchronized(this@VoiceController) {
-                if (live()) input(VoiceInput.Heard(text, final = false))
+                if (live()) {
+                    if (text.isNotBlank()) lastPartial = text
+                    input(VoiceInput.Heard(text, final = false))
+                    endpointAfterQuiet()
+                }
             }
 
             override fun onFinal(text: String) = synchronized(this@VoiceController) {
                 if (live()) {
                     listening = false
+                    quietGen++
                     input(VoiceInput.Heard(text, final = true))
+                }
+            }
+
+            /**
+             * Hands-free, the utterance ends [ENDPOINT_MS] after the last new words, whatever the recognizer does: it
+             * may ignore the silence length asked for and sit on a finished sentence for 5 to 10 s. What's on screen
+             * is sent. Never while the mic is held (only the release ends that).
+             */
+            private fun endpointAfterQuiet() {
+                val gen = ++quietGen
+                val s = machine.state
+                if (lastPartial.isBlank() || s.phase != VoicePhase.LISTENING || s.held) return
+                endpointTimer(ENDPOINT_MS) {
+                    synchronized(this@VoiceController) {
+                        if (gen == quietGen && live() && machine.state.phase == VoicePhase.LISTENING && !machine.state.held) {
+                            listening = false
+                            speechIn.cancel()
+                            input(VoiceInput.Heard(lastPartial, final = true))
+                        }
+                    }
                 }
             }
 
@@ -406,6 +440,13 @@ class VoiceController(
 
     companion object {
         const val MIC_GAP_MS = 300L
+
+        /**
+         * No new words for this long ends a hands-free utterance. The same as the silence asked of the recognizer
+         * ([com.lilayam.dellservertools.voice.AndroidSpeechIn.COMPLETE_SILENCE_MS]): partials trail speech by a few
+         * hundred ms, so about 1.5 s of actual silence, and pauses to think mid-sentence aren't cut.
+         */
+        const val ENDPOINT_MS = 2_000L
 
         /** Claude's replies take 10 to 30 seconds: the first "still working" comes before the silence feels lost. */
         const val FIRST_UPDATE_MS = 10_000L
