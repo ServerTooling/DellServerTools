@@ -4,6 +4,11 @@ import android.Manifest
 import android.os.Build
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.hasContentDescription
@@ -134,6 +139,32 @@ class ClaudeChatE2ETest : E2ETest() {
         send("share the report")
         waitForTag("file-report.txt")
         waitForText("Here is the report.")
+    }
+
+    @Test
+    fun repliesShowTheirMarkdownFormatted() {
+        pairAndOpen()
+        switchToInApp()
+        agent.chat.replies += "## Plan\nThis is **important** and `code`.\n\n- first item\n- second item\n\n" +
+            "See [the docs](https://example.com/docs).\n\n| Name | Size |\n|---|---:|\n| `a.txt` | 12 |"
+        send("show me formatting")
+        waitForTag("md-table")
+        compose.onNodeWithTag("md-heading").assertTextEquals("Plan")
+        compose.onNodeWithText("This is important and code.").assertExists()
+        compose.onNodeWithText("first item").assertExists()
+        compose.onNodeWithTag("md-list").assertExists()
+        compose.onNodeWithText("a.txt").assertExists()
+        // None of the markup itself is on screen.
+        for (raw in listOf("**", "|---|", "](", "## ", "- first", "`")) {
+            assertTrue(raw, compose.onAllNodes(hasText(raw, substring = true)).fetchSemanticsNodes().isEmpty())
+        }
+        // The link is a real link: its text carries the URL and it can be tapped.
+        val docs = compose.onNodeWithText("See the docs.").fetchSemanticsNode()
+        val text = docs.config[SemanticsProperties.Text].single()
+        val link = text.getLinkAnnotations(0, text.length).single().item as LinkAnnotation.Url
+        assertEquals("https://example.com/docs", link.url)
+        assertTrue(compose.onAllNodes(hasClickAction() and hasAnyAncestor(hasText("See the docs.")), useUnmergedTree = true)
+            .fetchSemanticsNodes().isNotEmpty())
     }
 
     @Test
