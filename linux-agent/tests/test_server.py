@@ -1,7 +1,12 @@
 """The agent's HTTP API: Tailscale owner check, CSRF header, pairing, signatures and the endpoints."""
+import contextlib
+import io
 import secrets
 import shutil
+import socket
+import struct
 import subprocess
+import threading
 import time
 import unittest
 from unittest import mock
@@ -20,6 +25,45 @@ class AgentTest(unittest.TestCase):
 
     def tearDown(self):
         self.agent.close()
+
+    # ---------------------------------------------------------------- dropped connections
+
+    def test_a_client_that_hangs_up_before_the_answer_leaves_no_traceback(self):
+        # The phone drops long polls: the answer then goes to a closed socket (EPIPE / ECONNRESET).
+        wrote = threading.Event()
+
+        def slow_answer(handler):
+            time.sleep(0.5)  # the client is gone by now
+            try:
+                handler._send(200, b"x" * (4 * 1024 * 1024))
+            finally:
+                wrote.set()
+
+        err = io.StringIO()
+        with mock.patch.object(server.Handler, "do_GET", slow_answer), contextlib.redirect_stderr(err):
+            s = socket.create_connection(("127.0.0.1", self.agent.port))
+            s.sendall(f"GET /api/v1/info HTTP/1.1\r\nHost: x\r\nTailscale-User-Login: {OWNER}\r\n\r\n".encode())
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))  # close with a reset
+            s.close()
+            self.assertTrue(wrote.wait(10))
+            time.sleep(0.3)
+        self.assertNotIn("Traceback", err.getvalue())
+        self.assertNotIn("BrokenPipeError", err.getvalue())
+        # The agent keeps answering.
+        code, _ = self.agent.signed("GET", "/api/v1/info", secret=SECRET)
+        self.assertEqual(200, code)
+
+    def test_a_reset_while_reading_the_request_is_quiet_too(self):
+        err = io.StringIO()
+        with mock.patch.object(server.Handler, "do_GET", side_effect=ConnectionResetError), \
+                contextlib.redirect_stderr(err):
+            s = socket.create_connection(("127.0.0.1", self.agent.port))
+            s.sendall(f"GET /api/v1/info HTTP/1.1\r\nHost: x\r\nTailscale-User-Login: {OWNER}\r\n\r\n".encode())
+            s.settimeout(5)
+            self.assertEqual(b"", s.recv(100))  # closed without an answer
+            s.close()
+            time.sleep(0.3)
+        self.assertNotIn("Traceback", err.getvalue())
 
     # ---------------------------------------------------------------- Tailscale owner
 
