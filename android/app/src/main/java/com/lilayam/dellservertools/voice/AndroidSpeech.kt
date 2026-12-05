@@ -22,20 +22,31 @@ import java.util.UUID
 
 /**
  * Speech to text with Android's [SpeechRecognizer]. A new recognizer for every utterance, destroyed as soon as it
- * has a result, so the mic is never open while [AndroidSpeechOut] talks (half duplex: the phone can't hear itself).
+ * has a result. It never runs while [AndroidSpeechOut] says a reply (it has no echo cancelling: the phone would hear
+ * itself); [AndroidVoiceWatch] listens then instead.
  *
  * [audioSource] feeds a recording instead of the mic (Android 13+, `EXTRA_AUDIO_SOURCE`): the voice loop test plays
  * a synthetic "Hi, hello, can you hear me?" through the real recognizer this way.
  */
 class AndroidSpeechIn(
     private val context: Context,
+    /** After a barge-in, the recognizer hears what [watch] caught (Android 13+), so the first words aren't lost. */
+    val watch: AndroidVoiceWatch? = null,
     private val audioSource: (() -> ParcelFileDescriptor?)? = null,
 ) : SpeechIn {
     private val main = Handler(Looper.getMainLooper())
     private var recognizer: SpeechRecognizer? = null
     private var source: ParcelFileDescriptor? = null
 
-    override fun start(listener: SpeechIn.Listener) {
+    override fun start(listener: SpeechIn.Listener) = begin(listener, audioSource)
+
+    override fun startAfterBargeIn(listener: SpeechIn.Listener) {
+        // Taken now, on the caller's thread: the watcher stops right after this returns.
+        val caught = watch?.handOff()
+        begin(listener, caught?.let { pfd -> { pfd } } ?: audioSource)
+    }
+
+    private fun begin(listener: SpeechIn.Listener, audioSource: (() -> ParcelFileDescriptor?)?) {
         main.post {
             release()
             if (!SpeechRecognizer.isRecognitionAvailable(context)) {
@@ -68,7 +79,9 @@ class AndroidSpeechIn(
                 override fun onError(error: Int) {
                     release()
                     when (error) {
-                        SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> listener.onNothing()
+                        // Busy/client: a restart too soon after the last one (listening along restarts often).
+                        SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT,
+                        SpeechRecognizer.ERROR_RECOGNIZER_BUSY, SpeechRecognizer.ERROR_CLIENT -> listener.onNothing()
                         SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> listener.onError("The app needs the microphone permission.")
                         SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT ->
                             listener.onError("Speech recognition needs a connection.")
