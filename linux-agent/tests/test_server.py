@@ -63,6 +63,23 @@ class AgentTest(unittest.TestCase):
         self.assertTrue(body["hostname"])
         self.assertEqual({"model": "claude-sonnet-5-5", "effort": "high"}, body["defaults"])
 
+    def test_app_version_header_is_logged_once_per_change_and_listed_in_info(self):
+        with mock.patch("sys.stderr") as err:
+            code, body = self.agent.signed("GET", "/api/v1/info", secret=SECRET)
+            self.assertEqual({}, body["appVersions"])  # an older app sends none
+            for _ in range(2):
+                code, body = self.agent.signed("GET", "/api/v1/info", secret=SECRET,
+                                               headers={"X-App-Version": "1.2.3-debug"})
+            self.assertEqual(200, code)
+            self.assertEqual({"Pixel-test": "1.2.3-debug"}, body["appVersions"])
+            # Not signed, but never trusted either: junk is ignored, not logged.
+            code, body = self.agent.signed("GET", "/api/v1/info", secret=SECRET,
+                                           headers={"X-App-Version": "1.0 $(rm -rf ~)"})
+            self.assertEqual({"Pixel-test": "1.2.3-debug"}, body["appVersions"])
+        logged = "".join(c.args[0] for c in err.write.call_args_list)
+        self.assertEqual(1, logged.count("device Pixel-test: app 1.2.3-debug"))
+        self.assertNotIn("rm -rf", logged)
+
     def test_stats_need_a_signature_and_report_host_health(self):
         self.assertEqual(401, self.agent.request("GET", "/api/v1/stats")[0])
         code, body = self.agent.signed("GET", "/api/v1/stats", secret=SECRET)

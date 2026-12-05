@@ -76,11 +76,7 @@ class AndroidSpeechIn(
                     }
                 }
             })
-            val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
-                .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-                .putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault().toLanguageTag())
-                .putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, context.packageName)
+            val intent = recognizerIntent(context.packageName)
             if (audioSource != null && Build.VERSION.SDK_INT >= 33) {
                 source = audioSource.invoke()
                 source?.let {
@@ -114,6 +110,36 @@ class AndroidSpeechIn(
 
     private fun best(b: Bundle?): String? =
         b?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
+
+    companion object {
+        /**
+         * Words said to Claude that a general recognizer gets wrong ("Claude" comes out as "clot" or "cloth"):
+         * the recognizer favours them (Android 13+, `EXTRA_BIASING_STRINGS`).
+         */
+        val BIASING = arrayListOf("Claude", "tmux", "main", "PR", "pull request", "worktree", "sudo", "helper")
+
+        /**
+         * The silence that ends an utterance. The recognizer's default cut off about one in ten mid-sentence, when
+         * the user paused to think; recognizers may treat it as a hint only.
+         */
+        const val COMPLETE_SILENCE_MS = 2_000L
+        const val POSSIBLY_COMPLETE_SILENCE_MS = 1_500L
+
+        fun recognizerIntent(packageName: String, sdk: Int = Build.VERSION.SDK_INT): Intent {
+            val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+                .putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault().toLanguageTag())
+                .putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, packageName)
+                .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, COMPLETE_SILENCE_MS)
+                .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS,
+                    POSSIBLY_COMPLETE_SILENCE_MS)
+            if (sdk >= Build.VERSION_CODES.TIRAMISU) {
+                intent.putStringArrayListExtra(RecognizerIntent.EXTRA_BIASING_STRINGS, ArrayList(BIASING))
+            }
+            return intent
+        }
+    }
 }
 
 /**

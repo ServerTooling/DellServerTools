@@ -55,7 +55,7 @@ sealed interface VoiceEffect {
     data class Answer(val id: String, val allow: Boolean) : VoiceEffect
 
     /**
-     * A short line while Claude works ("Got it.", "Still working."), so a driver knows they were heard. Said only
+     * A short line while Claude works ("One sec.", "Still working."), so a driver knows they were heard. Said only
      * while nothing else is said or heard, and never changes the phase: anything else said cuts it off.
      */
     data class Status(val text: String) : VoiceEffect
@@ -340,7 +340,7 @@ class VoiceStateMachine(initial: VoiceState = VoiceState()) {
     companion object {
         const val SAY_YES_OR_NO = "Sorry, please say yes or no."
         const val SAY_FAILED = "Something went wrong on the PC. The details are in the chat."
-        const val SAY_HEARD = "Got it."
+        const val SAY_HEARD = "One sec."
 
         /** "Still working", with what kind of thing Claude is doing when that's known; never a command or path. */
         fun stillWorking(tool: String): String {
