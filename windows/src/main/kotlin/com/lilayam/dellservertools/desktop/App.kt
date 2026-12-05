@@ -1,0 +1,86 @@
+package com.lilayam.dellservertools.desktop
+
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import com.lilayam.dellservertools.core.ServerProfile
+import com.lilayam.dellservertools.core.ServerType
+import com.lilayam.dellservertools.desktop.claude.ClaudeAccess
+import com.lilayam.dellservertools.desktop.claude.ClaudeChatScreen
+import com.lilayam.dellservertools.desktop.claude.ClaudeHostScreen
+import com.lilayam.dellservertools.desktop.claude.LinuxPcEditScreen
+import com.lilayam.dellservertools.desktop.runners.RunnersScreen
+
+sealed interface Screen {
+    data object Profiles : Screen
+    data class Edit(val profileId: String?, val prefill: ServerProfile? = null, val notice: String? = null) : Screen
+    /** [initialCommand], if given, is run once the SSH shell connects (Android's openShell). */
+    data class Terminal(val profileId: String, val initialCommand: String? = null) : Screen
+    data class IdracPreview(val profileId: String) : Screen
+    data class Proxmox(val profileId: String) : Screen
+    data class Runners(val profileId: String) : Screen
+    /** Add (null) or edit a Linux PC running the claude-rc agent, pairing it. */
+    data class LinuxPcEdit(val profileId: String?) : Screen
+    data class ClaudeHost(val profileId: String) : Screen
+    data class ClaudeChat(val profileId: String, val folder: String, val target: com.lilayam.dellservertools.core.claude.ChatTarget) : Screen
+}
+
+/** Navigation root. */
+@Composable
+fun App(
+    services: Services,
+    updates: com.lilayam.dellservertools.desktop.update.UpdateController? = null,
+    onExit: () -> Unit = {},
+) {
+    var screen by remember { mutableStateOf<Screen>(Screen.Profiles) }
+    val back = { screen = Screen.Profiles }
+    MaterialTheme {
+        Surface {
+            when (val s = screen) {
+                Screen.Profiles -> ProfilesScreen(
+                    services,
+                    onAdd = { screen = Screen.Edit(null) },
+                    onEdit = { id -> screen = if (services.profile(id)?.type == ServerType.LINUX_CLAUDE) Screen.LinuxPcEdit(id) else Screen.Edit(id) },
+                    onOpen = { p ->
+                        screen = when (p.type) {
+                            ServerType.PROXMOX -> Screen.Proxmox(p.id)
+                            // Unpaired: pair first.
+                            ServerType.LINUX_CLAUDE -> if (ClaudeAccess.isPaired(services, p)) Screen.ClaudeHost(p.id) else Screen.LinuxPcEdit(p.id)
+                            else -> Screen.Terminal(p.id)
+                        }
+                    },
+                    onAddLinuxPc = { screen = Screen.LinuxPcEdit(null) },
+                    onPreview = { screen = Screen.IdracPreview(it) },
+                    onImport = { screen = Screen.Edit(it.profile.id.takeIf { _ -> it.existing }, it.profile.takeIf { _ -> !it.existing }, it.message) },
+                    updates = updates,
+                    onExit = onExit,
+                )
+                is Screen.Edit -> ProfileEditScreen(services, s.profileId, onDone = back, prefill = s.prefill, notice = s.notice)
+                is Screen.Terminal -> services.profile(s.profileId)?.let { TerminalScreen(services, it, s.initialCommand, back) } ?: back()
+                is Screen.IdracPreview -> services.profile(s.profileId)?.let { IdracPreviewScreen(services, it, back) } ?: back()
+                is Screen.Proxmox -> services.profile(s.profileId)?.let {
+                    ProxmoxScreen(services, it, back, onShell = { cmd -> screen = Screen.Terminal(it.id, cmd) }, onRunners = { screen = Screen.Runners(it.id) })
+                } ?: back()
+                is Screen.Runners -> services.profile(s.profileId)?.let { RunnersScreen(services, it, onBack = { screen = Screen.Proxmox(s.profileId) }) } ?: back()
+                is Screen.LinuxPcEdit -> LinuxPcEditScreen(services, s.profileId) { message ->
+                    val p = s.profileId?.let(services::profile) ?: services.profiles.value.lastOrNull()
+                    // Just paired: straight to the PC; otherwise back to the list.
+                    screen = if (message != null && p != null && p.type == ServerType.LINUX_CLAUDE) Screen.ClaudeHost(p.id) else Screen.Profiles
+                }
+                is Screen.ClaudeHost -> services.profile(s.profileId)?.let { p ->
+                    ClaudeHostScreen(services, p, back, onEdit = { screen = Screen.LinuxPcEdit(p.id) }) { folder, target ->
+                        screen = Screen.ClaudeChat(p.id, folder, target)
+                    }
+                } ?: back()
+                is Screen.ClaudeChat -> services.profile(s.profileId)?.let { p ->
+                    ClaudeChatScreen(services, p, s.folder, s.target, onBack = { screen = Screen.ClaudeHost(p.id) },
+                        onEdit = { screen = Screen.LinuxPcEdit(p.id) })
+                } ?: back()
+            }
+        }
+    }
+}
