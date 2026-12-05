@@ -119,12 +119,29 @@ class VoiceActivityTest {
     }
 
     @Test
-    fun `a run of words from a reply is echo, one word of it is not`() {
+    fun `a run of words from a reply is echo, and so are one or two of its words`() {
         val g = EchoGuard()
         g.saying("Here is a long answer about the build.")
         assertTrue(g.isEcho("about the build", 0))
-        assertFalse(g.isEcho("build", 0))
-        assertFalse(g.isEcho("the about", 0))  // not in order
+        assertTrue(g.isEcho("build", 0))
+        assertTrue(g.isEcho("the about", 0))  // a short utterance may come in any order
+        assertFalse(g.isEcho("the answer about build", 0))  // longer ones must be a run
+        assertFalse(g.isEcho("stop", 0))
+        assertFalse(g.isEcho("build it", 0))  // one word the reply never said
+    }
+
+    @Test
+    fun `the first word of a reply heard back is echo whatever its case or punctuation`() {
+        val g = EchoGuard()
+        g.saying("Yes. Everything from our sessions is merged into main.")
+        assertTrue(g.isEcho("yes", 0))
+        assertTrue(g.isEcho("Yes!", 0))
+        g.quiet(0)
+        g.saying("Sorry. Short version\u2019s done.")
+        assertTrue(g.isEcho("sorry", 100))
+        assertTrue(g.isEcho("short version's", 100))
+        assertFalse(g.isEcho("stop", 100))
+        assertFalse(g.isEcho("wait, change of plan", 100))
     }
 
     @Test
