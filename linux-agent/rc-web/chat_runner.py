@@ -95,7 +95,7 @@ SYSTEM_PROMPT = ("You are being used from the DellServerTools phone app. When yo
                  "yourself, but hand any task that needs more (coding, tests, builds, research, long reads) to a "
                  "background agent (the Agent tool with run_in_background), tell the user in a sentence what you "
                  "started, and end your turn. Don't wait for it or poll it: you are told when it finishes, and then "
-                 "you give the user the result. Run at most 3 background agents at once: when 3 are running, queue "
+                 "you give the user the result. Run at most 5 background agents at once: when 5 are running, queue "
                  "further work, tell the user it is queued, and start it when one finishes. While helpers work, "
                  "answer new messages at once; when asked how things are going, check on them. "
                  "The user can react to your messages with an emoji. A message that is only a [Reaction] line is "

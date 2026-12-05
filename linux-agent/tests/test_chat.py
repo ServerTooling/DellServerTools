@@ -184,7 +184,7 @@ class ChatTest(unittest.TestCase):
         prompt = argv[argv.index("--append-system-prompt") + 1]
         self.assertIn("Stay available to talk", prompt)
         self.assertIn("run_in_background", prompt)
-        self.assertIn("at most 3 background agents at once", prompt)
+        self.assertIn("at most 5 background agents at once", prompt)
         self.assertIn("queue", prompt)
 
     def test_a_background_task_wakes_claude_and_its_turn_is_marked_woke(self):
