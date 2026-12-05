@@ -148,4 +148,42 @@ class VoiceStateMachineTest {
         assertEquals(listOf(VoiceEffect.Speak("The docs are done.")), m.on(VoiceInput.SpeechDone))
         assertTrue(m.on(VoiceInput.Unprompted(" ")).isEmpty())
     }
+
+    @Test
+    fun `an early reply is said at once and its turn's end says nothing more`() {
+        m.on(VoiceInput.MicPressed)
+        m.on(VoiceInput.Heard("q", final = true))
+        assertEquals(listOf(VoiceEffect.Speak("Answer.")), m.on(VoiceInput.EarlyReply("Answer.")))
+        assertTrue(m.state.earlySaid)
+        assertTrue(m.on(VoiceInput.EarlyReply("Answer again.")).isEmpty())  // once per turn
+        assertTrue(m.on(VoiceInput.SpeechDone).isEmpty())
+        assertEquals(VoicePhase.THINKING, m.state.phase)
+        assertTrue(m.on(VoiceInput.StillWorking).isEmpty())
+        assertTrue(m.on(VoiceInput.ReplyReady("Answer, reworded.")).isEmpty())
+        assertEquals(VoicePhase.IDLE, m.state.phase)
+        assertEquals(0, m.state.awaiting)
+        assertFalse(m.state.earlySaid)
+    }
+
+    @Test
+    fun `an early reply while the user holds the mic waits, and is said once`() {
+        m.on(VoiceInput.MicTapped)
+        m.on(VoiceInput.Heard("q", final = true))
+        m.on(VoiceInput.MicPressed)
+        assertTrue(m.on(VoiceInput.EarlyReply("Answer.")).isEmpty())
+        assertTrue(m.on(VoiceInput.ReplyReady("Answer.")).isEmpty())
+        assertEquals(listOf(VoiceEffect.Send("more"), VoiceEffect.Speak("Answer.")),
+            m.on(VoiceInput.Heard("more", final = true)))
+    }
+
+    @Test
+    fun `an early reply with nothing awaited is stale and a retracted one leaves the reply to come`() {
+        assertTrue(m.on(VoiceInput.EarlyReply("Old.")).isEmpty())
+        m.on(VoiceInput.MicPressed)
+        m.on(VoiceInput.Heard("q", final = true))
+        m.on(VoiceInput.EarlyReply("Not yours."))
+        m.on(VoiceInput.SpeechDone)
+        m.on(VoiceInput.EarlyReplyRetracted)
+        assertEquals(listOf(VoiceEffect.Speak("Yours.")), m.on(VoiceInput.ReplyReady("Yours.")))
+    }
 }

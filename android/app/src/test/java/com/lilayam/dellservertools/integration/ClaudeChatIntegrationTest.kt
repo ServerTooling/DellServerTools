@@ -141,6 +141,41 @@ class ClaudeChatIntegrationTest {
     }
 
     @Test
+    fun `speak mode says the spoken part while the rest of the reply still streams, and only once`() {
+        val chat = inApp()
+        val sync = ChatSync(client.chatApi(), chat, MemoryCache(), waitSeconds = 2)
+        val speech = ScriptedSpeech()
+        val voice = VoiceController(speech.input, speech.output, object : VoiceChat {
+            override fun sendVoice(text: String) = sync.enqueue(text, voice = true).id
+            override fun interrupt() = client.interrupt(chat)
+            override fun answer(id: String, allow: Boolean) = client.answerPermission(chat, id, allow)
+        })
+        sync.onEvents = voice::onEvents
+        sync.onPartial = voice::onPartial
+        sync.start(scope)
+        try {
+            voice.input(VoiceInput.MicPressed)
+            speech.input.say("do something slow")
+            voice.input(VoiceInput.MicReleased)
+            waitFor("the message to reach Claude") { agent.chat.sent.isNotEmpty() }
+            agent.chat.typing(chat, "<spoken>Working on it, about a minute.</spoken> First I")
+            waitFor("the early spoken part") { speech.output.spoken.isNotEmpty() }
+            assertEquals(listOf("Working on it, about a minute."), speech.output.spoken)
+            assertTrue(sync.state.value.events.none { it is ChatEvent.TurnEnd }, "spoken only at the turn's end")
+            agent.chat.typing(chat, "<spoken>Working on it, about a minute.</spoken> First I read the logs, then")
+            agent.chat.finishSlow(chat, "<spoken>Working on it, about a minute.</spoken> First I read the logs, then fixed it.")
+            waitFor("the turn's end") { sync.state.value.events.any { it is ChatEvent.TurnEnd } }
+            waitFor("the turn to close") { voice.state.value.awaiting == 0 }
+            assertEquals(listOf("Working on it, about a minute."), speech.output.spoken)
+            assertTrue(speech.echoRisks.isEmpty(), speech.echoRisks.toString())
+        } finally {
+            voice.close()
+            sync.stop()
+            speech.close()
+        }
+    }
+
+    @Test
     fun `switching from voice to typing in the same chat is per message`() {
         val chat = inApp()
         val sync = ChatSync(client.chatApi(), chat, MemoryCache(), waitSeconds = 1)

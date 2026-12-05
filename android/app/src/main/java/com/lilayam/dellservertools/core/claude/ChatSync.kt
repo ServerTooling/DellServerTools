@@ -110,6 +110,9 @@ class ChatSync(
     /** Called on the PC's events as they arrive (after the state has them): speak mode listens here. */
     var onEvents: (List<ChatEvent>) -> Unit = {}
 
+    /** Called after every poll with the reply being typed (after [onEvents]): speak mode says a reply early here. */
+    var onPartial: (ChatPartial?) -> Unit = {}
+
     init {
         cache.load(cacheKey)?.let { c -> _state.value = ChatSyncState(events = c.events.sortedBy { it.seq }, outgoing = c.outgoing) }
     }
@@ -227,6 +230,7 @@ class ChatSync(
             persist()
             onEvents(fresh)
         }
+        onPartial(page.partial)
     }
 
     private fun persist() {
