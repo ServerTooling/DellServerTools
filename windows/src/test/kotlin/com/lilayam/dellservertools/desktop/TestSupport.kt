@@ -17,6 +17,7 @@ import org.apache.sshd.server.SshServer
 import org.apache.sshd.server.auth.password.PasswordAuthenticator
 import org.apache.sshd.server.channel.ChannelSession
 import org.apache.sshd.server.command.Command
+import org.apache.sshd.server.command.CommandFactory
 import org.apache.sshd.server.shell.ShellFactory
 
 /** Polls [check] until it holds or [timeoutMs] passes (the controllers work on background threads). */
@@ -43,6 +44,9 @@ class MemoryHostKeys : HostKeyStore {
  */
 class FakeSsh(legacyOnly: Boolean) : AutoCloseable {
     val commands = java.util.concurrent.CopyOnWriteArrayList<String>()
+
+    /** Files stored through exec channels (`cat > 'path' && chmod 700 'path'`, as ScriptUpload does), by path. */
+    val uploads = java.util.concurrent.ConcurrentHashMap<String, ByteArray>()
     private val server = SshServer.setUpDefaultServer()
 
     init {
@@ -58,11 +62,30 @@ class FakeSsh(legacyOnly: Boolean) : AutoCloseable {
         server.passwordAuthenticator = PasswordAuthenticator { user, password, _ -> user == "root" && password == "calvin" }
         server.keyboardInteractiveAuthenticator = null
         server.shellFactory = ShellFactory { Shell() }
+        server.commandFactory = CommandFactory { _, command -> Exec(command) }
         server.start()
     }
 
     val port: Int get() = server.port
     override fun close() = server.stop(true)
+
+    private inner class Exec(private val command: String) : Command {
+        private lateinit var input: InputStream
+        private var exit: ExitCallback? = null
+        override fun setInputStream(input: InputStream) { this.input = input }
+        override fun setOutputStream(out: OutputStream) = Unit
+        override fun setErrorStream(err: OutputStream) = Unit
+        override fun setExitCallback(callback: ExitCallback) { exit = callback }
+        override fun destroy(channel: ChannelSession) = Unit
+        override fun start(channel: ChannelSession, env: Environment) {
+            thread(isDaemon = true) {
+                val path = Regex("^cat > '(.*)' && chmod 700 '.*'$").find(command)?.groupValues?.get(1)
+                val body = runCatching { input.readBytes() }.getOrDefault(ByteArray(0))
+                if (path != null) uploads[path] = body
+                exit?.onExit(if (path != null) 0 else 127)
+            }
+        }
+    }
 
     private inner class Shell : Command {
         private lateinit var input: InputStream

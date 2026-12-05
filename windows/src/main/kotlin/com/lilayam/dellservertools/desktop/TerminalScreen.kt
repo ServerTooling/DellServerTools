@@ -53,6 +53,7 @@ fun TerminalScreen(services: Services, profile: ServerProfile, onBack: () -> Uni
         val state by controller.state.collectAsState()
         val focus = remember { FocusRequester() }
         var pending by remember { mutableStateOf<QuickCommand?>(null) }
+        var pasteScript by remember { mutableStateOf(false) }
         LaunchedEffect(Unit) { controller.connect(profile, password) }
         LaunchedEffect(state.status) { if (state.status == ConnectionStatus.CONNECTED) focus.requestFocus() }
 
@@ -84,8 +85,16 @@ fun TerminalScreen(services: Services, profile: ServerProfile, onBack: () -> Uni
                     )
                 }
             }
+            if (profile.type != ServerType.IDRAC6) {
+                OutlinedButton(
+                    onClick = { pasteScript = true },
+                    enabled = state.status == ConnectionStatus.CONNECTED,
+                    modifier = Modifier.testTag("paste-script"),
+                ) { Text("Paste script") }
+            }
             state.error?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.testTag("terminalError")) }
             state.message?.let { Text(it, modifier = Modifier.testTag("terminalMessage")) }
+            TerminalKeyBar(profile.type == ServerType.IDRAC6, state.status == ConnectionStatus.CONNECTED, controller::sendRaw)
             Box(
                 Modifier.fillMaxSize().background(Color.Black).focusRequester(focus).focusable()
                     .onKeyEvent { e ->
@@ -109,6 +118,7 @@ fun TerminalScreen(services: Services, profile: ServerProfile, onBack: () -> Uni
                 }
             }
         }
+        if (pasteScript) PasteScriptDialog(controller::saveScript) { pasteScript = false }
         pending?.let { q ->
             AlertDialog(
                 onDismissRequest = { pending = null },

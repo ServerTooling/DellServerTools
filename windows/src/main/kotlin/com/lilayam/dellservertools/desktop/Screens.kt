@@ -47,17 +47,33 @@ fun ProfilesScreen(
     onEdit: (String) -> Unit,
     onOpen: (ServerProfile) -> Unit,
     onPreview: (String) -> Unit,
+    onImport: (JnlpImport.Outcome) -> Unit = {},
     updates: com.lilayam.dellservertools.desktop.update.UpdateController? = null,
     onExit: () -> Unit = {},
 ) {
     val profiles by services.profiles.collectAsState()
+    var importError by remember { mutableStateOf<String?>(null) }
     val update = updates?.state?.collectAsState()?.value
     LaunchedEffect(updates) { updates?.checkNow() }
     Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Text("Servers", style = MaterialTheme.typography.headlineSmall)
-            Button(onClick = onAdd, modifier = Modifier.testTag("addServer")) { Text("Add server") }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(
+                    onClick = {
+                        // Android's "Import .jnlp": Dell's viewer.jnlp only tells the app the iDRAC address and username.
+                        FilePicker.pick("Import viewer.jnlp")?.let { file ->
+                            JnlpImport.fromFile(file, services.profiles.value)
+                                .onSuccess { importError = null; onImport(it) }
+                                .onFailure { importError = it.message }
+                        }
+                    },
+                    modifier = Modifier.testTag("import-jnlp"),
+                ) { Text("Import .jnlp") }
+                Button(onClick = onAdd, modifier = Modifier.testTag("addServer")) { Text("Add server") }
+            }
         }
+        importError?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.testTag("importError")) }
         update?.available?.let { r ->
             Card(Modifier.fillMaxWidth().testTag("updateBanner")) {
                 Row(Modifier.padding(12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -109,23 +125,26 @@ fun ProfilesScreen(
 }
 
 @Composable
-fun ProfileEditScreen(services: Services, profileId: String?, onDone: () -> Unit) {
+fun ProfileEditScreen(services: Services, profileId: String?, onDone: () -> Unit, prefill: ServerProfile? = null, notice: String? = null) {
     val existing = remember(profileId) { profileId?.let(services::profile) }
-    var type by remember { mutableStateOf(existing?.type ?: ServerType.IDRAC6) }
-    var name by remember { mutableStateOf(existing?.name.orEmpty()) }
-    var host by remember { mutableStateOf(existing?.host.orEmpty()) }
-    var username by remember { mutableStateOf(existing?.username ?: "root") }
-    var port by remember { mutableStateOf((existing?.port ?: ServerProfile.defaultPort(type)).toString()) }
-    var sshPort by remember { mutableStateOf((existing?.sshPort ?: 22).toString()) }
-    var webPort by remember { mutableStateOf((existing?.webPort ?: 443).toString()) }
-    var realm by remember { mutableStateOf(existing?.realm ?: "pam") }
-    var tokenId by remember { mutableStateOf(existing?.apiTokenId.orEmpty()) }
+    // A viewer.jnlp import pre-fills a new profile; fields start from it as they would from a saved one.
+    val seed = existing ?: prefill
+    var type by remember { mutableStateOf(seed?.type ?: ServerType.IDRAC6) }
+    var name by remember { mutableStateOf(seed?.name.orEmpty()) }
+    var host by remember { mutableStateOf(seed?.host.orEmpty()) }
+    var username by remember { mutableStateOf(seed?.username ?: "root") }
+    var port by remember { mutableStateOf((seed?.port ?: ServerProfile.defaultPort(type)).toString()) }
+    var sshPort by remember { mutableStateOf((seed?.sshPort ?: 22).toString()) }
+    var webPort by remember { mutableStateOf((seed?.webPort ?: 443).toString()) }
+    var realm by remember { mutableStateOf(seed?.realm ?: "pam") }
+    var tokenId by remember { mutableStateOf(seed?.apiTokenId.orEmpty()) }
     var secret by remember { mutableStateOf("") }
-    var remember by remember { mutableStateOf(existing?.rememberPassword ?: false) }
+    var remember by remember { mutableStateOf(seed?.rememberPassword ?: false) }
     val valid = host.isNotBlank() && username.isNotBlank() && port.toIntOrNull() != null
 
     Column(Modifier.fillMaxSize().padding(16.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(if (existing == null) "Add server" else "Edit server", style = MaterialTheme.typography.headlineSmall)
+        notice?.let { Text(it, modifier = Modifier.testTag("editNotice")) }
         if (existing == null) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 editableTypes.forEach { t ->
@@ -168,7 +187,7 @@ fun ProfileEditScreen(services: Services, profileId: String?, onDone: () -> Unit
                 enabled = valid,
                 modifier = Modifier.testTag("saveServer"),
                 onClick = {
-                    val base = existing ?: ServerProfile(type = type, name = name, host = host, username = username)
+                    val base = existing ?: prefill ?: ServerProfile(type = type, name = name, host = host, username = username)
                     services.save(
                         base.copy(
                             name = name.trim(),

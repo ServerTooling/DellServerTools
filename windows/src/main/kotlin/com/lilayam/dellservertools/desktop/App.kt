@@ -7,11 +7,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import com.lilayam.dellservertools.core.ServerProfile
 import com.lilayam.dellservertools.core.ServerType
 
 sealed interface Screen {
     data object Profiles : Screen
-    data class Edit(val profileId: String?) : Screen
+    data class Edit(val profileId: String?, val prefill: ServerProfile? = null, val notice: String? = null) : Screen
     data class Terminal(val profileId: String) : Screen
     data class IdracPreview(val profileId: String) : Screen
     data class Proxmox(val profileId: String) : Screen
@@ -40,10 +41,11 @@ fun App(
                         }
                     },
                     onPreview = { screen = Screen.IdracPreview(it) },
+                    onImport = { screen = Screen.Edit(it.profile.id.takeIf { _ -> it.existing }, it.profile.takeIf { _ -> !it.existing }, it.message) },
                     updates = updates,
                     onExit = onExit,
                 )
-                is Screen.Edit -> ProfileEditScreen(services, s.profileId, onDone = back)
+                is Screen.Edit -> ProfileEditScreen(services, s.profileId, onDone = back, prefill = s.prefill, notice = s.notice)
                 is Screen.Terminal -> services.profile(s.profileId)?.let { TerminalScreen(services, it, back) } ?: back()
                 is Screen.IdracPreview -> services.profile(s.profileId)?.let { IdracPreviewScreen(services, it, back) } ?: back()
                 is Screen.Proxmox -> services.profile(s.profileId)?.let { ProxmoxScreen(services, it, back) { screen = Screen.Terminal(it.id) } } ?: back()
