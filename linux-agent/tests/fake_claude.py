@@ -161,10 +161,15 @@ def compact(sid):
     context["tokens"], context["calls"] = BASE_TOKENS + post, []
 
 
-def background_job(sid, voice):
-    """A background task: running, then done, then the turn Claude starts by itself to give its result."""
+def start_background(sid, voice):
+    """Starts a background task inside the turn, as Claude does: it is running before the turn's result."""
     task = {"task_id": "a" + uuid.uuid4().hex[:16], "task_type": "local_agent", "description": "Run the tests"}
     emit({"type": "system", "subtype": "background_tasks_changed", "tasks": [task], "session_id": sid})
+    threading.Thread(target=background_job, args=(sid, voice, task), daemon=True).start()
+
+
+def background_job(sid, voice, task):
+    """A background task: done after a while, then the turn Claude starts by itself to give its result."""
     time.sleep(float(os.environ.get("FAKE_CLAUDE_BG_SECONDS", "1")))
     emit({"type": "system", "subtype": "task_notification", "task_id": task["task_id"], "status": "completed",
           "summary": "All tests pass.", "session_id": sid})
@@ -291,7 +296,7 @@ def main():
         elif "background" in said_first.lower():
             say = "I started the tests in the background."
             reply_text(f"<spoken>{say}</spoken>" if voice else say, sid)
-            threading.Thread(target=background_job, args=(sid, voice), daemon=True).start()
+            start_background(sid, voice)
             result(sid, True, say)
         elif "crash" in said_first.lower():
             emit({"type": "stream_event", "session_id": sid, "parent_tool_use_id": None,
