@@ -19,7 +19,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 /**
- * Speak mode's background loop against the real agent (fake_claude.py "background"): the phone says "Got it.", speaks
+ * Speak mode's background loop against the real agent (fake_claude.py "background"): the phone says "One sec.", speaks
  * the immediate reply, answers another message while the helper runs, then speaks the result of the turn Claude
  * starts by itself (`turn_end` with `woke`).
  */
@@ -48,7 +48,7 @@ class ClaudeVoiceBackgroundContractTest {
     }
 
     @Test
-    fun `voice send, Got it, the immediate reply, an answer while the helper works, then the woke result`() {
+    fun `voice send, One sec, the immediate reply, an answer while the helper works, then the woke result`() {
         val c = agent.client
         val id = c.startChat("myproject").id
         val sync = ChatSync(c.chatApi(), id, MemoryCache(), waitSeconds = 5)
@@ -65,7 +65,7 @@ class ClaudeVoiceBackgroundContractTest {
             speech.input.say("run the tests in the background")
             voice.input(VoiceInput.MicReleased)
             waitFor("the immediate reply") { speech.output.spoken.isNotEmpty() }
-            assertEquals("Got it.", speech.output.statuses.firstOrNull())
+            assertEquals("One sec.", speech.output.statuses.firstOrNull())
             assertEquals(listOf("I started the tests in the background."), speech.output.spoken)
 
             // The helper is still running: this is answered at once, not after it.

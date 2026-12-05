@@ -42,9 +42,12 @@ class VoiceStateMachineTest {
     fun `listening never starts while speaking`() {
         m.on(VoiceInput.MicTapped)
         m.on(VoiceInput.Heard("q", final = true))
+        assertTrue(m.state.listeningAlong)  // hands-free: listening while Claude works
         val fx = m.on(VoiceInput.ReplyReady("Answer."))
-        assertEquals(listOf(VoiceEffect.Speak("Answer.")), fx)
-        // Nothing but SpeechDone (or a cut-in, which stops the voice first) opens the mic.
+        // The background mic closes before Claude talks.
+        assertEquals(listOf(VoiceEffect.CancelListening, VoiceEffect.Speak("Answer.")), fx)
+        assertFalse(m.state.listeningAlong)
+        // Nothing but SpeechDone (or a cut-in or barge-in, which stop the voice first) opens the recognizer.
         assertFalse(m.on(VoiceInput.Activity("x")).contains(VoiceEffect.StartListening))
         assertEquals(listOf(VoiceEffect.StartListening), m.on(VoiceInput.SpeechDone))
     }

@@ -123,8 +123,11 @@ class ClaudeChatIntegrationTest {
             assertTrue(agent.chat.sent.single().voice)
             assertEquals(listOf("Yes, I can hear you."), speech.output.spoken)
 
-            // The mic opens again after the voice is done, and a permission question is answered by voice.
-            waitFor("the mic to reopen") { speech.input.starts == 2 }
+            // The mic opens again after the voice is done (it listened along while Claude worked, and closed while it
+            // talked), and a permission question is answered by voice.
+            waitFor("the mic to reopen") {
+                voice.state.value.phase == com.lilayam.dellservertools.core.voice.VoicePhase.LISTENING && speech.input.listening
+            }
             speech.input.say("run the permission check")
             waitFor("the question") { speech.output.spoken.size == 2 }
             assertEquals("Claude wants to run a command. Allow it? Say yes or no.", speech.output.spoken[1])
@@ -132,6 +135,41 @@ class ClaudeChatIntegrationTest {
             waitFor("the answer's reply") { speech.output.spoken.size == 3 }
             assertTrue(agent.chat.answers.single().endsWith(" allow"))
             assertEquals("Done, all 12 tests pass.", speech.output.spoken[2])
+            assertTrue(speech.echoRisks.isEmpty(), speech.echoRisks.toString())
+        } finally {
+            voice.close()
+            sync.stop()
+            speech.close()
+        }
+    }
+
+    @Test
+    fun `hands-free the user can talk while Claude works and over its voice`() {
+        val chat = inApp()
+        val sync = ChatSync(client.chatApi(), chat, MemoryCache(), waitSeconds = 2)
+        val speech = ScriptedSpeech(autoFinish = false)
+        val voice = VoiceController(speech.input, speech.output, object : VoiceChat {
+            override fun sendVoice(text: String) = sync.enqueue(text, voice = true).id
+            override fun interrupt() = client.interrupt(chat)
+            override fun answer(id: String, allow: Boolean) = client.answerPermission(chat, id, allow)
+        }, watch = speech.watch)
+        sync.onEvents = voice::onEvents
+        sync.start(scope)
+        try {
+            voice.input(VoiceInput.MicTapped)
+            speech.input.say("Hi, hello, can you hear me?")
+            // Said while Claude works on the first: goes out as a second message, without waiting for the reply.
+            speech.input.say("And a second question.")
+            waitFor("both messages") { agent.chat.sent.size == 2 }
+            waitFor("the reply to be spoken") { speech.output.speaking }
+            assertTrue(speech.watch.watching)
+            // Over the reply: the voice stops at once, the words go out as a normal message, Claude isn't stopped.
+            speech.input.say("Wait, one more thing.")
+            waitFor("the voice to stop") { !speech.output.speaking }
+            waitFor("the third message") { agent.chat.sent.size == 3 }
+            assertEquals(listOf("Hi, hello, can you hear me?", "And a second question.", "Wait, one more thing."),
+                agent.chat.sent.map { it.text })
+            assertEquals(0, agent.chat.interrupts)
             assertTrue(speech.echoRisks.isEmpty(), speech.echoRisks.toString())
         } finally {
             voice.close()

@@ -60,8 +60,9 @@ class VoiceInterruptionsTest {
     @Test
     fun `the steering-wheel button does the same as a tap`() {
         claudeSaying()
+        val before = speech.log.size
         voice.input(VoiceInput.CutIn)  // what VoiceService sends for play/pause
-        assertEquals(listOf("listen", "heard: tell me", "speak: A long answer.", "stop", "listen"), speech.log)
+        assertEquals(listOf("stop", "listen"), speech.log.drop(before))
     }
 
     @Test
@@ -109,9 +110,10 @@ class VoiceInterruptionsTest {
     @Test
     fun `the engine finishing just after a cut-in starts nothing`() {
         claudeSaying()
+        val starts = speech.input.starts
         voice.input(VoiceInput.CutIn)
         speech.output.finish()  // a late "done" from the speech engine
-        assertEquals(2, speech.input.starts)
+        assertEquals(starts + 1, speech.input.starts)
         assertEquals(VoicePhase.LISTENING, state.phase)
     }
 
@@ -122,9 +124,10 @@ class VoiceInterruptionsTest {
         voice.input(VoiceInput.MicTapped)
         speech.input.say("first question")
         voice.input(VoiceInput.MicPressed)  // adding to it while Claude works
+        val pressed = speech.log.size
         voice.onEvents(listOf(user("msg1"), reply("<spoken>First answer.</spoken>"), end()))
         assertTrue(speech.output.spoken.isEmpty(), "spoke over the user")
-        assertFalse(speech.log.contains("cancel"), "cut the user off")
+        assertFalse(speech.log.drop(pressed).contains("cancel"), "cut the user off")
         speech.input.say("and the second")
         voice.input(VoiceInput.MicReleased)
         assertEquals(listOf("first question", "and the second"), chat.sent)

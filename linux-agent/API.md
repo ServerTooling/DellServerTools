@@ -81,6 +81,11 @@ signature = hex(HMAC-SHA256(key, message))
 
 The agent compares in constant time and remembers each `(device, nonce)` for 130 s.
 
+The app also sends `X-App-Version` (its version name, e.g. `1.4.2` or `1.4.2-debug`) on every request, pairing
+included. It is informational only, so it is **not** part of the signature: the agent logs it when a device's value
+changes and lists the last one per device in `GET info` (`appVersions`), and never decides anything by it. Values
+outside `[0-9A-Za-z][0-9A-Za-z.+_-]{0,39}` are ignored. Older apps don't send it.
+
 | Status | `code` | When |
 | --- | --- | --- |
 | 401 | `unsigned` | a signing header is missing |
@@ -141,7 +146,8 @@ below); Remote Control sessions keep whatever the Claude app sets.
 {"agentVersion": "1.4.0", "apiVersion": 1, "hostname": "mypc",
  "defaults": {"model": "Claude's default", "effort": "default"}, "user": "Me",
  "features": ["chat", "permission_mode", "sessions", "move_to_remote_control", "rename_session",
-  "reactions", "auto_compact"], "capabilities": {"ffmpeg": true, "whisper": false}}
+  "reactions", "auto_compact"], "capabilities": {"ffmpeg": true, "whisper": false},
+ "appVersions": {"Pixel-8": "1.4.2"}}
 ```
 
 `features` (1.2.0+) lists optional parts of the API; a client hides in-app chat unless it holds `chat`, and the
@@ -152,6 +158,9 @@ Claude's messages (`chat/react`); without it a client hides them. `auto_compact`
 themselves and log `compact` events (see the chat events).
 `capabilities`: what the PC adds to audio/video attachments (`ffmpeg`: frames and 16 kHz audio; `whisper`:
 a transcript, when `whisper-cli`/`whisper-cpp` and `WHISPER_MODEL` exist).
+
+`appVersions`: the `X-App-Version` each paired device sent last since the agent started (see Signing); empty
+until one does.
 
 `agentVersion` is `dev` when run from a checkout without a valid `VERSION`. `user` is the
 `Tailscale-User-Name` header (may be `null`). A client should refuse an `apiVersion` it doesn't know.
