@@ -225,7 +225,8 @@ class VoiceInterruptionsTest {
         voice.input(VoiceInput.MicPressed)
         speech.input.say("long job")
         voice.input(VoiceInput.MicReleased)
-        voice.onEvents(listOf(user("msg1"), reply("<spoken>Halfway.</spoken>")))
+        // Halfway through, nothing complete to say yet (a finished <spoken> part would be said at once).
+        voice.onEvents(listOf(user("msg1"), reply("Halfway.")))
         voice.input(VoiceInput.StopWork)
         voice.onEvents(listOf(end(ok = false, interrupted = true)))
         assertTrue(speech.output.spoken.isEmpty())

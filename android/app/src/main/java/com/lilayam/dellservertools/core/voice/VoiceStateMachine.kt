@@ -27,6 +27,11 @@ data class VoiceState(
     val queuedReply: String? = null,
     /** A permission question that came while the user was talking: asked once they finish. */
     val queuedQuestion: VoiceQuestion? = null,
+    /**
+     * The oldest awaited reply was already said (or queued) from its `<spoken>` part while the rest still streams:
+     * its turn's end says nothing more, and no "still working" lines come in between.
+     */
+    val earlySaid: Boolean = false,
 ) {
     /** The user is talking (holding the mic, or words already heard): nothing may cut them off. */
     val userTalking: Boolean get() = phase == VoicePhase.LISTENING && (mic == MicMode.HOLD || heard.isNotEmpty())
@@ -64,6 +69,15 @@ sealed interface VoiceInput {
     data object HeardNothing : VoiceInput
     data class ListenFailed(val message: String) : VoiceInput
     data class ReplyReady(val spoken: String) : VoiceInput
+
+    /**
+     * The `<spoken>` part of the oldest awaited reply, complete while the rest of the turn still streams: said now,
+     * and the turn's [ReplyReady] or [TurnEnded] later says nothing more.
+     */
+    data class EarlyReply(val spoken: String) : VoiceInput
+
+    /** What [EarlyReply] said turned out to belong to a woke turn: the awaited reply is still to come. */
+    data object EarlyReplyRetracted : VoiceInput
 
     /** Claude spoke up by itself (background work it handed off finished): said like a reply, answering nothing. */
     data class Unprompted(val spoken: String) : VoiceInput
@@ -159,9 +173,16 @@ class VoiceStateMachine(initial: VoiceState = VoiceState()) {
                 doneListening(fx)
             }
             is VoiceInput.ReplyReady -> if (s.awaiting > 0) {  // else: stale (the work was stopped)
-                state = s.copy(awaiting = s.awaiting - 1)
+                state = s.copy(awaiting = s.awaiting - 1, earlySaid = false)
+                // Said early already (or queued for when the user stops talking): the turn is just over now.
+                if (!s.earlySaid) say(fx, input.spoken)
+                else if (s.phase == VoicePhase.THINKING && state.awaiting == 0) afterSpeech(fx)
+            }
+            is VoiceInput.EarlyReply -> if (s.awaiting > 0 && !s.earlySaid && input.spoken.isNotBlank()) {
+                state = s.copy(earlySaid = true)
                 say(fx, input.spoken)
             }
+            VoiceInput.EarlyReplyRetracted -> state = s.copy(earlySaid = false)
             is VoiceInput.Unprompted -> if (input.spoken.isNotBlank() && s.phase != VoicePhase.SPEAKING) {
                 say(fx, input.spoken)
             } else if (input.spoken.isNotBlank()) {
@@ -169,8 +190,9 @@ class VoiceStateMachine(initial: VoiceState = VoiceState()) {
                 state = s.copy(queuedReply = listOfNotNull(s.queuedReply, input.spoken).joinToString(" "))
             }
             is VoiceInput.TurnEnded -> if (s.awaiting > 0) {
-                state = s.copy(awaiting = s.awaiting - 1)
-                if (!input.interrupted) {
+                state = s.copy(awaiting = s.awaiting - 1, earlySaid = false)
+                // A turn that fails after its reply was said: the details are on the screen, the user has an answer.
+                if (!input.interrupted && !s.earlySaid) {
                     say(fx, SAY_FAILED)
                 } else if (s.phase == VoicePhase.THINKING && state.awaiting == 0) {
                     state = state.copy(activity = "")
@@ -197,7 +219,7 @@ class VoiceStateMachine(initial: VoiceState = VoiceState()) {
                 }
             }
             is VoiceInput.Activity -> state = s.copy(activity = input.text, activityTool = input.tool)
-            VoiceInput.StillWorking -> if (s.phase == VoicePhase.THINKING && s.awaiting > 0 && s.question == null) {
+            VoiceInput.StillWorking -> if (s.phase == VoicePhase.THINKING && s.awaiting > 0 && s.question == null && !s.earlySaid) {
                 fx += VoiceEffect.Status(stillWorking(s.activityTool))
             }
             VoiceInput.CutIn -> when (s.phase) {
@@ -226,7 +248,7 @@ class VoiceStateMachine(initial: VoiceState = VoiceState()) {
                 if (s.phase == VoicePhase.LISTENING || s.phase == VoicePhase.NEEDS_OK) fx += VoiceEffect.CancelListening
                 fx += VoiceEffect.InterruptClaude
                 state = s.copy(phase = VoicePhase.IDLE, question = null, activity = "", heard = "", awaiting = 0,
-                    queuedReply = null, queuedQuestion = null)
+                    queuedReply = null, queuedQuestion = null, earlySaid = false)
             }
             VoiceInput.Yes, VoiceInput.No -> if (s.phase == VoicePhase.NEEDS_OK && s.question != null) {
                 fx += VoiceEffect.StopSpeaking
