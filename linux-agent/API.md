@@ -94,7 +94,10 @@ The agent compares in constant time and remembers each `(device, nonce)` for 130
 
 ### Folder status
 
-One per subfolder of `~/repos` (or each `RC_WEB_ROOTS` entry), hidden folders excluded:
+One per subfolder of `~/repos` (or each `RC_WEB_ROOTS` entry), hidden folders excluded. 1.6.1+ also leaves out
+linked git worktrees (a folder whose `.git` file points into another repository's `.git/worktrees/`, e.g.
+`~/repos/myproject-feature`): the repository they belong to lists them under `folders[].worktrees` in `GET stats`.
+A linked worktree marked to start at boot is still listed, so the app can see and turn off what boot starts:
 
 ```json
 {
