@@ -73,7 +73,7 @@ class VoiceInterruptionsTest {
         voice.onEvents(listOf(user("msg1"), reply("<spoken>Long.</spoken>"), end()))
         voice.input(VoiceInput.CutIn)
         assertEquals(VoicePhase.IDLE, state.phase)
-        assertEquals(1, speech.input.starts)
+        assertEquals(2, speech.input.starts)  // the first run, and the one after the pause while held; none after
     }
 
     @Test

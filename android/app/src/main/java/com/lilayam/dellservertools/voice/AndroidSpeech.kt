@@ -69,9 +69,9 @@ class AndroidSpeechIn(
                 override fun onError(error: Int) {
                     release()
                     when (error) {
+                        SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> listener.onNothing()
                         // Busy/client: a restart too soon after the last one (listening along restarts often).
-                        SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT,
-                        SpeechRecognizer.ERROR_RECOGNIZER_BUSY, SpeechRecognizer.ERROR_CLIENT -> listener.onNothing()
+                        SpeechRecognizer.ERROR_RECOGNIZER_BUSY, SpeechRecognizer.ERROR_CLIENT -> listener.onBusy()
                         SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> listener.onError("The app needs the microphone permission.")
                         SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT ->
                             listener.onError("Speech recognition needs a connection.")

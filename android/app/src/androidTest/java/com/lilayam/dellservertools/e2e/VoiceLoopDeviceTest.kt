@@ -101,6 +101,7 @@ class VoiceLoopDeviceTest {
             override fun onFinal(text: String) { log += "final:$text"; listener.onFinal(text) }
             override fun onNothing() { log += "nothing"; listener.onNothing() }
             override fun onError(message: String) { log += "error:$message"; listener.onError(message) }
+            override fun onBusy() { log += "busy"; listener.onBusy() }
         }
         override fun finish() = real.finish()
         override fun cancel() = real.cancel()

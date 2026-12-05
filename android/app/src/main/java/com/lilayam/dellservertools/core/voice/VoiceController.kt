@@ -14,6 +14,9 @@ interface SpeechIn {
         fun onFinal(text: String)
         fun onNothing()
         fun onError(message: String)
+
+        /** The engine was busy (started again too soon after the last run): nothing heard. */
+        fun onBusy() = onNothing()
     }
 
     fun start(listener: Listener)
@@ -388,6 +391,10 @@ class VoiceController(
 
             override fun onNothing() = synchronized(this@VoiceController) {
                 if (live()) { listening = false; input(VoiceInput.HeardNothing) }
+            }
+
+            override fun onBusy() = synchronized(this@VoiceController) {
+                if (live()) { listening = false; input(VoiceInput.ListenBusy) }
             }
 
             override fun onError(message: String) = synchronized(this@VoiceController) {

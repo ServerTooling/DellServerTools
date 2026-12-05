@@ -43,6 +43,15 @@ data class VoiceState(
      * left over from before. Only the buttons, or the mic once the voice stopped, answer.
      */
     val asking: Boolean = false,
+    /**
+     * Hold to talk, with the mic still held: pauses never end it. The recognizer stops by itself after a silence, so
+     * what it heard is kept in [heldText] and it starts again; only releasing the mic sends.
+     */
+    val held: Boolean = false,
+    /** What earlier recognizer runs heard while the mic was held, sent with the rest on release. */
+    val heldText: String = "",
+    /** Busy recognizer errors in a row while held: a few are retried, then it's an error (no endless loop). */
+    val heldBusy: Int = 0,
 ) {
     /** The user is talking (holding the mic, or words already heard): nothing may cut them off. */
     val userTalking: Boolean
@@ -87,6 +96,9 @@ sealed interface VoiceInput {
     data class Heard(val text: String, val final: Boolean) : VoiceInput
     data object HeardNothing : VoiceInput
     data class ListenFailed(val message: String) : VoiceInput
+
+    /** The recognizer was busy (started again too soon): nothing heard, but retrying in a tight loop won't help. */
+    data object ListenBusy : VoiceInput
     data class ReplyReady(val spoken: String) : VoiceInput
 
     /**
@@ -148,6 +160,7 @@ class VoiceStateMachine(initial: VoiceState = VoiceState()) {
                 else -> listen(fx, MicMode.HOLD)
             }
             VoiceInput.MicReleased -> if (s.mic == MicMode.HOLD && (s.phase == VoicePhase.LISTENING || s.phase == VoicePhase.NEEDS_OK)) {
+                state = s.copy(held = false)
                 fx += VoiceEffect.FinishListening
             }
             VoiceInput.MicTapped -> when (s.phase) {
@@ -173,8 +186,19 @@ class VoiceStateMachine(initial: VoiceState = VoiceState()) {
                 VoicePhase.IDLE -> listen(fx, MicMode.OPEN)
             }
             is VoiceInput.Heard -> when {
+                // Held: a final result is only a pause. Keep it and listen on; the transcript shows all of it.
+                s.phase == VoicePhase.LISTENING && s.held -> {
+                    val all = joinHeard(s.heldText, input.text)
+                    if (!input.final) {
+                        state = s.copy(heard = all, heldBusy = 0)
+                    } else {
+                        state = s.copy(heard = all, heldText = all, heldBusy = 0)
+                        fx += VoiceEffect.StartListening
+                    }
+                }
                 s.phase == VoicePhase.LISTENING || (s.phase == VoicePhase.THINKING && s.listeningAlong) -> {
-                    val text = input.text.trim()
+                    // After a release, what the held mic heard before comes first.
+                    val text = if (s.phase == VoicePhase.LISTENING) joinHeard(s.heldText, input.text) else input.text.trim()
                     when {
                         // Words over the background mic: the user is talking now (replies wait for them).
                         !input.final -> if (text.isNotEmpty() || s.phase == VoicePhase.LISTENING) {
@@ -189,7 +213,7 @@ class VoiceStateMachine(initial: VoiceState = VoiceState()) {
                         else -> {
                             fx += VoiceEffect.Send(text)
                             state = s.copy(phase = VoicePhase.THINKING, heard = text, activity = "", activityTool = "",
-                                awaiting = s.awaiting + 1, listeningAlong = false)
+                                awaiting = s.awaiting + 1, listeningAlong = false, heldText = "")
                             // Heard and sent: say so at once, unless something that waited is said instead; and
                             // hands-free, keep listening while Claude works on it.
                             if (!deliverQueued(fx)) {
@@ -216,10 +240,22 @@ class VoiceStateMachine(initial: VoiceState = VoiceState()) {
                 else -> Unit
             }
             VoiceInput.HeardNothing -> when {
+                // Silence while held: listen on.
+                s.phase == VoicePhase.LISTENING && s.held -> fx += VoiceEffect.StartListening
+                // Released, and the last run heard nothing more: what the held mic heard is the message.
+                s.phase == VoicePhase.LISTENING && s.heldText.isNotEmpty() -> return on(VoiceInput.Heard("", final = true))
                 s.phase == VoicePhase.LISTENING -> doneListening(fx)
                 s.phase == VoicePhase.THINKING && s.listeningAlong -> listenAlong(fx)  // silence so far: go on
             }
             // NEEDS_OK: the big buttons stay; asking again would nag.
+            VoiceInput.ListenBusy -> when {
+                s.phase == VoicePhase.LISTENING && s.held && s.heldBusy < HELD_BUSY_RETRIES -> {
+                    state = s.copy(heldBusy = s.heldBusy + 1)
+                    fx += VoiceEffect.StartListening
+                }
+                s.phase == VoicePhase.LISTENING && s.held -> return on(VoiceInput.ListenFailed(SAY_BUSY))
+                else -> return on(VoiceInput.HeardNothing)
+            }
             is VoiceInput.ListenFailed -> if (s.phase == VoicePhase.LISTENING) {
                 state = s.copy(mic = MicMode.HOLD, error = input.message)
                 doneListening(fx)
@@ -317,6 +353,9 @@ class VoiceStateMachine(initial: VoiceState = VoiceState()) {
         // Each flag only means something in its phase.
         if (state.phase != VoicePhase.THINKING && state.listeningAlong) state = state.copy(listeningAlong = false)
         if (state.phase != VoicePhase.NEEDS_OK && state.asking) state = state.copy(asking = false)
+        if (state.phase != VoicePhase.LISTENING && (state.held || state.heldText.isNotEmpty() || state.heldBusy > 0)) {
+            state = state.copy(held = false, heldText = "", heldBusy = 0)
+        }
         return fx
     }
 
@@ -328,7 +367,8 @@ class VoiceStateMachine(initial: VoiceState = VoiceState()) {
     }
 
     private fun listen(fx: MutableList<VoiceEffect>, mic: MicMode = state.mic) {
-        state = state.copy(phase = VoicePhase.LISTENING, mic = mic, heard = "", error = null, listeningAlong = false)
+        state = state.copy(phase = VoicePhase.LISTENING, mic = mic, heard = "", error = null, listeningAlong = false,
+            held = mic == MicMode.HOLD, heldText = "", heldBusy = 0)
         fx += VoiceEffect.StartListening
     }
 
@@ -411,6 +451,12 @@ class VoiceStateMachine(initial: VoiceState = VoiceState()) {
         const val SAY_YES_OR_NO = "Sorry, please say yes or no."
         const val SAY_FAILED = "Something went wrong on the PC. The details are in the chat."
         const val SAY_HEARD = "One sec."
+        const val SAY_BUSY = "Speech recognition is busy. Release the mic and try again."
+        const val HELD_BUSY_RETRIES = 3
+
+        /** What the held mic heard so far, then the words of the next run. */
+        fun joinHeard(before: String, next: String): String =
+            listOf(before.trim(), next.trim()).filter { it.isNotEmpty() }.joinToString(" ")
 
         /** "Still working", with what kind of thing Claude is doing when that's known; never a command or path. */
         fun stillWorking(tool: String): String {
