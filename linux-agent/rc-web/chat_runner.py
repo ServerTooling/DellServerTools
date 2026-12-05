@@ -595,11 +595,16 @@ class Runner:
             self.apply_mode((r.get("response") or {}).get("mode") or mode)
             return
         # A Claude Code that can't change the mode while it runs: restart it in the new mode once it's idle; the
-        # next message resumes the same conversation.
-        self.apply_mode(mode)
+        # next message resumes the same conversation. The mode event goes out only after an idle Claude has exited,
+        # so a message sent once the app shows the new mode starts a new Claude instead of reaching the old one.
         with self.lock:
+            changed = mode != self.mode()
+            self.meta["permissionMode"] = mode
+            self.save_meta()
             self.restart_for_mode = True
         self.restart_if_idle()
+        if changed:
+            self.log.append("mode", mode=mode)
 
     def restart_if_idle(self):
         with self.lock:
