@@ -40,6 +40,8 @@ class NodeWorkbench(
     /** Reloads the resource list after an action (the controller's refresh). */
     private val refreshResources: () -> Unit = {},
     private val pollMs: Long = 1_000,
+    /** After a certificate change: reconnects once pveproxy is back, trusting the given fingerprint (Android's vm.reconnectWithCertificate). */
+    private val reconnectWithCertificate: (String?) -> Unit = {},
 ) {
     private val _state = MutableStateFlow(WorkbenchState())
     val state: StateFlow<WorkbenchState> = _state.asStateFlow()
@@ -48,6 +50,11 @@ class NodeWorkbench(
     fun nodes(): List<String> = resources().filter { it.type == "node" }.map { it.node }
     fun guests(): List<ClusterResource> =
         resources().filter { it.guestType != null && it.vmid != null && !it.template }.sortedBy { it.vmid }
+
+    fun reconnectWithCertificate(fingerprint: String?) = reconnectWithCertificate.invoke(fingerprint)
+
+    /** The cluster resources as last loaded (for pickers of nodes, guests and storages). */
+    fun resourceList(): List<ClusterResource> = resources()
 
     fun clearMessage() = _state.update { it.copy(message = null) }
     fun showMessage(text: String) = _state.update { it.copy(message = text) }

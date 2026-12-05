@@ -268,7 +268,8 @@ fun ProxmoxScreen(services: Services, profile: ServerProfile, onBack: () -> Unit
         LaunchedEffect(Unit) { controller.connect(profile, secret) }
         val tools = com.lilayam.dellservertools.desktop.node.rememberToolStack()
         val workbench = remember {
-            com.lilayam.dellservertools.desktop.node.NodeWorkbench(scope, { controller.connectedClient }, { controller.state.value.resources }, controller::refresh)
+            com.lilayam.dellservertools.desktop.node.NodeWorkbench(scope, { controller.connectedClient }, { controller.state.value.resources }, controller::refresh,
+                reconnectWithCertificate = { controller.reconnectWithCertificate(it) })
         }
         if (tools.current != null) {
             com.lilayam.dellservertools.desktop.node.NodeToolsHost(workbench, tools, onSshCommand = { onShell() })
