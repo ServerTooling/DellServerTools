@@ -13,6 +13,8 @@ agent restarts or updates. The runner:
     and, from chat_mcp.py (the MCP server Claude starts): ask {tool, input}, share {path, caption};
   * starts Claude when a message arrives and resumes the same conversation (--resume) after Claude or the runner
     exited; exits by itself after CHAT_IDLE_SECONDS without work;
+  * hands each message to Claude at once, even mid-turn: Claude Code may answer it within the running turn (barge-in),
+    so one result can answer several messages; the result's user_message_uuids say which, and each gets a turn_end;
   * compacts the conversation (Claude Code's /compact) once it is past CHAT_COMPACT_TOKENS and the chat is idle:
     every turn re-reads the whole conversation, so a long chat gets slow to answer well before Claude Code would
     compact by itself (near the full context window).
@@ -67,7 +69,8 @@ PREPROCESS_TIMEOUT = 600
 # failed one) it must grow by half the threshold again first: the summary plus Claude's system prompt and tools can
 # stay above a low threshold, which would otherwise compact after every turn.
 COMPACT_TOKENS = int(os.environ.get("CHAT_COMPACT_TOKENS", "60000"))
-COMPACT_IDLE_SECONDS = float(os.environ.get("CHAT_COMPACT_IDLE_SECONDS", "15"))
+# 90 s: a voice chat has gaps of 20-30 s between messages, and a compaction started in one makes the next turn wait.
+COMPACT_IDLE_SECONDS = float(os.environ.get("CHAT_COMPACT_IDLE_SECONDS", "90"))
 # Sent as a user message on its own (no mode line): Claude Code runs slash commands given over stream-json.
 COMPACT_PROMPT = ("/compact Keep the decisions made, open branches and PRs and their state, the user's rules and "
                   "preferences, background work still running or queued, and what we were about to do next.")
@@ -92,7 +95,7 @@ SYSTEM_PROMPT = ("You are being used from the DellServerTools phone app. When yo
                  "yourself, but hand any task that needs more (coding, tests, builds, research, long reads) to a "
                  "background agent (the Agent tool with run_in_background), tell the user in a sentence what you "
                  "started, and end your turn. Don't wait for it or poll it: you are told when it finishes, and then "
-                 "you give the user the result. Run at most 3 background agents at once: when 3 are running, queue "
+                 "you give the user the result. Run at most 5 background agents at once: when 5 are running, queue "
                  "further work, tell the user it is queued, and start it when one finishes. While helpers work, "
                  "answer new messages at once; when asked how things are going, check on them. "
                  "The user can react to your messages with an emoji. A message that is only a [Reaction] line is "
@@ -135,6 +138,9 @@ def clean_env():
     env.pop("CLAUDE_BIN", None)
     # A permission question waits for the phone, which can take a while; don't let Claude give up on it.
     env["MCP_TOOL_TIMEOUT"] = str(24 * 3600 * 1000)
+    # system/session_state_changed "idle": the fallback that ends turns a Claude Code without user_message_uuids
+    # folded together (see Runner.on_idle).
+    env["CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS"] = "1"
     return env
 
 
@@ -341,7 +347,14 @@ class Runner:
         self.sock_path = self.dir / "sock"
         self.lock = threading.RLock()
         self.proc = None
-        self.pending = 0            # messages handed to Claude whose turn hasn't ended
+        self.pending = 0            # messages accepted (queued here or handed to Claude) whose turn hasn't ended
+        # Messages written to Claude and not answered yet: [uuid, time written]. Claude Code can fold a message sent
+        # mid-turn into the running turn (useful: it's how the user barges in), so one result can answer several;
+        # its user_message_uuids say which. Without them (older Claude Code), each result answers the oldest and
+        # an idle signal ends the rest.
+        self.inflight = []
+        self.uuids_seen = False     # this Claude reports user_message_uuids on results
+        self.last_result = 0.0
         self.interrupted = False
         self.background = 0         # background agents/commands Claude has running; they wake it when they finish
         self.asks = {}
@@ -504,41 +517,102 @@ class Runner:
                     if block.get("type") == "tool_result":
                         self.log.append("tool_done", id=block.get("tool_use_id"), error=bool(block.get("is_error")))
             return
+        if t == "system" and msg.get("subtype") == "session_state_changed":
+            if msg.get("state") == "idle":
+                self.on_idle()
+            return
         if t == "result":
-            self.clear_partial()
-            # A turn Claude started by itself when a background task finished: it answers no message of ours.
-            woke = (msg.get("origin") or {}).get("kind") == "task-notification"
-            with self.lock:
-                # Claude handles its input in order, so the first result after /compact is the compaction's.
-                compacted = self.compacting if not woke else None
-                if compacted is not None:
-                    self.compacting = None
-                    self.last_activity = time.time()
+            self.on_result(msg)
+
+    def on_result(self, msg):
+        self.clear_partial()
+        origin = msg.get("origin")
+        kind = origin.get("kind") if isinstance(origin, dict) else None
+        listed = msg.get("user_message_uuids")
+        listed = {u for u in listed if isinstance(u, str)} if isinstance(listed, list) else None
+        # A turn our stdin didn't start: a background task finished (task-notification), a subagent handed back
+        # its report (peer), a coordinator... Messages we write carry no origin; a person's typing is "human".
+        by_itself = kind not in (None, "human")
+        with self.lock:
+            # Messages wait in the runner while a compaction runs, so a result now is the compaction's (or a turn
+            # Claude started by itself).
+            compacted = self.compacting if not by_itself else None
             if compacted is not None:
-                self.on_compacted(compacted, msg)
-                return
-            used = result_context(msg.get("usage")) or self.turn_context
-            with self.lock:
-                self.turn_context = 0
-                if used:
-                    self.context = used
-                    if self.measure_floor:
-                        self.compact_floor, self.measure_floor = used, False
-                interrupted = self.interrupted and not woke
-                if not woke:
-                    self.pending = max(0, self.pending - 1)
-                    if self.pending == 0:
-                        self.interrupted = False
+                self.compaction_over()
                 self.last_activity = time.time()
-            ok = not msg.get("is_error") and msg.get("subtype") == "success"
-            fields = {"ok": ok and not interrupted, "interrupted": interrupted}
-            if woke:
-                fields["woke"] = True
-            if not ok and not interrupted:
-                fields["error"] = str(msg.get("result") or msg.get("subtype") or "error")[:500]
-            self.log.append("turn_end", **fields)
-            self.restart_if_idle()
-            self.schedule_compact()
+        if compacted is not None:
+            self.on_compacted(compacted, msg)
+            return
+        used = result_context(msg.get("usage")) or self.turn_context
+        with self.lock:
+            self.turn_context = 0
+            self.last_result = time.time()
+            if used:
+                self.context = used
+                if self.measure_floor:
+                    self.compact_floor, self.measure_floor = used, False
+            if listed is not None:
+                self.uuids_seen = True
+                before = len(self.inflight)
+                self.inflight = [x for x in self.inflight if x[0] not in listed]
+                answered = before - len(self.inflight)
+            elif by_itself or not self.inflight:
+                answered = 0
+            else:
+                self.inflight.pop(0)
+                answered = 1
+            # Answering none of our messages (by its origin, or by the messages it lists) is a woke turn. One that
+            # took in a message of ours answers it, whoever started it.
+            woke = answered == 0 and (by_itself or listed is not None)
+            interrupted = self.interrupted and not woke
+            if interrupted:
+                # Stop drops everything still waiting too (cancel_queued): no other result will answer it.
+                answered, self.inflight = self.pending, []
+            self.pending = max(0, self.pending - answered)
+            if self.pending == 0:
+                self.interrupted = False
+            self.last_activity = time.time()
+        ok = not msg.get("is_error") and msg.get("subtype") == "success"
+        fields = {"ok": ok and not interrupted, "interrupted": interrupted}
+        if woke:
+            fields["woke"] = True
+        if not ok and not interrupted:
+            fields["error"] = str(msg.get("result") or msg.get("subtype") or "error")[:500]
+        self.end_turns(max(1, answered), **fields)
+        self.restart_if_idle()
+        self.schedule_compact()
+
+    def end_turns(self, n, **fields):
+        """One turn_end per message a turn closed, as the app counts them: the turn's own, then a `folded` one for
+        each other message it took in (or dropped, when stopped), which has no reply of its own."""
+        self.log.append("turn_end", **fields)
+        for _ in range(n - 1):
+            self.log.append("turn_end", ok=True, interrupted=False, folded=True)
+
+    def on_idle(self):
+        """Claude has nothing left to do: every message written before its last result was answered by it, folded
+        in. Only for a Claude Code without user_message_uuids (those count exactly); messages written since the
+        last result may still be on their way in, so they stay open. (Claude Code says idle only once background
+        agents are done too, so this can come late; it's the fallback.)"""
+        with self.lock:
+            if self.uuids_seen or self.compacting is not None:
+                return
+            stale = [x for x in self.inflight if x[1] <= self.last_result]
+            if not stale:
+                return
+            self.inflight = [x for x in self.inflight if x[1] > self.last_result]
+            self.pending = max(0, self.pending - len(stale))
+            if self.pending == 0:
+                self.interrupted = False
+        for _ in stale:
+            self.log.append("turn_end", ok=True, interrupted=False, folded=True)
+        self.restart_if_idle()
+        self.schedule_compact()
+
+    def compaction_over(self):
+        """Call with self.lock held: messages held back while compacting go to Claude now."""
+        self.compacting = None
+        self.queue_cv.notify_all()
 
     # ------------------------------------------------------------------ compaction
 
@@ -573,7 +647,8 @@ class Runner:
         if not self.write_claude({"type": "user", "session_id": "", "parent_tool_use_id": None,
                                   "message": {"role": "user", "content": [{"type": "text", "text": COMPACT_PROMPT}]}}):
             with self.lock:
-                failed, self.compacting = self.compacting, None
+                failed = self.compacting
+                self.compaction_over()
             if failed is not None:
                 self.compact_failed(failed, "Couldn't reach Claude.")
 
@@ -651,25 +726,27 @@ class Runner:
             if self.proc is not proc:
                 return
             self.proc = None
-            pending, interrupted = self.pending, self.interrupted
-            self.pending = 0
+            pending, interrupted = self.pending - len(self.queue), self.interrupted
+            self.pending = len(self.queue)  # not handed to Claude yet: the next Claude gets them
+            self.inflight = []
             self.interrupted = False
             self.last_activity = time.time()
-            compacting, self.compacting = self.compacting, None
+            compacting = self.compacting
+            self.compaction_over()
             self.turn_context = 0
         self.deny_all("Claude stopped.")
         if compacting is not None:
             self.compact_failed(compacting, "Claude stopped.")
-        if pending:
+        if pending > 0:
             if interrupted:
-                self.log.append("turn_end", ok=False, interrupted=True)
+                self.end_turns(pending, ok=False, interrupted=True)
             else:
                 try:
                     tail = (self.dir / "claude.stderr").read_text(errors="replace").strip()[-400:]
                 except OSError:
                     tail = ""
-                self.log.append("turn_end", ok=False, interrupted=False,
-                                error=f"Claude stopped unexpectedly (exit {proc.returncode}). {tail}".strip())
+                self.end_turns(pending, ok=False, interrupted=False,
+                               error=f"Claude stopped unexpectedly (exit {proc.returncode}). {tail}".strip())
         if not self.stopping:
             self.log.append("status", state="idle")
 
@@ -743,17 +820,24 @@ class Runner:
         return out
 
     def worker(self):
+        """Hands each message to Claude as it comes, even mid-turn (Claude Code folds it into the running turn, so
+        the user can barge in), except while a compaction runs: then it waits, so the compaction's result can't
+        be mistaken for its answer, and goes right after."""
         while True:
             with self.lock:
-                while not self.queue:
+                while not self.queue or self.compacting is not None:
                     self.queue_cv.wait()
                 text, voice, files, note = self.queue.pop(0)
             content = self.build_content(text, voice, files, note)
             self.ensure_claude()
-            ok = self.write_claude({"type": "user", "session_id": "", "parent_tool_use_id": None,
+            mid = str(uuid.uuid4())  # Claude lists it in user_message_uuids of the result that answers it
+            with self.lock:
+                self.inflight.append([mid, time.time()])
+            ok = self.write_claude({"type": "user", "uuid": mid, "session_id": "", "parent_tool_use_id": None,
                                     "message": {"role": "user", "content": content}})
             if not ok:
                 with self.lock:
+                    self.inflight = [x for x in self.inflight if x[0] != mid]
                     self.pending = max(0, self.pending - 1)
                 self.log.append("turn_end", ok=False, interrupted=False, error="Couldn't hand the message to Claude.")
 
@@ -781,25 +865,52 @@ class Runner:
     # ------------------------------------------------------------------ interrupt, permissions, files
 
     def interrupt(self):
+        """Stops the current turn and drops the messages waiting behind it. Background agents and commands keep
+        running (spare_background_tasks): Stop is for the turn, and the user hears their results later."""
         with self.lock:
-            if self.pending == 0 or not self.proc:
-                self.queue.clear()
+            if self.pending == 0:
                 return {"ok": True, "busy": False}
-            self.interrupted = True
-            self.queue.clear()
-            proc = self.proc
+            running = bool(self.proc and self.proc.poll() is None)
+            if not self.inflight or not running:
+                # Nothing at Claude (held back behind a compaction, say): dropping them here is the whole stop.
+                n, self.pending, self.inflight = self.pending, 0, []
+                self.queue.clear()
+                self.interrupted = False
+                closed = True
+            else:
+                self.interrupted = True
+                self.queue.clear()
+                proc = self.proc
+                closed = False
+        if closed:
+            self.end_turns(n, ok=False, interrupted=True)
+            return {"ok": True, "busy": False}
         self.deny_all("The user stopped this from the phone.")
         self.write_claude({"type": "control_request", "request_id": uuid.uuid4().hex,
-                           "request": {"subtype": "interrupt"}})
-
-        def kill_if_stuck():  # an interrupt Claude doesn't act on ends the process; the next message resumes
-            time.sleep(INTERRUPT_GRACE)
-            with self.lock:
-                stuck = self.proc is proc and self.pending > 0 and self.interrupted
-            if stuck:
-                terminate(proc)
-        threading.Thread(target=kill_if_stuck, daemon=True).start()
+                           "request": {"subtype": "interrupt", "cancel_queued": True,
+                                       "spare_background_tasks": True}})
+        threading.Thread(target=self.unless_stopped, args=(proc,), daemon=True).start()
         return {"ok": True, "busy": True}
+
+    def unless_stopped(self, proc):
+        """An interrupt Claude doesn't act on: end the process (the next message resumes the conversation), unless
+        background work is running, which would die with it. Then the turn is given up here and Claude keeps
+        going for its helpers."""
+        time.sleep(INTERRUPT_GRACE)
+        with self.lock:
+            if not (self.proc is proc and self.pending > 0 and self.interrupted):
+                return
+            if not self.background:
+                kill = True
+            else:
+                kill = False
+                n, self.pending, self.inflight = self.pending, 0, []
+                self.interrupted = False
+                self.last_activity = time.time()
+        if kill:
+            terminate(proc)
+        else:
+            self.end_turns(n, ok=False, interrupted=True)
 
     def ask(self, req, conn):
         tool = str(req.get("tool") or "tool")
