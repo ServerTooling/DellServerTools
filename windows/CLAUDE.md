@@ -21,12 +21,12 @@ connections, tests for every behavior, no new dependencies without justification
 | Android | Desktop |
 |---|---|
 | HomeScreen (profiles list/add/edit/delete) | done (`ProfilesScreen`, `ProfileEditScreen`) |
-| TerminalScreen + quick commands | done (`TerminalScreen`); paste-script/upload and on-screen key bar missing |
+| TerminalScreen + quick commands | done (`TerminalScreen`, with Paste script (`PasteScriptDialog`, load from a file) and the key bar (`TerminalKeyBar`)) |
 | IdracScreenScreen (console preview) | done (`IdracPreviewScreen`); auto-refresh missing |
-| JNLP import | missing |
-| ProxmoxScreens / ProxmoxViewModel | partial: login, TLS pinning, nodes/guests, start/shutdown/reboot/stop |
+| JNLP import | done (`JnlpImport`, "Import .jnlp" on the profiles screen, `FilePicker`) |
+| ProxmoxScreens / ProxmoxViewModel | partial (storage detail/upload/download/volumes/prune/add-edit in `node/StorageActions.kt`; Restore from a backup volume missing): login, TLS pinning, nodes/guests, start/shutdown/reboot/stop |
 | GuestActions, Create CT/VM, Edit guest, VmHardwareSections, Clone, Restore, Backup jobs, Firewall, Graphs, Node disks/system, Permissions, Storage | missing (core builders already compile in this module) |
-| ProxmoxShellScreen / GuestShell, VncScreen | missing (core/vnc and core/proxmox TermProxy/VncProxy are shared) |
+| ProxmoxShellScreen / GuestShell, VncScreen | done (`node/ProxmoxShellScreen`, `node/VncScreen`; mouse and keyboard act on the VM directly) |
 | ClaudeHostScreen / chat | missing (core/claude compiles here; CLAUDE_DEVICE secret kind exists; no permission/model/effort controls) |
 | RunnersScreen | missing (core `RunnersClient` compiles here) |
 | WebScreen | done differently: `ExternalLinks` opens http(s) pages (the profile's console page) in the default browser; no embedded browser/JCEF (not worth ~100 MB) |
