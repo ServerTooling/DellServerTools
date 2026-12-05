@@ -29,12 +29,18 @@ def _has_us2():
     return os.path.isdir("/usr/share/mbrola/us2") or bool(_HOME and os.path.isdir(os.path.join(_HOME, "root/usr/share/mbrola/us2")))
 
 
+def _run(cmd):
+    """Runs a tool; a failure names it with what it printed, so the test's error says why."""
+    r = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+    if r.returncode != 0:
+        raise RuntimeError(f"{cmd[0]} exited {r.returncode}: {r.stderr.strip()[-800:]}")
+
+
 def say(text, wav):
     voice = "mb-us2" if _has_us2() else "en-us"
     raw = wav + ".raw.wav"
-    subprocess.run(["espeak-ng", "-v", voice, "-s", "140", "-w", raw, "--", text], check=True,
-                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-i", raw, "-ar", "16000", "-ac", "1", wav], check=True)
+    _run(["espeak-ng", "-v", voice, "-s", "140", "-w", raw, "--", text])
+    _run(["ffmpeg", "-loglevel", "error", "-y", "-i", raw, "-ar", "16000", "-ac", "1", wav])
     os.unlink(raw)
 
 
