@@ -58,17 +58,21 @@ sourceSets {
 val syncSharedTests by tasks.registering(Sync::class) {
     into(layout.buildDirectory.dir("shared-android-tests"))
     from(androidApp.resolve("test/java/com/lilayam/dellservertools/core")) {
-        include("*.kt", "proxmox/**", "vnc/**", "claude/ClaudeSignerTest.kt", "claude/ClaudeStatsTest.kt")
+        include("*.kt", "proxmox/**", "vnc/**", "claude/**")
         into("core")
     }
     from(androidApp.resolve("sharedTest/java/com/lilayam/dellservertools/testing")) {
-        include("FakeProxmox.kt", "FakeIdracWeb.kt", "FakeTermProxy.kt", "FakeVnc.kt", "FakeRunners.kt")
+        include(
+            "FakeProxmox.kt", "FakeIdracWeb.kt", "FakeTermProxy.kt", "FakeVnc.kt", "FakeRunners.kt", "FakeClaudeHost.kt",
+            "FakeClaudeChats.kt", "ScriptedSpeech.kt",
+        )
         into("testing")
     }
     from(androidApp.resolve("test/java/com/lilayam/dellservertools/integration")) {
         include(
             "SshIntegrationTest.kt", "IdracWebClientIntegrationTest.kt", "ProxmoxClientIntegrationTest.kt",
-            "GuestActionsIntegrationTest.kt",
+            "GuestActionsIntegrationTest.kt", "ClaudeHostClientIntegrationTest.kt", "ClaudeChatIntegrationTest.kt",
+            "RunnersClientIntegrationTest.kt",
         )
         into("integration")
     }
