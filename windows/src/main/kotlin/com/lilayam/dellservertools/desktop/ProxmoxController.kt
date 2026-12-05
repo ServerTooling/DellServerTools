@@ -40,11 +40,35 @@ class ProxmoxController(
     val state: StateFlow<ProxmoxUiState> = _state.asStateFlow()
 
     private var client: ProxmoxClient? = null
+    private var lastProfile: ServerProfile? = null
+    private var lastSecret: String? = null
 
-    /** The logged-in client, for screens (e.g. the guest screens) that talk to the same server. */
-    val activeClient: ProxmoxClient? get() = client
+    /**
+     * Certificates the app itself just installed (uploaded, or Proxmox's own after removing a custom one). The next
+     * handshake that presents one is trusted without asking, since it came over the already pinned connection.
+     */
+    private val expectedCertificates = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+
+    fun expectCertificate(fingerprint: String) {
+        if (fingerprint.isNotBlank()) expectedCertificates += fingerprint.uppercase()
+    }
+
+    /** After pveproxy restarted with another certificate: reconnect once it is back, trusting [fingerprint] if it shows. */
+    fun reconnectWithCertificate(fingerprint: String?, waitMs: Long = RESTART_WAIT_MS) {
+        fingerprint?.let(::expectCertificate)
+        scope.launch {
+            kotlinx.coroutines.delay(waitMs)
+            val p = lastProfile ?: return@launch
+            connect(p, lastSecret ?: return@launch)
+        }
+    }
+
+    /** The logged-in client, for the node tools (desktop/node/) and guest screens (desktop/guests/) that make their own calls. */
+    val connectedClient: ProxmoxClient? get() = client
 
     fun connect(profile: ServerProfile, secret: String) {
+        lastProfile = profile
+        lastSecret = secret
         _state.update { it.copy(loading = true, error = null, certPrompt = null) }
         val credentials = if (profile.usesApiToken) {
             ProxmoxCredentials.ApiToken(profile.apiTokenId, secret)
@@ -99,6 +123,15 @@ class ProxmoxController(
 
     private fun fail(c: ProxmoxClient, e: Throwable) {
         val cert = c.rejectedCertificate
+        val p = lastProfile
+        val secret = lastSecret
+        if (cert != null && p != null && secret != null && expectedCertificates.remove(cert.fingerprint.uppercase()) &&
+            generateSequence<Throwable>(e) { it.cause }.any { it is SSLException || it is UntrustedCertificateException }
+        ) {
+            trust.save(tlsId(p), cert.fingerprint)
+            connect(p, secret)
+            return
+        }
         val tlsFailure = cert != null && generateSequence<Throwable>(e) { it.cause }
             .any { it is SSLException || it is UntrustedCertificateException }
         _state.update {
@@ -111,6 +144,8 @@ class ProxmoxController(
     }
 
     companion object {
+        const val RESTART_WAIT_MS = 3_000L
+
         fun tlsId(profile: ServerProfile) = TrustStore.tlsId(profile.host, profile.port)
     }
 }

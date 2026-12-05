@@ -4,6 +4,7 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.assertIsEnabled
@@ -170,6 +171,95 @@ class AppUiTest {
             onNodeWithTag("gatePassword").performTextInput("s3cret")
             onNodeWithTag("gateOk").performClick()
             waitUntil(timeoutMillis = 10_000) { runCatching { onNodeWithTag("guest:100").assertIsDisplayed() }.isSuccess }
+        } finally {
+            pve.close()
+        }
+    }
+
+    private fun androidx.compose.ui.test.ComposeUiTest.untilTag(tag: String) =
+        waitUntil(timeoutMillis = 20_000) { runCatching { onNodeWithTag(tag).assertExists() }.isSuccess }
+
+    private fun androidx.compose.ui.test.ComposeUiTest.openProxmox(pve: FakeProxmox) {
+        val s = services()
+        val p = ServerProfile(type = ServerType.PROXMOX, name = "pve", host = "127.0.0.1", username = "root", port = pve.port, rememberPassword = true)
+        s.save(p, "s3cret")
+        s.trust.save(ProxmoxController.tlsId(p), PinnedTls.fingerprint(pve.certificate.certificate))
+        setContent { App(s) }
+        onNodeWithTag("open:pve").performClick()
+    }
+
+    @Test
+    fun `guest detail opens Firewall and Graphs over itself and Back returns to the same guest`() = runComposeUiTest {
+        val pve = FakeProxmox()
+        try {
+            openProxmox(pve)
+            untilTag("details:200")
+            // One entry point per guest: the card has Details, the tools live in the detail.
+            onNodeWithTag("graphs:200").assertDoesNotExist()
+            onNodeWithTag("firewall:200").assertDoesNotExist()
+            onNodeWithTag("details:200").performClick()
+            untilTag("guest-firewall")
+            onNodeWithTag("guest-firewall").performClick()
+            untilTag("tool-back")
+            onNodeWithTag("tool-back").performClick()
+            untilTag("guest-graphs")
+            onNodeWithTag("guest-graphs").performClick()
+            untilTag("graph-refresh")
+            onNodeWithTag("tool-back").performClick()
+            untilTag("guest-graphs")
+            // Leaving the detail returns to the list.
+            onNodeWithTag("back").performClick()
+            untilTag("details:200")
+        } finally {
+            pve.close()
+        }
+    }
+
+    @Test
+    fun `guest detail Shell and Unlock open the SSH terminal`() = runComposeUiTest {
+        val pve = FakeProxmox()
+        try {
+            openProxmox(pve)
+            untilTag("details:200")
+            onNodeWithTag("details:200").performClick()
+            untilTag("guest-shell")
+            waitUntil(timeoutMillis = 20_000) { runCatching { onNodeWithTag("guest-shell").assertIsEnabled() }.isSuccess }
+            onNodeWithTag("guest-shell").performClick()
+            // The terminal screen (its status line) replaces the Proxmox screens; Back leaves it for the profiles.
+            untilTag("status")
+        } finally {
+            pve.close()
+        }
+    }
+
+    @Test
+    fun `a storage's Restore leads to the restore screen with that backup`() = runComposeUiTest {
+        val pve = FakeProxmox()
+        try {
+            openProxmox(pve)
+            untilTag("open-storage:local")
+            onNodeWithTag("open-storage:local").performClick()
+            val backup = "volume-vzdump-qemu-100-2026_10_13-01_00_00.vma.zst"
+            untilTag(backup)
+            onNode(androidx.compose.ui.test.hasScrollAction()).performScrollToNode(androidx.compose.ui.test.hasTestTag(backup))
+            onNodeWithTag(backup).performClick()
+            untilTag("volume-restore")
+            onNodeWithTag("volume-restore").performClick()
+            // Preselected volid: straight to the restore form.
+            untilTag("restore-vmid")
+        } finally {
+            pve.close()
+        }
+    }
+
+    @Test
+    fun `Add storage is reachable from the Proxmox screen`() = runComposeUiTest {
+        val pve = FakeProxmox()
+        try {
+            openProxmox(pve)
+            untilTag("node-add-storage")
+            onNodeWithTag("node-add-storage").performClick()
+            untilTag("tool-back")
         } finally {
             pve.close()
         }

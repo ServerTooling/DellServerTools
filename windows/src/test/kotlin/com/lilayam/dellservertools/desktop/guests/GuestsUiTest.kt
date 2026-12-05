@@ -13,7 +13,9 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.runComposeUiTest
+import com.lilayam.dellservertools.core.proxmox.FirewallScope
 import com.lilayam.dellservertools.core.proxmox.GuestType
+import com.lilayam.dellservertools.desktop.node.PveTool
 import com.lilayam.dellservertools.core.proxmox.PinnedTls
 import com.lilayam.dellservertools.core.proxmox.ProxmoxClient
 import com.lilayam.dellservertools.core.proxmox.ProxmoxCredentials
@@ -36,9 +38,15 @@ class GuestsUiTest {
         "127.0.0.1", pve.port, ProxmoxCredentials.Password("root@pam", "s3cret"), PinnedTls.fingerprint(pve.certificate.certificate),
     ).also { it.login() }
 
-    private fun ComposeUiTest.show(first: GuestRoute, onExit: () -> Unit = {}, pollMs: Long = 50) {
+    private fun ComposeUiTest.show(
+        first: GuestRoute,
+        onExit: () -> Unit = {},
+        pollMs: Long = 50,
+        openShell: ((String) -> Unit)? = null,
+        openTool: ((PveTool) -> Unit)? = null,
+    ) {
         val c = client()
-        setContent { GuestsHost(c, first, onExit, pollMs = pollMs) }
+        setContent { GuestsHost(c, first, onExit, openShell = openShell, openTool = openTool, pollMs = pollMs) }
     }
 
     /** Polls in real time (waitUntil's budget is composition-clock frames, which software rendering makes very slow). */
@@ -301,5 +309,68 @@ class GuestsUiTest {
         assertNull(pve.lastCall("DELETE", "/nodes/pve/qemu/100/snapshot/clean"))
         tap("confirm-go")
         until("delete snapshot") { pve.lastCall("DELETE", "/nodes/pve/qemu/100/snapshot/clean") != null }
+    }
+
+    // ---- hand-offs to the node tools and the SSH terminal (as Android's guest detail) ----
+
+    private val ct200 = GuestRoute.Guest("pve", GuestType.LXC, 200, "gh-runner-1")
+
+    @Test
+    fun `a running container's Shell runs pct enter in the SSH terminal and Console opens the termproxy shell`() = runComposeUiTest {
+        val commands = mutableListOf<String>()
+        val tools = mutableListOf<PveTool>()
+        show(ct200, openShell = { commands += it }, openTool = { tools += it })
+        until("shell enabled") { onNodeWithTag("guest-shell").assertIsEnabled(); true }
+        tap("guest-shell")
+        assertEquals(listOf("pct enter 200"), commands)
+        tap("guest-console")
+        assertEquals(listOf<PveTool>(PveTool.Shell("pve", 200, "Console 200")), tools)
+    }
+
+    @Test
+    fun `a VM has no Shell but its Console opens VNC`() = runComposeUiTest {
+        pve.vmRunning.set(true)
+        val tools = mutableListOf<PveTool>()
+        show(vm100, openShell = {}, openTool = { tools += it })
+        until("console enabled") { onNodeWithTag("guest-console").assertIsEnabled(); true }
+        onNodeWithTag("guest-shell").assertDoesNotExist()
+        tap("guest-console")
+        assertEquals(listOf<PveTool>(PveTool.Vnc("pve", 100, "web-01")), tools)
+    }
+
+    @Test
+    fun `Firewall and Graphs open the guest-level node tools`() = runComposeUiTest {
+        val tools = mutableListOf<PveTool>()
+        show(vm100, openTool = { tools += it })
+        tap("guest-firewall")
+        tap("guest-graphs")
+        assertEquals(
+            listOf<PveTool>(
+                PveTool.Firewall(FirewallScope("pve", GuestType.QEMU, 100)),
+                PveTool.Graphs("pve", "VM 100 graphs", GuestType.QEMU, 100),
+            ),
+            tools,
+        )
+    }
+
+    @Test
+    fun `Unlock confirms and then runs the unlock command in the SSH terminal`() = runComposeUiTest {
+        pve.vmLock = "backup"
+        val commands = mutableListOf<String>()
+        show(vm100, openShell = { commands += it })
+        tap("guest-unlock")
+        awaitText("qm unlock 100")
+        assertTrue(commands.isEmpty())
+        tap("confirm-go")
+        assertEquals(listOf("qm unlock 100"), commands)
+    }
+
+    @Test
+    fun `Unlock without a shell tells the user the command to run`() = runComposeUiTest {
+        pve.vmLock = "backup"
+        show(vm100)
+        tap("guest-unlock")
+        tap("confirm-go")
+        awaitText("Run this on the Proxmox host shell: qm unlock 100")
     }
 }

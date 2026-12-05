@@ -46,15 +46,24 @@ import com.lilayam.dellservertools.core.ServerProfile
 import com.lilayam.dellservertools.core.ServerType
 
 @Composable
-fun TerminalScreen(services: Services, profile: ServerProfile, onBack: () -> Unit) {
+fun TerminalScreen(services: Services, profile: ServerProfile, initialCommand: String? = null, onBack: () -> Unit) {
     SecretGate(services, profile, onBack) { password ->
         val scope = rememberControllerScope()
         val controller = remember { TerminalController(scope, services.trust) }
         val state by controller.state.collectAsState()
         val focus = remember { FocusRequester() }
         var pending by remember { mutableStateOf<QuickCommand?>(null) }
+        var pasteScript by remember { mutableStateOf(false) }
         LaunchedEffect(Unit) { controller.connect(profile, password) }
         LaunchedEffect(state.status) { if (state.status == ConnectionStatus.CONNECTED) focus.requestFocus() }
+        // Once per connection of this screen, as Android: a reconnect does not re-run it.
+        var initialSent by remember { mutableStateOf(initialCommand.isNullOrBlank()) }
+        LaunchedEffect(state.status) {
+            if (state.status == ConnectionStatus.CONNECTED && !initialSent && !initialCommand.isNullOrBlank()) {
+                controller.sendLine(initialCommand)
+                initialSent = true
+            }
+        }
 
         Column(Modifier.fillMaxSize().padding(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -84,8 +93,16 @@ fun TerminalScreen(services: Services, profile: ServerProfile, onBack: () -> Uni
                     )
                 }
             }
+            if (profile.type != ServerType.IDRAC6) {
+                OutlinedButton(
+                    onClick = { pasteScript = true },
+                    enabled = state.status == ConnectionStatus.CONNECTED,
+                    modifier = Modifier.testTag("paste-script"),
+                ) { Text("Paste script") }
+            }
             state.error?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.testTag("terminalError")) }
             state.message?.let { Text(it, modifier = Modifier.testTag("terminalMessage")) }
+            TerminalKeyBar(profile.type == ServerType.IDRAC6, state.status == ConnectionStatus.CONNECTED, controller::sendRaw)
             Box(
                 Modifier.fillMaxSize().background(Color.Black).focusRequester(focus).focusable()
                     .onKeyEvent { e ->
@@ -109,6 +126,7 @@ fun TerminalScreen(services: Services, profile: ServerProfile, onBack: () -> Uni
                 }
             }
         }
+        if (pasteScript) PasteScriptDialog(controller::saveScript) { pasteScript = false }
         pending?.let { q ->
             AlertDialog(
                 onDismissRequest = { pending = null },

@@ -62,7 +62,9 @@ import androidx.compose.ui.unit.sp
 import com.lilayam.dellservertools.core.proxmox.Format
 import com.lilayam.dellservertools.core.proxmox.GuestEdit
 import com.lilayam.dellservertools.core.proxmox.GuestNetwork
+import com.lilayam.dellservertools.core.proxmox.FirewallScope
 import com.lilayam.dellservertools.core.proxmox.GuestShell
+import com.lilayam.dellservertools.desktop.node.PveTool
 import com.lilayam.dellservertools.core.proxmox.GuestType
 import com.lilayam.dellservertools.core.proxmox.MoveDiskRequest
 import com.lilayam.dellservertools.desktop.rememberControllerScope
@@ -311,8 +313,7 @@ fun GuestScreen(screen: GuestRoute.Guest, vms: GuestEnv) {
                             }
                         }
                     }
-                    // Shell, Console, Firewall and Graphs belong to other screen groups of the port; the host
-                    // supplies the shell hook (see GuestEnv.openShell) once that screen exists.
+                    // Shell runs `pct enter` in the SSH terminal, as on Android; Console is termproxy (CT) or VNC (VM).
                     vms.openShell?.let { openShell ->
                         GuestShell.enterCommand(screen.type, screen.vmid)?.let { shellCommand ->
                             FilledTonalButton(
@@ -321,6 +322,20 @@ fun GuestScreen(screen: GuestRoute.Guest, vms: GuestEnv) {
                                 modifier = Modifier.testTag("guest-shell"),
                             ) { Text("Shell") }
                         }
+                    }
+                    vms.openTool?.let { openTool ->
+                        FilledTonalButton(
+                            onClick = {
+                                openTool(
+                                    when (screen.type) {
+                                        GuestType.QEMU -> PveTool.Vnc(screen.node, screen.vmid, screen.name)
+                                        GuestType.LXC -> PveTool.Shell(screen.node, screen.vmid, "Console ${screen.vmid}")
+                                    },
+                                )
+                            },
+                            enabled = status?.isRunning == true,
+                            modifier = Modifier.testTag("guest-console"),
+                        ) { Text("Console") }
                     }
                     OutlinedButton(onClick = { backupDialog = true }, enabled = idle, modifier = Modifier.testTag("guest-backup")) { Text("Back up now") }
                     if (detail?.config?.isNotEmpty() == true && MoveDiskRequest.movable(GuestEdit(screen.type, config)).isNotEmpty()) {
@@ -351,6 +366,16 @@ fun GuestScreen(screen: GuestRoute.Guest, vms: GuestEnv) {
                         enabled = !locked,
                         modifier = Modifier.testTag("guest-restore"),
                     ) { Text("Restore") }
+                    vms.openTool?.let { openTool ->
+                        OutlinedButton(
+                            onClick = { openTool(PveTool.Firewall(FirewallScope(screen.node, screen.type, screen.vmid))) },
+                            modifier = Modifier.testTag("guest-firewall"),
+                        ) { Text("Firewall") }
+                        OutlinedButton(
+                            onClick = { openTool(PveTool.Graphs(screen.node, "$kind ${screen.vmid} graphs", screen.type, screen.vmid)) },
+                            modifier = Modifier.testTag("guest-graphs"),
+                        ) { Text("Graphs") }
+                    }
                 }
             }
 

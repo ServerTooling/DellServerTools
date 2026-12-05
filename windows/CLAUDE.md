@@ -21,13 +21,13 @@ connections, tests for every behavior, no new dependencies without justification
 | Android | Desktop |
 |---|---|
 | HomeScreen (profiles list/add/edit/delete) | done (`ProfilesScreen`, `ProfileEditScreen`) |
-| TerminalScreen + quick commands | done (`TerminalScreen`); paste-script/upload and on-screen key bar missing |
+| TerminalScreen + quick commands | done (`TerminalScreen`, with Paste script (`PasteScriptDialog`, load from a file) and the key bar (`TerminalKeyBar`)) |
 | IdracScreenScreen (console preview) | done (`IdracPreviewScreen`); auto-refresh missing |
-| JNLP import | missing |
-| ProxmoxScreens / ProxmoxViewModel | partial: login, TLS pinning, nodes/guests, start/shutdown/reboot/stop; guest detail via `desktop/guests/` (below) |
-| Guest detail + GuestActions, Create CT/VM, Edit guest, VmHardwareSections, Clone, Restore | done in `desktop/guests/` (`GuestsHost` + `GuestsController`, reached from the Proxmox screen's Details/New CT/New VM/Restore buttons); guest Shell/Console/Firewall/Graphs buttons and the unlock-via-host-shell run are hooks only (`GuestEnv.openShell`), pending those screens |
-| Backup jobs, Firewall, Graphs, Node disks/system, Permissions, Storage | missing (core builders already compile in this module) |
-| ProxmoxShellScreen / GuestShell, VncScreen | missing (core/vnc and core/proxmox TermProxy/VncProxy are shared) |
+| JNLP import | done (`JnlpImport`, "Import .jnlp" on the profiles screen, `FilePicker`) |
+| ProxmoxScreens / ProxmoxViewModel | done: login, TLS pinning (and certificate reconnect), nodes, guest cards (power actions + Details), node tools bar (`NodeToolsBar`, incl. Add storage), storage rows (open the storage screen), New CT/New VM/Restore, Host shell, Runners |
+| Guest detail + GuestActions, Create CT/VM, Edit guest, VmHardwareSections, Clone, Restore | done in `desktop/guests/` (`GuestsHost` + `GuestsController`, reached from the Proxmox screen's Details/New CT/New VM/Restore buttons). The detail's Shell (`pct enter`) and the Unlock... confirmation run their command in the SSH terminal (`Screen.Terminal.initialCommand`, as Android's `openShell`); Console (termproxy shell for CTs, VNC for VMs), Firewall and Graphs open the node tools over the detail |
+| Backup jobs, Firewall, Graphs, Node disks/certificates, Node system, Permissions, Storage (+ prune, add/edit) | done (`desktop/node/`, opened from the Proxmox screen via `NodeToolsBar` and from the guest detail; shared server calls in `NodeWorkbench`). Storage volume "Restore..." leads to the guests' `RestoreScreen`; Updates "Upgrade in shell" runs `apt-get dist-upgrade` in the SSH terminal |
+| ProxmoxShellScreen / GuestShell, VncScreen | done (`node/ProxmoxShellScreen`, `node/VncScreen`; mouse and keyboard act on the VM directly) |
 | ClaudeHostScreen / chat | done (`desktop/claude/`): pairing (`LinuxPcEditScreen`, secret only in `SecretStore` as CLAUDE_DEVICE), Control Deck (folders, start/stop/restart/log/keys/autostart, terminal feed, host health, folder disk use + worktrees, clone/new folder, agent update), legacy RC/in-app mode switch, sessions (list/archive/rename/move to Remote Control), typed chat (permissions, reactions, attachments, downloads, new session, take over). Not ported: speak mode (phone-only), the per-chat permission-mode picker (the Claude app owns permission mode/model/effort) |
 | RunnersScreen | done (`desktop/runners/`): overview, actions (args, confirm, live output), settings (all field kinds, secrets, new pool, save/undo), add org/account in the browser; reached from the Proxmox screen's Runners button |
 | WebScreen | done differently: `ExternalLinks` opens http(s) pages (the profile's console page) in the default browser; no embedded browser/JCEF (not worth ~100 MB) |

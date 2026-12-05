@@ -7,6 +7,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import com.lilayam.dellservertools.core.ServerProfile
 import com.lilayam.dellservertools.core.ServerType
 import com.lilayam.dellservertools.desktop.claude.ClaudeAccess
 import com.lilayam.dellservertools.desktop.claude.ClaudeChatScreen
@@ -16,8 +17,9 @@ import com.lilayam.dellservertools.desktop.runners.RunnersScreen
 
 sealed interface Screen {
     data object Profiles : Screen
-    data class Edit(val profileId: String?) : Screen
-    data class Terminal(val profileId: String) : Screen
+    data class Edit(val profileId: String?, val prefill: ServerProfile? = null, val notice: String? = null) : Screen
+    /** [initialCommand], if given, is run once the SSH shell connects (Android's openShell). */
+    data class Terminal(val profileId: String, val initialCommand: String? = null) : Screen
     data class IdracPreview(val profileId: String) : Screen
     data class Proxmox(val profileId: String) : Screen
     data class Runners(val profileId: String) : Screen
@@ -53,14 +55,15 @@ fun App(
                     },
                     onAddLinuxPc = { screen = Screen.LinuxPcEdit(null) },
                     onPreview = { screen = Screen.IdracPreview(it) },
+                    onImport = { screen = Screen.Edit(it.profile.id.takeIf { _ -> it.existing }, it.profile.takeIf { _ -> !it.existing }, it.message) },
                     updates = updates,
                     onExit = onExit,
                 )
-                is Screen.Edit -> ProfileEditScreen(services, s.profileId, onDone = back)
-                is Screen.Terminal -> services.profile(s.profileId)?.let { TerminalScreen(services, it, back) } ?: back()
+                is Screen.Edit -> ProfileEditScreen(services, s.profileId, onDone = back, prefill = s.prefill, notice = s.notice)
+                is Screen.Terminal -> services.profile(s.profileId)?.let { TerminalScreen(services, it, s.initialCommand, back) } ?: back()
                 is Screen.IdracPreview -> services.profile(s.profileId)?.let { IdracPreviewScreen(services, it, back) } ?: back()
                 is Screen.Proxmox -> services.profile(s.profileId)?.let {
-                    ProxmoxScreen(services, it, back, onShell = { screen = Screen.Terminal(it.id) }, onRunners = { screen = Screen.Runners(it.id) })
+                    ProxmoxScreen(services, it, back, onShell = { cmd -> screen = Screen.Terminal(it.id, cmd) }, onRunners = { screen = Screen.Runners(it.id) })
                 } ?: back()
                 is Screen.Runners -> services.profile(s.profileId)?.let { RunnersScreen(services, it, onBack = { screen = Screen.Proxmox(s.profileId) }) } ?: back()
                 is Screen.LinuxPcEdit -> LinuxPcEditScreen(services, s.profileId) { message ->

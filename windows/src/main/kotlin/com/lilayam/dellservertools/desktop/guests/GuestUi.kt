@@ -53,8 +53,10 @@ class GuestNav(first: GuestRoute, private val onExit: () -> Unit) {
 /** What the ported screens need from their surroundings; stands in for Android's AppViewModels. */
 class GuestEnv(val proxmox: GuestsController, val servers: GuestNav) {
     var message by mutableStateOf<String?>(null)
-    /** Opens the host shell with a command typed in; null until the shell screen of the port exists. */
+    /** Opens the profile's SSH shell with a command run once connected (Android's openShell); null if the host has none. */
     var openShell: ((String) -> Unit)? = null
+    /** Opens a node tool (termproxy console, VNC, firewall, graphs) over the guest screens; null if the host has none. */
+    var openTool: ((com.lilayam.dellservertools.desktop.node.PveTool) -> Unit)? = null
 }
 
 /** Android shows controller messages as snackbars; here the host draws the latest one in a line. */

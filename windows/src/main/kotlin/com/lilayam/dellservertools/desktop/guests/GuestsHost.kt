@@ -25,12 +25,13 @@ fun GuestsHost(
     first: GuestRoute,
     onExit: () -> Unit,
     openShell: ((String) -> Unit)? = null,
+    openTool: ((com.lilayam.dellservertools.desktop.node.PveTool) -> Unit)? = null,
     onResourcesChanged: () -> Unit = {},
     pollMs: Long = 1_000,
 ) {
     val scope = rememberControllerScope()
     val controller = remember(client) { GuestsController(scope, { client }, pollMs, onResourcesChanged) }
-    val env = remember(controller) { GuestEnv(controller, GuestNav(first, onExit)).also { it.openShell = openShell } }
+    val env = remember(controller) { GuestEnv(controller, GuestNav(first, onExit)).also { it.openShell = openShell; it.openTool = openTool } }
     LaunchedEffect(controller) { controller.refreshResources() }
     Column(Modifier.fillMaxSize()) {
         Column(Modifier.weight(1f)) {
