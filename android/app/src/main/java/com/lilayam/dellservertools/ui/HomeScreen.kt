@@ -206,7 +206,7 @@ private fun DeviceCard(profile: ServerProfile, up: Boolean?, vm: ServersViewMode
 private fun UpdateCard(release: AppRelease, progress: Float?, update: UpdateViewModel) {
     Card(Modifier.fillMaxWidth().testTag("update-card")) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Update available: build ${release.versionCode}", fontWeight = FontWeight.SemiBold)
+            Text("Update available: ${release.displayName}", fontWeight = FontWeight.SemiBold)
             if (progress != null) {
                 if (progress >= 0f) {
                     LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())

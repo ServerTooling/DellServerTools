@@ -20,6 +20,12 @@ class AppUpdateTest {
     }
 
     @Test
+    fun `shows the release's version, or the build number for older releases`() {
+        assertEquals("1.1.0", AppRelease(152, "v1.1.0", "a", "p").displayName)
+        assertEquals("build 151", AppRelease(151, "build-151", "a", "p").displayName)
+    }
+
+    @Test
     fun `ignores releases without a versioned APK`() {
         // The first tag release named its APK after the tag and was signed with a throwaway key.
         assertNull(
