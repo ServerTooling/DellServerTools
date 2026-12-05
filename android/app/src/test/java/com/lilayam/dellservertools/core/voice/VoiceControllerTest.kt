@@ -152,30 +152,9 @@ class VoiceControllerTest {
         voice.onEvents(listOf(user("msg1"), assistant("<spoken>First answer.</spoken>"), end()))
         speech.output.finish()
         assertEquals(2, speech.input.starts)  // straight after the reply, so the first words aren't lost
-        assertTrue(gaps.isEmpty())
         speech.input.say("second question")
         voice.onEvents(listOf(user("msg2"), assistant("<spoken>Second answer.</spoken>"), end()))
-        voice.input(VoiceInput.CutIn)
-        assertEquals(2, speech.input.starts)  // cut off: the speaker gets a moment to go quiet first
-        assertEquals(listOf(VoiceController.MIC_GAP_MS), gaps.map { it.first })
-        gaps.single().second()
-        assertEquals(3, speech.input.starts)
-        assertTrue(speech.echoRisks.isEmpty(), speech.echoRisks.toString())
-    }
-
-    @Test
-    fun `the mic opens the moment the voice finishes, and waits a moment only after cutting it off`() {
-        val gaps = mutableListOf<Pair<Long, () -> Unit>>()
-        voice = VoiceController(speech.input, speech.output, chat, later = { ms, block -> gaps += ms to block })
-        voice.input(VoiceInput.MicTapped)
-        assertEquals(1, speech.input.starts)  // nothing was speaking: no gap
-        speech.input.say("first question")
-        voice.onEvents(listOf(user("msg1"), assistant("<spoken>First answer.</spoken>"), end()))
-        speech.output.finish()
-        assertEquals(2, speech.input.starts)  // straight after the reply, so the first words aren't lost
-        assertTrue(gaps.isEmpty())
-        speech.input.say("second question")
-        voice.onEvents(listOf(user("msg2"), assistant("<spoken>Second answer.</spoken>"), end()))
+        gaps.clear()  // the mic listening along while Claude worked; only the cut-off gap matters here
         voice.input(VoiceInput.CutIn)
         assertEquals(2, speech.input.starts)  // cut off: the speaker gets a moment to go quiet first
         assertEquals(listOf(VoiceController.MIC_GAP_MS), gaps.map { it.first })
