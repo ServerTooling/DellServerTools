@@ -1,8 +1,10 @@
 name: Android
 
 on:
+  # Branches get CI through their pull request; a second push run for the same commit reported the same
+  # check name, and a red one blocked the merge after the PR run was green.
   push:
-    branches: ["**"]
+    branches: [main]
     paths:
       - "android/**"
       # The app's contract tests run the real agent.
@@ -12,6 +14,8 @@ on:
   # never starts never reports it, which blocks every PR that doesn't touch the app. The changes job decides
   # instead, and a skipped job counts as passed.
   pull_request:
+  # The merge queue tests each PR on top of main and the PRs ahead of it before merging.
+  merge_group:
   workflow_dispatch:
 
 concurrency:
@@ -69,6 +73,14 @@ jobs:
           # it makes sdkmanager exit 1. Install only platform-tools; Gradle
           # (AGP) downloads the platform and build-tools it needs.
           packages: platform-tools
+
+      # Robolectric fetches its android-all jars from Maven Central at test time, outside Gradle's cache; with
+      # several builds at once Central answers 429 and every Robolectric test class fails to start.
+      - uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: robolectric-${{ hashFiles('android/app/build.gradle.kts') }}
+          restore-keys: robolectric-
 
       # A synthetic voice and an offline recognizer, so speak mode's audio test (FakeVoiceAudioTest) runs too.
       - name: Fake voice

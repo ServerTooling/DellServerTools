@@ -126,6 +126,8 @@ class VoiceControllerTest {
     fun `hands-free keeps listening after each reply, but never while speaking`() {
         voice.input(VoiceInput.MicTapped)
         speech.input.say("first question")
+        assertFalse(speech.input.listening)  // not while "One sec." is said
+        speech.output.finishStatus()
         voice.onEvents(listOf(user("msg1"), assistant("<spoken>First answer.</spoken>"), end()))
         assertTrue(speech.output.speaking)
         val starts = speech.input.starts
@@ -133,12 +135,12 @@ class VoiceControllerTest {
         assertEquals(VoicePhase.LISTENING, state().phase)
         assertEquals(starts + 1, speech.input.starts)
         speech.input.say("second question")
+        speech.output.finishStatus()
         assertEquals(listOf("first question", "second question"), chat.sent)
         assertTrue(speech.echoRisks.isEmpty(), speech.echoRisks.toString())
-        // While Claude worked the mic listened along (hearing only its own status line, which isn't sent), and closed
-        // for the reply.
-        assertEquals(listOf("listen", "heard: first question", "listen", "echo: ${VoiceStateMachine.SAY_HEARD}", "listen", "cancel",
-            "speak: First answer.", "spoke", "listen", "heard: second question", "listen", "echo: ${VoiceStateMachine.SAY_HEARD}", "listen"),
+        // While Claude worked the mic listened along once its status line was said, and closed for the reply.
+        assertEquals(listOf("listen", "heard: first question", "listen", "cancel",
+            "speak: First answer.", "spoke", "listen", "heard: second question", "listen"),
             speech.log)
     }
 
@@ -171,7 +173,7 @@ class VoiceControllerTest {
         voice.onEvents(listOf(user("msg1"), assistant("<spoken>All good.</spoken>"), end()))
         speech.output.finish()
         assertEquals(VoicePhase.IDLE, state().phase)
-        assertEquals(1, speech.input.starts)
+        assertEquals(2, speech.input.starts)  // the first run, and the one after the pause while held; none after
     }
 
     @Test
@@ -244,11 +246,13 @@ class VoiceControllerTest {
     fun `a failed turn says so, a stopped one stays quiet`() {
         voice.input(VoiceInput.MicPressed)
         speech.input.say("one")
+        voice.input(VoiceInput.MicReleased)
         voice.onEvents(listOf(user("msg1"), end(ok = false, error = "boom")))
         assertEquals(listOf(VoiceStateMachine.SAY_FAILED), speech.output.spoken)
         speech.output.finish()
         voice.input(VoiceInput.MicPressed)
         speech.input.say("two")
+        voice.input(VoiceInput.MicReleased)
         voice.onEvents(listOf(user("msg2"), end(ok = false, interrupted = true)))
         assertEquals(1, speech.output.spoken.size)
         assertEquals(VoicePhase.IDLE, state().phase)
@@ -279,7 +283,6 @@ class VoiceControllerTest {
         val starts = speech.input.starts
         voice.close()
         assertTrue(speech.log.last() == "stop")
-        assertFalse(speech.watch.watching)
         speech.output.finish()  // a late "done" from the engine starts nothing
         assertEquals(starts, speech.input.starts)
     }
@@ -288,6 +291,7 @@ class VoiceControllerTest {
     fun `the phone says it heard the moment the words go to Claude`() {
         voice.input(VoiceInput.MicPressed)
         speech.input.say("run the tests")
+        voice.input(VoiceInput.MicReleased)
         assertEquals(listOf(VoiceStateMachine.SAY_HEARD), speech.output.statuses)
         assertTrue(speech.output.spoken.isEmpty())  // a status line, not a reply
     }
@@ -298,6 +302,7 @@ class VoiceControllerTest {
         voice = VoiceController(speech.input, speech.output, chat, timer = { ms, block -> timers += ms to block })
         voice.input(VoiceInput.MicPressed)
         speech.input.say("run the tests")
+        voice.input(VoiceInput.MicReleased)
         assertEquals(listOf(VoiceController.FIRST_UPDATE_MS), timers.map { it.first })
         timers.last().second()
         assertEquals("Still working.", speech.output.statuses.last())
@@ -319,6 +324,7 @@ class VoiceControllerTest {
         voice = VoiceController(speech.input, speech.output, chat, timer = { _, block -> timers += block })
         voice.input(VoiceInput.MicPressed)
         speech.input.say("run the tests")
+        voice.input(VoiceInput.MicReleased)
         speech.output.finishStatus()
         timers.last()()
         assertEquals("Still working.", speech.output.statusSaying)
@@ -331,6 +337,7 @@ class VoiceControllerTest {
     fun `when handed-off work finishes, what Claude says by itself is spoken`() {
         voice.input(VoiceInput.MicPressed)
         speech.input.say("run the tests")
+        voice.input(VoiceInput.MicReleased)
         voice.onEvents(listOf(user("msg1"), assistant("<spoken>I started the tests in the background.</spoken>"), end()))
         speech.output.finish()
         assertEquals(VoicePhase.IDLE, state().phase)
@@ -345,6 +352,7 @@ class VoiceControllerTest {
     fun `a woke turn in between never takes the reply of a message still waiting`() {
         voice.input(VoiceInput.MicPressed)
         speech.input.say("and the docs?")
+        voice.input(VoiceInput.MicReleased)
         // Claude was busy reporting a background result when this message came in: that turn ends first.
         voice.onEvents(listOf(user("msg1"), assistant("<spoken>The tests pass.</spoken>"),
             ChatEvent.TurnEnd(++seq, 0.0, true, false, null, woke = true)))

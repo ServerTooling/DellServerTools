@@ -330,6 +330,17 @@ class ClaudeChatE2ETest : E2ETest() {
         assertEquals(listOf("Yes, I can hear you."), speech.output.spoken)
         compose.onNodeWithTag("speak-said", useUnmergedTree = true).assertTextContains("Yes, I can hear you.")
 
+        // While Claude talks the hint offers only manual ways to cut in, never talking over it.
+        val hint = compose.onNodeWithTag("speak-hint", useUnmergedTree = true).fetchSemanticsNode()
+            .config[SemanticsProperties.Text].joinToString { it.text }
+        assertTrue(hint, hint.contains("cut in") && hint.contains("Tap anywhere"))
+        assertTrue(hint, listOf("talk", "say", "speak", "voice").none { hint.lowercase().contains(it) })
+        // Talking over Claude changes nothing: the mic is off, the voice goes on.
+        speech.input.say("stop")
+        compose.waitForIdle()
+        assertTrue(speech.output.speaking)
+        assertEquals(1, agent.chat.sent.size)
+
         // Cut in while Claude talks: the voice stops, the mic opens, never while it was talking.
         press("speak-cut-in")
         settleUntil { speech.input.listening }

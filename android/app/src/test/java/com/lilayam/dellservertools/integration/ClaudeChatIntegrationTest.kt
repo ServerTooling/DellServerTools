@@ -144,7 +144,7 @@ class ClaudeChatIntegrationTest {
     }
 
     @Test
-    fun `hands-free the user can talk while Claude works and over its voice`() {
+    fun `hands-free the user can talk while Claude works, and the mic cuts Claude's voice off`() {
         val chat = inApp()
         val sync = ChatSync(client.chatApi(), chat, MemoryCache(), waitSeconds = 2)
         val speech = ScriptedSpeech(autoFinish = false)
@@ -152,20 +152,28 @@ class ClaudeChatIntegrationTest {
             override fun sendVoice(text: String) = sync.enqueue(text, voice = true).id
             override fun interrupt() = client.interrupt(chat)
             override fun answer(id: String, allow: Boolean) = client.answerPermission(chat, id, allow)
-        }, watch = speech.watch)
+        })
         sync.onEvents = voice::onEvents
         sync.start(scope)
         try {
             voice.input(VoiceInput.MicTapped)
             speech.input.say("Hi, hello, can you hear me?")
+            waitFor("the status line") { speech.output.statusSaying != null }
+            speech.output.finishStatus()  // the background mic opens once "One sec." is said
             // Said while Claude works on the first: goes out as a second message, without waiting for the reply.
             speech.input.say("And a second question.")
             waitFor("both messages") { agent.chat.sent.size == 2 }
             waitFor("the reply to be spoken") { speech.output.speaking }
-            assertTrue(speech.watch.watching)
-            // Over the reply: the voice stops at once, the words go out as a normal message, Claude isn't stopped.
+            // Talking over the reply: nobody listens, the voice goes on.
             speech.input.say("Wait, one more thing.")
+            Thread.sleep(300)
+            assertTrue(speech.output.speaking, "the user's voice cut Claude off")
+            assertEquals(2, agent.chat.sent.size)
+            // The mic does cut it off: the voice stops at once, the words go out as a normal message.
+            voice.input(VoiceInput.MicTapped)
             waitFor("the voice to stop") { !speech.output.speaking }
+            waitFor("the mic to open") { speech.input.listening }
+            speech.input.say("Wait, one more thing.")
             waitFor("the third message") { agent.chat.sent.size == 3 }
             assertEquals(listOf("Hi, hello, can you hear me?", "And a second question.", "Wait, one more thing."),
                 agent.chat.sent.map { it.text })

@@ -34,6 +34,7 @@ class VoiceStateMachineTest {
         assertEquals(listOf(VoiceEffect.StartListening), m.on(VoiceInput.HeardNothing))
         m.on(VoiceInput.MicTapped)
         m.on(VoiceInput.MicPressed)
+        m.on(VoiceInput.MicReleased)
         assertTrue(m.on(VoiceInput.HeardNothing).isEmpty())
         assertEquals(VoicePhase.IDLE, m.state.phase)
     }
@@ -47,7 +48,7 @@ class VoiceStateMachineTest {
         // The background mic closes before Claude talks.
         assertEquals(listOf(VoiceEffect.CancelListening, VoiceEffect.Speak("Answer.")), fx)
         assertFalse(m.state.listeningAlong)
-        // Nothing but SpeechDone (or a cut-in or barge-in, which stop the voice first) opens the recognizer.
+        // Nothing but SpeechDone (or the mic or a cut-in, which stop the voice first) opens the recognizer.
         assertFalse(m.on(VoiceInput.Activity("x")).contains(VoiceEffect.StartListening))
         assertEquals(listOf(VoiceEffect.StartListening), m.on(VoiceInput.SpeechDone))
     }
@@ -59,6 +60,7 @@ class VoiceStateMachineTest {
         m.on(VoiceInput.MicPressed)  // adding something while Claude works
         assertTrue(m.on(VoiceInput.ReplyReady("Answer.")).isEmpty())
         assertEquals("Answer.", m.state.queuedReply)
+        m.on(VoiceInput.MicReleased)
         val fx = m.on(VoiceInput.Heard("and one more thing", final = true))
         assertEquals(listOf(VoiceEffect.Send("and one more thing"), VoiceEffect.Speak("Answer.")), fx)
         assertEquals(1, m.state.awaiting)
@@ -127,6 +129,7 @@ class VoiceStateMachineTest {
     fun `still working is said only while Claude works with nothing else going on`() {
         assertTrue(m.on(VoiceInput.StillWorking).isEmpty())  // idle: nothing to wait for
         m.on(VoiceInput.MicPressed)
+        m.on(VoiceInput.MicReleased)
         m.on(VoiceInput.Heard("run the tests", final = true))
         assertEquals(listOf(VoiceEffect.Status("Still working.")), m.on(VoiceInput.StillWorking))
         m.on(VoiceInput.Activity("Bash: npm test", "Bash"))
@@ -155,6 +158,7 @@ class VoiceStateMachineTest {
     @Test
     fun `an early reply is said at once and its turn's end says nothing more`() {
         m.on(VoiceInput.MicPressed)
+        m.on(VoiceInput.MicReleased)
         m.on(VoiceInput.Heard("q", final = true))
         assertEquals(listOf(VoiceEffect.Speak("Answer.")), m.on(VoiceInput.EarlyReply("Answer.")))
         assertTrue(m.state.earlySaid)
@@ -175,6 +179,7 @@ class VoiceStateMachineTest {
         m.on(VoiceInput.MicPressed)
         assertTrue(m.on(VoiceInput.EarlyReply("Answer.")).isEmpty())
         assertTrue(m.on(VoiceInput.ReplyReady("Answer.")).isEmpty())
+        m.on(VoiceInput.MicReleased)
         assertEquals(listOf(VoiceEffect.Send("more"), VoiceEffect.Speak("Answer.")),
             m.on(VoiceInput.Heard("more", final = true)))
     }
@@ -183,6 +188,7 @@ class VoiceStateMachineTest {
     fun `an early reply with nothing awaited is stale and a retracted one leaves the reply to come`() {
         assertTrue(m.on(VoiceInput.EarlyReply("Old.")).isEmpty())
         m.on(VoiceInput.MicPressed)
+        m.on(VoiceInput.MicReleased)
         m.on(VoiceInput.Heard("q", final = true))
         m.on(VoiceInput.EarlyReply("Not yours."))
         m.on(VoiceInput.SpeechDone)

@@ -1,8 +1,10 @@
 name: Linux agent
 
 on:
+  # Branches get CI through their pull request; a second push run for the same commit reported the same
+  # check name, and a red one blocked the merge after the PR run was green.
   push:
-    branches: ["**"]
+    branches: [main]
     paths:
       - "linux-agent/**"
       - ".github/workflows/linux-agent.yml"

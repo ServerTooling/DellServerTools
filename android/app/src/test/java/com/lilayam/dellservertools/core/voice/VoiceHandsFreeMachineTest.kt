@@ -5,8 +5,11 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
-/** Always-on listening in the state machine: talking while Claude works, and over Claude's voice. */
-class VoiceBargeInMachineTest {
+/**
+ * Hands-free in the state machine: talking while Claude works is heard, talking over Claude's voice is not (only the
+ * mic, a tap or play/pause interrupts it).
+ */
+class VoiceHandsFreeMachineTest {
     private val m = VoiceStateMachine()
 
     /** Hands-free, "q" sent: Claude is working on it. */
@@ -144,104 +147,117 @@ class VoiceBargeInMachineTest {
         assertEquals(VoicePhase.LISTENING, m.state.phase)
     }
 
-    // ---------------------------------------------------------------- over Claude's voice
+    // ---------------------------------------------------------------- over Claude's voice: only a hand interrupts
+
+    /** Every input the user's voice can produce, with the mic open or not. */
+    private val voiceInputs = listOf(
+        VoiceInput.Heard("stop", final = false), VoiceInput.Heard("stop", final = true),
+        VoiceInput.Heard("yes", final = false), VoiceInput.Heard("yes", final = true),
+        VoiceInput.HeardNothing, VoiceInput.ListenFailed("x"),
+    )
 
     @Test
-    fun `hands-free, Claude's voice can be talked over`() {
+    fun `hands-free, nothing listens while Claude talks and no voice cuts it off`() {
         speaking()
-        assertTrue(m.state.hearsOverSpeech)
+        for (i in voiceInputs) {
+            val fx = m.on(i)
+            assertTrue(fx.isEmpty(), "$i: $fx")
+            assertEquals(VoicePhase.SPEAKING, m.state.phase, "$i")
+        }
     }
 
     @Test
-    fun `the user's voice stops Claude's at once and captures what they say`() {
-        speaking()
-        val fx = m.on(VoiceInput.BargeIn)
-        assertEquals(listOf(VoiceEffect.StopSpeaking, VoiceEffect.CaptureBargeIn), fx)
-        assertEquals(VoicePhase.LISTENING, m.state.phase)
-        assertTrue(m.state.userTalking)  // before any words arrive: nothing may cut them off
-        assertEquals("A long answer.", m.state.said)  // the reply stays on screen
-        val sent = m.on(VoiceInput.Heard("wait, do this instead", final = true))
-        assertEquals(VoiceEffect.Send("wait, do this instead"), sent.first())
-    }
-
-    @Test
-    fun `barging in never stops Claude's work`() {
+    fun `no voice cuts the question off, nor answers it, while it is said`() {
         working()
-        m.on(VoiceInput.EarlyReply("Here is the start."))
-        val fx = m.on(VoiceInput.BargeIn)
-        assertFalse(VoiceEffect.InterruptClaude in fx)
-        assertEquals(1, m.state.awaiting)
-        m.on(VoiceInput.Heard("and then", final = true))
-        assertEquals(2, m.state.awaiting)
-        // The interrupted reply's turn ends: nothing more is said for it.
-        assertTrue(m.on(VoiceInput.ReplyReady("Here is the start.")).none { it is VoiceEffect.Speak })
+        val fx = m.on(VoiceInput.PermissionAsked(VoiceQuestion("00000000000000c4", "Bash", "Bash: ls")))
+        assertFalse(VoiceEffect.StartListening in fx)
+        assertTrue(m.state.asking)
+        for (i in voiceInputs) {
+            val out = m.on(i)
+            assertTrue(out.isEmpty(), "$i: $out")
+            assertEquals(VoicePhase.NEEDS_OK, m.state.phase, "$i")
+        }
+        assertEquals("", m.state.heard)
     }
 
     @Test
-    fun `the rest of the cut-off reply is dropped, not said later`() {
-        speaking()
-        m.on(VoiceInput.BargeIn)
-        val fx = m.on(VoiceInput.Heard("stop", final = true))
-        assertTrue(fx.none { it is VoiceEffect.Speak })
-        assertEquals(null, m.state.queuedReply)
-    }
-
-    @Test
-    fun `a reply arriving during the capture waits for the user`() {
-        speaking()
-        m.on(VoiceInput.Unprompted("By the way."))  // queued behind the reply being said
-        m.on(VoiceInput.BargeIn)
-        m.on(VoiceInput.PermissionAsked(VoiceQuestion("00000000000000c3", "Bash", "Bash: ls")))
-        assertEquals(VoicePhase.LISTENING, m.state.phase)
-        val fx = m.on(VoiceInput.Heard("one thing", final = true))
-        assertEquals(VoiceEffect.Send("one thing"), fx.first())
-        assertEquals(VoicePhase.NEEDS_OK, m.state.phase)  // asked once they finished
-    }
-
-    @Test
-    fun `a capture that hears nothing goes back to listening`() {
-        speaking()
-        m.on(VoiceInput.BargeIn)
-        assertEquals(listOf(VoiceEffect.StartListening), m.on(VoiceInput.HeardNothing))
-        assertEquals(VoicePhase.LISTENING, m.state.phase)
-        assertFalse(m.state.bargedIn)
-    }
-
-    @Test
-    fun `with hold to talk Claude's voice isn't talked over`() {
-        m.on(VoiceInput.MicPressed)
-        m.on(VoiceInput.Heard("q", final = true))
-        m.on(VoiceInput.ReplyReady("Answer."))
-        assertFalse(m.state.hearsOverSpeech)
-        assertTrue(m.on(VoiceInput.BargeIn).isEmpty())
-        assertEquals(VoicePhase.SPEAKING, m.state.phase)
-    }
-
-    @Test
-    fun `a late barge-in after Claude's voice ended does nothing`() {
+    fun `the yes-or-no repeat is not listened to while it is said either`() {
         working()
-        assertTrue(m.on(VoiceInput.BargeIn).isEmpty())
-        speaking()
+        m.on(VoiceInput.PermissionAsked(VoiceQuestion("00000000000000c5", "Bash", "Bash: ls")))
         m.on(VoiceInput.SpeechDone)
-        assertTrue(m.on(VoiceInput.BargeIn).isEmpty())
+        assertEquals(listOf(VoiceEffect.Speak(VoiceStateMachine.SAY_YES_OR_NO)), m.on(VoiceInput.Heard("maybe", final = true)))
+        assertTrue(m.state.asking)
+        assertTrue(m.on(VoiceInput.Heard("yes", final = true)).isEmpty())
+        assertEquals(listOf(VoiceEffect.StartListening), m.on(VoiceInput.SpeechDone))
+        assertEquals(VoiceEffect.Answer("00000000000000c5", true), m.on(VoiceInput.Heard("yes", final = true)).first())
     }
 
     @Test
-    fun `talking over the question answers it`() {
+    fun `once the question has been said the mic listens and yes answers it`() {
         working()
-        m.on(VoiceInput.PermissionAsked(VoiceQuestion("00000000000000c4", "Bash", "Bash: ls")))
-        assertTrue(m.state.hearsOverSpeech)
-        assertEquals(listOf(VoiceEffect.StopSpeaking, VoiceEffect.CaptureBargeIn), m.on(VoiceInput.BargeIn))
-        val fx = m.on(VoiceInput.Heard("yes", final = true))
-        assertEquals(VoiceEffect.Answer("00000000000000c4", true), fx.first())
+        m.on(VoiceInput.PermissionAsked(VoiceQuestion("00000000000000c6", "Bash", "Bash: ls")))
+        assertEquals(listOf(VoiceEffect.StartListening), m.on(VoiceInput.SpeechDone))
+        assertFalse(m.state.asking)
+        assertEquals(VoiceEffect.Answer("00000000000000c6", true), m.on(VoiceInput.Heard("yes", final = true)).first())
     }
 
     @Test
-    fun `stop still works during the capture`() {
+    fun `pressing the mic while Claude talks stops it and listens`() {
         speaking()
-        m.on(VoiceInput.BargeIn)
-        val fx = m.on(VoiceInput.StopWork)
-        assertEquals(listOf(VoiceEffect.CancelListening, VoiceEffect.InterruptClaude), fx)
-        assertEquals(VoicePhase.IDLE, m.state.phase)
+        assertEquals(listOf(VoiceEffect.StopSpeaking, VoiceEffect.StartListening), m.on(VoiceInput.MicPressed))
+        assertEquals(VoicePhase.LISTENING, m.state.phase)
+        assertEquals(MicMode.HOLD, m.state.mic)
+    }
+
+    @Test
+    fun `tapping the mic while Claude talks stops it and listens hands-free`() {
+        speaking()
+        assertEquals(listOf(VoiceEffect.StopSpeaking, VoiceEffect.StartListening), m.on(VoiceInput.MicTapped))
+        assertEquals(VoicePhase.LISTENING, m.state.phase)
+        assertEquals(MicMode.OPEN, m.state.mic)
+    }
+
+    @Test
+    fun `pressing or tapping the mic during the question stops it and listens for the answer`() {
+        for (press in listOf(VoiceInput.MicPressed, VoiceInput.MicTapped)) {
+            val m = VoiceStateMachine()
+            m.on(VoiceInput.MicTapped)
+            m.on(VoiceInput.Heard("q", final = true))
+            m.on(VoiceInput.PermissionAsked(VoiceQuestion("00000000000000c7", "Bash", "Bash: ls")))
+            assertEquals(listOf(VoiceEffect.StopSpeaking, VoiceEffect.StartListening), m.on(press), "$press")
+            assertEquals(VoicePhase.NEEDS_OK, m.state.phase)
+            assertFalse(m.state.asking)
+            assertEquals(VoiceEffect.Answer("00000000000000c7", false), m.on(VoiceInput.Heard("no", final = true)).first())
+        }
+    }
+
+    @Test
+    fun `tapping the mic once the question was said changes nothing`() {
+        working()
+        m.on(VoiceInput.PermissionAsked(VoiceQuestion("00000000000000c8", "Bash", "Bash: ls")))
+        m.on(VoiceInput.SpeechDone)
+        assertTrue(m.on(VoiceInput.MicTapped).isEmpty())
+    }
+
+    @Test
+    fun `a cut-in or the play-pause button still stops Claude's voice`() {
+        speaking()
+        assertEquals(listOf(VoiceEffect.StopSpeaking, VoiceEffect.StartListening), m.on(VoiceInput.CutIn))
+        assertEquals(VoicePhase.LISTENING, m.state.phase)
+    }
+
+    @Test
+    fun `hands-free, the mic opens again once Claude's voice ends`() {
+        speaking()
+        assertEquals(listOf(VoiceEffect.StartListening), m.on(VoiceInput.SpeechDone))
+        assertEquals(VoicePhase.LISTENING, m.state.phase)
+    }
+
+    @Test
+    fun `the yes and no buttons answer the question even while it is said`() {
+        working()
+        m.on(VoiceInput.PermissionAsked(VoiceQuestion("00000000000000c9", "Bash", "Bash: ls")))
+        val fx = m.on(VoiceInput.Yes)
+        assertTrue(VoiceEffect.Answer("00000000000000c9", true) in fx)
     }
 }
