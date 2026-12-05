@@ -129,6 +129,8 @@ class ClaudeHostClient(
     private val deviceName: String,
     private val secretHex: String,
     private val clock: () -> Long = { System.currentTimeMillis() / 1000 },
+    /** The app's version (BuildConfig.VERSION_NAME), sent as `X-App-Version` so the agent logs which build calls. */
+    private val appVersion: String? = null,
 ) {
     val baseUrl: String = baseUrl(host, port)
 
@@ -324,7 +326,7 @@ class ClaudeHostClient(
             "X-CC-Timestamp" to timestamp,
             "X-CC-Nonce" to nonce,
             "X-CC-Signature" to ClaudeSigner.signature(secretHex, method, path, timestamp, nonce, bytes),
-        )
+        ) + versionHeader(appVersion)
     }
 
     companion object {
@@ -332,15 +334,21 @@ class ClaudeHostClient(
 
         fun baseUrl(host: String, port: Int) = "http://${formatHostForUrl(host)}:$port"
 
+        /** Informational only, so not signed (API.md): the agent just logs it and lists it in info. */
+        private fun versionHeader(appVersion: String?): Map<String, String> =
+            appVersion?.trim()?.takeIf { it.isNotEmpty() }?.let { mapOf("X-App-Version" to it) } ?: emptyMap()
+
         private fun enc(s: String): String = URLEncoder.encode(s, "UTF-8").replace("+", "%20")
 
         /**
          * Pairs this phone with the agent using the one-time code `claude-rc pair` printed. [secretHex] is
          * the new secret (from [ClaudeSigner.newSecret]); store it only once this returns.
          */
-        fun pair(host: String, port: Int, deviceName: String, secretHex: String, code: String): ClaudeHostInfo {
+        fun pair(host: String, port: Int, deviceName: String, secretHex: String, code: String,
+                 appVersion: String? = null): ClaudeHostInfo {
             val body = JSONObject().put("deviceName", deviceName).put("secret", secretHex).put("code", code.trim())
-            val text = send(baseUrl(host, port) + "/api/v1/pair", "POST", body.toString().toByteArray(Charsets.UTF_8), emptyMap())
+            val text = send(baseUrl(host, port) + "/api/v1/pair", "POST", body.toString().toByteArray(Charsets.UTF_8),
+                versionHeader(appVersion))
             return checked(ClaudeHostJson.info(JSONObject(text)))
         }
 

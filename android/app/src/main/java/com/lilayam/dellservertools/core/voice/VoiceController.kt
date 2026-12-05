@@ -36,7 +36,7 @@ interface SpeechOut {
     fun speak(text: String, onDone: () -> Unit)
 
     /**
-     * A short status line while Claude works ("Got it.", "Still working."). Cut off by [stop] or by the next
+     * A short status line while Claude works ("One sec.", "Still working."). Cut off by [stop] or by the next
      * [speak]. Engines without a status voice just finish.
      */
     fun status(text: String, onDone: () -> Unit) = onDone()
@@ -119,6 +119,8 @@ class VoiceController(
 
     /** What the phone says, so the recognizer hearing it isn't taken for the user. */
     private val echo = EchoGuard()
+    /** The voice was cut off by this batch of effects: the mic waits [MIC_GAP_MS] for the speaker to go quiet. */
+    private var cutOff = false
     private var generation = 0
 
     /** A status line is being said (it never counts as [speaking]: the phase doesn't change for it). */
@@ -134,6 +136,7 @@ class VoiceController(
     fun input(i: VoiceInput) {
         val fx = machine.on(i)
         _state.value = machine.state
+        cutOff = false
         fx.forEach(::run)
         if (watching && !watchHeard) watchIfWanted()  // e.g. the mic closed (HOLD) while Claude talks
         keepTimer()
@@ -333,9 +336,17 @@ class VoiceController(
                 unwatch()
                 // A background recognizer becomes this one.
                 if (listening) { listening = false; speechIn.cancel() }
-                // Never listen while speaking (the phone would hear itself), and leave the speaker a moment to go quiet.
-                if (speaking || statusSaying) { speechOut.stop(); speaking = false; statusSaying = false; quiet() }
-                later(MIC_GAP_MS) { synchronized(this) { if (gen == generation) startListening(along = false) } }
+                // Half duplex: never listen while speaking (the phone would hear itself). Cutting the voice off leaves
+                // the speaker a moment to go quiet; after it finished by itself (or said nothing) the mic opens at
+                // once, or the user's first words, said the moment the voice stops, are lost.
+                if (speaking || statusSaying) {
+                    speechOut.stop(); speaking = false; statusSaying = false; cutOff = true; quiet()
+                }
+                if (cutOff) {
+                    later(MIC_GAP_MS) { synchronized(this) { if (gen == generation) startListening(along = false) } }
+                } else {
+                    startListening(along = false)
+                }
             }
             // Already listening along (a blank reply re-arming it): nothing to restart.
             VoiceEffect.ListenAlong -> if (!(listening && listeningAlong)) {
@@ -377,6 +388,7 @@ class VoiceController(
             VoiceEffect.StopSpeaking -> if (speaking) {
                 speaking = false
                 generation++
+                cutOff = true
                 speechOut.stop()
                 quiet()
                 // A barge-in keeps the watcher's audio for the capture that follows (CaptureBargeIn).

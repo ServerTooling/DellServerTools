@@ -68,6 +68,8 @@ android {
 
     buildFeatures {
         compose = true
+        // BuildConfig.VERSION_NAME goes to the claude-rc agent as X-App-Version.
+        buildConfig = true
     }
 
     sourceSets {

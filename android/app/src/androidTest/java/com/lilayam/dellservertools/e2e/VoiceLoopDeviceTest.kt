@@ -262,7 +262,7 @@ class VoiceLoopDeviceTest {
         waitFor("the background replies", 90_000) { out.finished.size >= 3 }
         assertEquals(listOf("Yes, I can hear you.", "I started the tests in the background.",
             "The tests finished: all pass."), out.finished.take(3))
-        assertTrue("statuses: ${out.statuses}", out.statuses.contains("Got it."))
+        assertTrue("statuses: ${out.statuses}", out.statuses.contains("One sec."))
     }
 
     // ---------------------------------------------------------------- barge-in (always-on listening)

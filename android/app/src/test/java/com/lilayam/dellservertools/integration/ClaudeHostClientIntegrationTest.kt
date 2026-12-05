@@ -73,6 +73,24 @@ class ClaudeHostClientIntegrationTest {
     }
 
     @Test
+    fun `the app version goes on every request when given, and on none when not`() {
+        ClaudeHostClient.pair("127.0.0.1", agent.port, "Pixel-test", secret, "123456", appVersion = "1.2.3-debug")
+        assertEquals("1.2.3-debug", agent.server.takeRequest().getHeader("X-App-Version"))
+
+        val c = ClaudeHostClient("127.0.0.1", agent.port, "Pixel-test", secret, appVersion = "1.2.3-debug")
+        c.info()
+        assertEquals("1.2.3-debug", agent.server.takeRequest().getHeader("X-App-Version"))
+        c.start("myproject")
+        assertEquals("1.2.3-debug", agent.server.takeRequest().getHeader("X-App-Version"))
+        // Not part of the signature: the fake agent checks every signature and refused none.
+        assertTrue(agent.refused.isEmpty())
+
+        val bare = ClaudeHostClient("127.0.0.1", agent.port, "Pixel-test", secret)
+        bare.info()
+        assertNull(agent.server.takeRequest().getHeader("X-App-Version"))
+    }
+
+    @Test
     fun `folders and every action`() {
         val c = paired()
         val folders = c.folders()

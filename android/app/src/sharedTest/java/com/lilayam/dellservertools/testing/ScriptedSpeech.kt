@@ -182,7 +182,7 @@ class ScriptedSpeech(
         val speaking: Boolean get() = current != null
         private var onDone: (() -> Unit)? = null
 
-        /** Status lines ("Got it.", "Still working."), kept apart from [spoken] and [log]: replies are what tests read. */
+        /** Status lines ("One sec.", "Still working."), kept apart from [spoken] and [log]: replies are what tests read. */
         val statuses = CopyOnWriteArrayList<String>()
 
         @Volatile
