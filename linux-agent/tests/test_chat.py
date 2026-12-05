@@ -530,6 +530,59 @@ class ChatTest(unittest.TestCase):
         self.assertEqual("hello from the phone", got[0]["title"])
         self.assertEqual(3, len(got))
 
+    def rename(self, sid, title):
+        return self.post("/api/v1/sessions/rename", {"folder": "myproject", "session": sid, "title": title})
+
+    def test_rename_a_conversation_as_claude_does(self):
+        sid = self.remote_conversation()
+        code, body = self.rename(sid, "  Tailscale\n  setup ")
+        self.assertEqual((200, "Tailscale setup"), (code, body.get("title")), body)
+        f = chat.project_dir(ROOT / "myproject") / f"{sid}.jsonl"
+        last = json.loads(f.read_text().splitlines()[-1])
+        self.assertEqual({"type": "custom-title", "customTitle": "Tailscale setup", "sessionId": sid}, last)
+        self.assertEqual("Tailscale setup", {s["session"]: s for s in self.sessions()}[sid]["title"])
+        # A later rename wins, also one made in a terminal (/rename appends the same entry).
+        with open(f, "a") as fh:
+            fh.write(json.dumps({"type": "custom-title", "customTitle": "From the terminal", "sessionId": sid}) + "\n")
+        self.assertEqual("From the terminal", {s["session"]: s for s in self.sessions()}[sid]["title"])
+        # An in-app chat on it shows the name too, over its first prompt.
+        self.in_app()
+        code, body = self.post("/api/v1/chat/start", {"folder": "myproject", "session": sid})
+        self.assertEqual("From the terminal", body["chat"]["title"])
+
+    def test_a_rename_near_the_end_of_a_long_conversation_counts(self):
+        filler = [{"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": "x" * 1000}]}}]
+        sid = self.conversation([{"type": "user", "message": {"role": "user", "content": "first prompt"}}] + filler * 800)
+        self.assertEqual("first prompt", {s["session"]: s for s in self.sessions()}[sid]["title"])
+        self.assertEqual(200, self.rename(sid, "Long one")[0])
+        self.assertEqual("Long one", {s["session"]: s for s in self.sessions()}[sid]["title"])
+
+    def test_rename_a_new_chat_before_its_conversation_exists(self):
+        self.in_app()
+        cid = self.start(new=True)
+        sid = chat.read_meta(chat.chat_dir(cid))["sessionId"]
+        code, body = self.rename(sid, "Planned work")
+        self.assertEqual(200, code, body)
+        self.assertFalse((chat.project_dir(ROOT / "myproject") / f"{sid}.jsonl").exists())
+        self.send(cid, "hello from the phone")
+        self.events_until(cid, self.ended())
+        code, body = self.get("/api/v1/chats?folder=myproject")
+        self.assertEqual("Planned work", {c["id"]: c for c in body["chats"]}[cid]["title"])
+        self.assertEqual("Planned work", {s["session"]: s for s in self.sessions()}[sid]["title"])
+
+    def test_rename_refuses_bad_names_and_unknown_conversations(self):
+        sid = self.remote_conversation()
+        for bad in ("", "   ", "x" * 81, "bell\x07", None, 5):
+            code, body = self.rename(sid, bad)
+            self.assertEqual((400, "bad_title"), (code, body.get("code")), repr(bad))
+        code, body = self.rename(str(uuid.uuid4()), "Name")
+        self.assertEqual((404, "unknown_session"), (code, body.get("code")))
+        code, body = self.rename("../../etc/passwd", "Name")
+        self.assertEqual((404, "unknown_session"), (code, body.get("code")))
+        code, body = self.post("/api/v1/sessions/rename", {"folder": "nope", "session": sid, "title": "Name"})
+        self.assertEqual((400, "unknown_folder"), (code, body.get("code")))
+        self.assertEqual("Tailscale", {s["session"]: s for s in self.sessions()}[sid]["title"])
+
     def test_open_a_conversation_resumes_it_in_a_new_chat_and_archive_hides_it(self):
         sid = self.conversation([{"type": "user", "message": {"role": "user", "content": "earlier work"}}])
         self.in_app()
@@ -883,6 +936,7 @@ class ChatTest(unittest.TestCase):
         code, body = self.get("/api/v1/info")
         self.assertIn("chat", body["features"])
         self.assertIn("sessions", body["features"])
+        self.assertIn("rename_session", body["features"])
         self.assertEqual({"ffmpeg", "whisper"}, set(body["capabilities"]))
 
 

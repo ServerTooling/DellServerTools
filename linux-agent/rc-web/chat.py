@@ -9,6 +9,8 @@ Control from the app clears it. ~/.config/claude-rc/archived-sessions lists conv
 
 Each chat is a folder under ~/.cache/claude-rc/chats/<id>/ (mode 700):
   meta.json      id, folder, path, sessionId (Claude's conversation), started, title, created
+  title          a name the user gave the chat before its conversation existed (1.6.0+; afterwards a rename is a
+                 custom-title entry in Claude's own transcript, so `claude --resume` shows it too)
   events.jsonl   what the app shows, numbered by seq (written only by the runner)
   partial.json   the reply being typed now
   sock           the runner's socket (only while it runs)
@@ -233,11 +235,35 @@ def last_used(d):
     return 0
 
 
+def given_title(d):
+    try:
+        return " ".join((d / "title").read_text().split())[:MAX_TITLE]
+    except OSError:
+        return ""
+
+
+def set_given_title(d, title):
+    tmp = d / "title.tmp"
+    tmp.write_text(title)
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, d / "title")
+
+
+def chat_title(d, meta):
+    """A renamed conversation's name (from Claude's transcript, so a /rename in a terminal counts too), else the
+    name given before the conversation existed, else the chat's first prompt."""
+    sid = meta.get("sessionId")
+    custom = ""
+    if isinstance(sid, str) and SESSION_ID.fullmatch(sid) and isinstance(meta.get("path"), str):
+        custom = conversation_titles(project_dir(meta["path"]) / f"{sid}.jsonl")[1]
+    return custom or given_title(d) or meta.get("title") or ""
+
+
 def chat_summary(d, meta, ping=True, hidden=None):
     hidden = archived_sessions() if hidden is None else hidden
     updated = _mtime(d / "events.jsonl", meta.get("created", 0))
     st = runner_state(d) if ping else {"running": False, "busy": False}
-    return {"id": meta["id"], "folder": meta["folder"], "session": meta.get("sessionId"), "title": meta.get("title") or "",
+    return {"id": meta["id"], "folder": meta["folder"], "session": meta.get("sessionId"), "title": chat_title(d, meta),
             "created": meta.get("created", 0), "updated": updated, "lastUsed": last_used(d) // 10**9,
             "continued": bool(meta.get("continued")),
             "archived": meta.get("sessionId") in hidden, "movedToRemoteControl": released(d),
@@ -259,7 +285,10 @@ def delete_chat(chat_id):
 
 # ---------------------------------------------------------------------- sessions (every conversation in a folder)
 
-_titles = {}  # file -> (mtime_ns, title)
+_titles = {}  # file -> (mtime_ns, title, custom title)
+MAX_TITLE = 80
+TITLE_HEAD = 512 * 1024
+TITLE_TAIL = 256 * 1024  # a rename is appended, so a long conversation's custom title is near the end
 
 
 def _text_of(content):
@@ -271,40 +300,84 @@ def _text_of(content):
 
 
 def conversation_title(f):
-    """A conversation's title as `claude --resume` shows it: its custom or summary title, else its first prompt
-    (without this app's [Voice mode …]/[Typed mode …] line). Reads only the start of the file; cached by mtime."""
+    return conversation_titles(f)[0]
+
+
+def _title_entries(f):
+    with open(f, "rb") as fh:
+        head = fh.read(TITLE_HEAD)
+        size = fh.seek(0, os.SEEK_END)
+        tail = b""
+        if size > TITLE_HEAD:
+            fh.seek(max(TITLE_HEAD, size - TITLE_TAIL))
+            tail = fh.read(TITLE_TAIL).split(b"\n", 1)[-1]  # drop the line the seek cut
+    for line in (head + b"\n" + tail).split(b"\n"):
+        try:
+            e = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(e, dict):
+            yield e
+
+
+def conversation_titles(f):
+    """A conversation's title as `claude --resume` shows it: its custom (latest rename) or summary title, else its
+    first prompt (without this app's [Voice mode …]/[Typed mode …] line); and the custom title alone. Reads only
+    the start and the end of the file; cached by mtime."""
     try:
         mtime = f.stat().st_mtime_ns
     except OSError:
-        return ""
+        return "", ""
     hit = _titles.get(f)
     if hit and hit[0] == mtime:
-        return hit[1]
+        return hit[1], hit[2]
     custom = summary = first = ""
     try:
-        with open(f, "rb") as fh:
-            for line in fh.read(512 * 1024).split(b"\n"):
-                try:
-                    e = json.loads(line)
-                except ValueError:
-                    continue
-                if not isinstance(e, dict):
-                    continue
-                if e.get("type") == "custom-title" and isinstance(e.get("customTitle"), str):
-                    custom = e["customTitle"]
-                elif e.get("type") == "summary" and isinstance(e.get("summary"), str):
-                    summary = summary or e["summary"]
-                elif not first and e.get("type") == "user" and not e.get("isMeta") and not e.get("isSidechain"):
-                    text = _text_of((e.get("message") or {}).get("content")).strip()
-                    if text.startswith("[") and "mode" in text.split("\n", 1)[0]:
-                        text = text.split("\n", 1)[1].strip() if "\n" in text else ""
-                    if text and not text.startswith("<"):
-                        first = text
+        for e in _title_entries(f):
+            if e.get("type") == "custom-title" and isinstance(e.get("customTitle"), str):
+                custom = e["customTitle"]
+            elif e.get("type") == "summary" and isinstance(e.get("summary"), str):
+                summary = summary or e["summary"]
+            elif not first and e.get("type") == "user" and not e.get("isMeta") and not e.get("isSidechain"):
+                text = _text_of((e.get("message") or {}).get("content")).strip()
+                if text.startswith("[") and "mode" in text.split("\n", 1)[0]:
+                    text = text.split("\n", 1)[1].strip() if "\n" in text else ""
+                if text and not text.startswith("<"):
+                    first = text
     except OSError:
-        return ""
-    title = " ".join((custom or summary or first).split())[:80]
-    _titles[f] = (mtime, title)
-    return title
+        return "", ""
+    custom = " ".join(custom.split())[:MAX_TITLE]
+    title = custom or " ".join((summary or first).split())[:MAX_TITLE]
+    _titles[f] = (mtime, title, custom)
+    return title, custom
+
+
+def clean_title(title):
+    """A name for a session: one line of at most MAX_TITLE characters, no control characters; None if unusable."""
+    if not isinstance(title, str):
+        return None
+    t = " ".join(title.split())
+    if not t or len(t) > MAX_TITLE or any(ord(c) < 32 or 0x7f <= ord(c) < 0xa0 for c in t):
+        return None
+    return t
+
+
+def rename_session(path, session, title, chat_dir_=None):
+    """Names a conversation: a custom-title entry appended to Claude's transcript (what Claude Code's /rename
+    writes, so `claude --resume` and Remote Control's list show it), or, for an app chat whose conversation
+    doesn't exist yet, a title file in the chat's folder."""
+    f = project_dir(path) / f"{session}.jsonl"
+    if f.is_file():
+        line = json.dumps({"type": "custom-title", "customTitle": title, "sessionId": session}) + "\n"
+        # One O_APPEND write: Claude may be appending to the same file, and whole lines never interleave.
+        fd = os.open(f, os.O_WRONLY | os.O_APPEND)
+        try:
+            os.write(fd, line.encode())
+        finally:
+            os.close(fd)
+        _titles.pop(f, None)
+    if chat_dir_ is not None:
+        set_given_title(chat_dir_, title)
 
 
 def archived_sessions():

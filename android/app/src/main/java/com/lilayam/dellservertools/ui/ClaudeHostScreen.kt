@@ -230,7 +230,9 @@ fun ClaudeHostScreen(profile: ServerProfile, vms: AppViewModels) {
             // The folder cards count the active sessions: archiving or moving one changes that.
             onDismiss = { vm.sessions.hide(); vm.reload() },
             canMove = state.info?.hasMoveToRemoteControl == true,
-            onMove = { s -> vm.sessions.moveToRemoteControl(sessions.folder, s) { vm.reload() } })
+            onMove = { s -> vm.sessions.moveToRemoteControl(sessions.folder, s) { vm.reload() } },
+            canRename = state.info?.hasRenameSession == true,
+            onRename = { s, title -> vm.sessions.rename(sessions.folder, s, title) })
     }
 }
 

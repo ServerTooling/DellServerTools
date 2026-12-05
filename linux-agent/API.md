@@ -137,14 +137,14 @@ below); Remote Control sessions keep whatever the Claude app sets.
 ```json
 {"agentVersion": "1.4.0", "apiVersion": 1, "hostname": "mypc",
  "defaults": {"model": "Claude's default", "effort": "default"}, "user": "Me",
- "features": ["chat", "permission_mode", "sessions", "move_to_remote_control", "reactions"],
- "capabilities": {"ffmpeg": true, "whisper": false}}
+ "features": ["chat", "permission_mode", "sessions", "move_to_remote_control", "rename_session",
+  "reactions"], "capabilities": {"ffmpeg": true, "whisper": false}}
 ```
 
 `features` (1.2.0+) lists optional parts of the API; a client hides in-app chat unless it holds `chat`, and the
 chat's permission mode picker unless it holds `permission_mode` (1.3.0+). `sessions` (1.4.0+): several chats per
 folder next to Remote Control, the sessions list and archive (`GET sessions`, `chat/start` with `chat`, `session` or
-`takeOver`); without it a client shows the older either/or mode switch. `reactions` (1.6.0+): emoji reactions on
+`takeOver`); without it a client shows the older either/or mode switch. `reactions` (1.6.3+): emoji reactions on
 Claude's messages (`chat/react`); without it a client hides them.
 `capabilities`: what the PC adds to audio/video attachments (`ffmpeg`: frames and 16 kHz audio; `whisper`:
 a transcript, when `whisper-cli`/`whisper-cpp` and `WHISPER_MODEL` exist).
@@ -339,7 +339,9 @@ archived ones.
                "chat": "0123456789abcdef", "running": true, "busy": false}]}
 ```
 
-`title`: the conversation's custom or summary title, else its first prompt (an in-app chat's own title wins).
+`title`: the conversation's custom title (its latest rename: `sessions/rename` or Claude's `/rename`), else an
+in-app chat's title (a name given before its conversation existed, else its first prompt), else the
+conversation's summary title or first prompt. Chats' `title` follows the same rule.
 `chat`: the in-app chat on it, or `null`. Open one with `chat/start` and `session`. `remoteControl` (1.5.0+):
 Remote Control is running on it (it was moved there with `sessions/remote_control`); open it with `takeOver`.
 
@@ -348,6 +350,14 @@ Remote Control is running on it (it was moved there with `sessions/remote_contro
 `{"folder": "myproject", "session": "<uuid>", "archived": true}` hides a conversation from the sessions list
 (`false` brings it back). Nothing is deleted; an idle chat on it is put to sleep. **200** `{"ok": true,
 "archived": true}`, **404** `unknown_session`, **409** `busy` (Claude is working in it).
+
+### `POST /api/v1/sessions/rename` (1.6.0+, feature `rename_session`)
+
+`{"folder": "myproject", "session": "<uuid>", "title": "Tailscale setup"}` names a conversation. The name is
+appended to Claude's transcript as a `custom-title` entry, as Claude Code's `/rename` does, so `claude --resume`
+and Remote Control show it too; an in-app chat whose conversation doesn't exist yet keeps it until it does. Works
+while Claude is working. `title`: 1 to 80 characters after runs of whitespace become one space, no control
+characters. **200** `{"ok": true, "title": "Tailscale setup"}`, **400** `bad_title`, **404** `unknown_session`.
 
 ### `POST /api/v1/sessions/remote_control` (1.5.0+, feature `move_to_remote_control`)
 
@@ -394,7 +404,7 @@ Every event has `seq`, `t` (Unix time, fractional) and `type`:
 
 | `type` | Fields | Means |
 | --- | --- | --- |
-| `user` | `id`, `text`, `voice`, `files` [{`fileId`, `name`, `size`, `mime`}], `reaction`?, `emoji`?, `target`? | a message the agent accepted; `reaction: true` (1.6.0+) when it is an answer reaction (`chat/react`) handed to Claude, with its `emoji` and `target` (the reacted message's `seq`): show it as a small "👍 reacted" line, not a bubble |
+| `user` | `id`, `text`, `voice`, `files` [{`fileId`, `name`, `size`, `mime`}], `reaction`?, `emoji`?, `target`? | a message the agent accepted; `reaction: true` (1.6.3+) when it is an answer reaction (`chat/react`) handed to Claude, with its `emoji` and `target` (the reacted message's `seq`): show it as a small "👍 reacted" line, not a bubble |
 | `assistant` | `text` | a finished block of Claude's reply (may hold `<spoken>…</spoken>`) |
 | `tool` | `id`, `name`, `summary` | Claude used a tool (`summary`: one line, e.g. `Bash: npm test`) |
 | `tool_done` | `id`, `error` | that tool finished |
@@ -403,7 +413,7 @@ Every event has `seq`, `t` (Unix time, fractional) and `type`:
 | `file` | `fileId`, `name`, `size`, `mime`, `caption` | Claude shared a file; download with `GET /api/v1/file` |
 | `turn_end` | `ok`, `interrupted`, `error`? | Claude finished (or was stopped, or failed) |
 | `status` | `state`: `ready`, `starting`, `idle`, `asleep`, `stopped` | the runner or Claude started or stopped |
-| `reaction` | `target`, `emoji`, `answer` | (1.6.0+) the user reacted to the assistant event `target` (its `seq`) with `emoji`, replacing any reaction before; `emoji: null` removed it. `answer`: it was handed to Claude as a turn (a `user` event with `reaction: true` follows) |
+| `reaction` | `target`, `emoji`, `answer` | (1.6.3+) the user reacted to the assistant event `target` (its `seq`) with `emoji`, replacing any reaction before; `emoji: null` removed it. `answer`: it was handed to Claude as a turn (a `user` event with `reaction: true` follows) |
 | `mode` | `mode`, `requested`? | the permission mode changed (1.3.0+): picked in the app, or by Claude (leaving plan mode); `requested` when Claude is in another mode than asked (e.g. `auto` isn't available, so `default`) |
 
 Unknown types and fields: ignore. History is kept until the chat is deleted.
@@ -419,7 +429,7 @@ Remote Control, the turns it had there. They carry Claude's times in `t`, each p
 denied); Claude keeps the conversation. `stop` ends the runner (the next message starts it again). `delete`
 removes the chat and its files from the PC. **200** `{"ok": true}`.
 
-### `POST /api/v1/chat/react` (1.6.0+, feature `reactions`)
+### `POST /api/v1/chat/react` (1.6.3+, feature `reactions`)
 
 ```json
 {"chat": "0123456789abcdef", "seq": 12, "emoji": "👍"}

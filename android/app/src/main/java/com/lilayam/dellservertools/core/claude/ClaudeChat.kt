@@ -94,7 +94,7 @@ enum class PermissionMode(val wire: String, val label: String, val description: 
 }
 
 /**
- * The emoji a Claude message can get (linux-agent/API.md, `chat/react`, agent 1.6.0+). 👍 and 👎 on Claude's latest
+ * The emoji a Claude message can get (linux-agent/API.md, `chat/react`, agent 1.6.3+). 👍 and 👎 on Claude's latest
  * message answer it (yes / no) without typing; the others tell Claude with the next message.
  */
 object Reactions {
@@ -110,7 +110,7 @@ sealed interface ChatEvent {
     val seq: Long
     val time: Double
 
-    /** [emoji] is set when this is an answer reaction handed to Claude (agent 1.6.0+, `reaction: true`). */
+    /** [emoji] is set when this is an answer reaction handed to Claude (agent 1.6.3+, `reaction: true`). */
     data class User(override val seq: Long, override val time: Double, val id: String, val text: String,
                     val voice: Boolean, val files: List<ChatFile>, val emoji: String? = null,
                     val target: Long? = null) : ChatEvent {

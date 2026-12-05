@@ -336,4 +336,20 @@ class ClaudeChatIntegrationTest {
         assertEquals("bad_request", assertThrows<ClaudeApiException> { client.react(id, reply.seq, "🤡") }.code)
         assertTrue(agent.refused.isEmpty(), agent.refused.toString())
     }
+
+    @Test
+    fun `a session is renamed with the exact request and the lists show the name`() {
+        agent.hasSessions = true
+        agent.hasRenameSession = true
+        assertTrue(client.info().hasRenameSession)
+        val conv = agent.chat.addConversation("myproject", "first prompt")
+        assertEquals("Tailscale setup", client.renameSession("myproject", conv, "  Tailscale   setup "))
+        assertEquals("Tailscale setup", client.sessions("myproject").single { it.session == conv }.title)
+        val chat = client.startChat("myproject", ChatTarget.Session(conv))
+        assertEquals("Tailscale setup", client.chats("myproject").single { it.id == chat.id }.title)
+        val e = assertThrows<ClaudeApiException> { client.renameSession("myproject", conv, " ") }
+        assertEquals("bad_title", e.code)
+        val gone = assertThrows<ClaudeApiException> { client.renameSession("myproject", "00000000-0000-4000-8000-0000000000ff", "x") }
+        assertEquals("unknown_session", gone.code)
+    }
 }

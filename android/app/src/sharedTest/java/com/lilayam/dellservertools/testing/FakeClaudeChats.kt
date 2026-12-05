@@ -89,7 +89,7 @@ class FakeClaudeChats {
     fun list(folder: String?): List<JSONObject> =
         chats.values.filter { folder == null || it.folder == folder }.reversed().map(::info)
 
-    private fun info(c: Chat) = JSONObject().put("id", c.id).put("folder", c.folder).put("title", c.title)
+    private fun info(c: Chat) = JSONObject().put("id", c.id).put("folder", c.folder).put("title", renamed[c.session] ?: c.title)
         .put("created", c.created).put("updated", c.events.lastOrNull()?.optLong("t") ?: c.created)
         .put("continued", false).put("running", c.running).put("busy", c.busy).put("permissionMode", c.mode)
         .put("session", c.session).put("archived", c.session in archived).put("movedToRemoteControl", c.released)
@@ -153,7 +153,7 @@ class FakeClaudeChats {
         return ids.distinct().filter { archivedOnly == null || (it in archived) == archivedOnly }.map { id ->
             val conv = conversations[id]
             val c = held[id]
-            JSONObject().put("session", id).put("title", c?.title?.ifBlank { null } ?: conv?.title ?: "")
+            JSONObject().put("session", id).put("title", renamed[id] ?: c?.title?.ifBlank { null } ?: conv?.title ?: "")
                 .put("updated", maxOf(conv?.updated ?: 0, c?.let { ch -> ch.events.lastOrNull()?.optLong("t") ?: ch.created } ?: 0))
                 .put("archived", id in archived).put("chat", c?.id ?: JSONObject.NULL)
                 .put("running", c?.running ?: false).put("busy", c?.busy ?: false)
@@ -175,6 +175,22 @@ class FakeClaudeChats {
 
     @Synchronized
     fun archivedIds(): Set<String> = archived.toSet()
+
+    /** Names given with `sessions/rename` (agent 1.6.0+); they win over every other title, as on the PC. */
+    private val renamed = mutableMapOf<String, String>()
+
+    @Synchronized
+    fun renamedTitle(session: String): String? = renamed[session]
+
+    @Synchronized
+    fun rename(folder: String, session: String, title: String?): String {
+        val t = title?.trim()?.replace(Regex("\\s+"), " ").orEmpty()
+        if (t.isEmpty() || t.length > 80 || t.any { it.isISOControl() }) throw Refused(400, "bad_title", "Give a name of 1 to 80 characters on one line.")
+        val held = chats.values.any { it.folder == folder && it.session == session }
+        if (!held && conversations[session]?.folder != folder) throw Refused(404, "unknown_session", "unknown session")
+        renamed[session] = t
+        return t
+    }
 
     /** The conversation Remote Control runs on per folder, after a move to Remote Control (agent 1.5.0+). */
     private val rcSessions = mutableMapOf<String, String>()
@@ -333,7 +349,7 @@ class FakeClaudeChats {
     }
 
     /**
-     * `chat/react` like the agent 1.6.0+: only an assistant event, only the listed emoji (null removes); 👍/👎 on
+     * `chat/react` like the agent 1.6.3+: only an assistant event, only the listed emoji (null removes); 👍/👎 on
      * the latest reply of an idle chat with nothing said since goes to Claude as a reaction `user` message (a turn).
      */
     @Synchronized

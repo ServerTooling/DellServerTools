@@ -11,6 +11,7 @@ import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -465,12 +466,14 @@ class ClaudeChatE2ETest : E2ETest() {
         send("hello there")
         waitForText("You said: hello there")
 
-        tap("chat-move-rc")
+        tap("chat-more")
+        tapTag("chat-move-rc")
         waitForTag("move-rc-dialog")
         tap("move-rc-no")
         waitUntil { compose.onAllNodes(hasTestTag("move-rc-dialog")).fetchSemanticsNodes().isEmpty() }
         assertTrue(agent.chat.rcSession("myproject") == null)
-        tap("chat-move-rc")
+        tap("chat-more")
+        tapTag("chat-move-rc")
         tapTag("move-rc-yes")
         // Back on the PC screen: Remote Control runs on that conversation, and the card no longer counts the chat.
         waitForTag("claude-folders")
@@ -514,6 +517,52 @@ class ClaudeChatE2ETest : E2ETest() {
         waitForText("in Remote Control", substring = true)
         // Already there: no move button on its row.
         waitUntil { compose.onAllNodes(hasTestTag("session-move-$conv")).fetchSemanticsNodes().isEmpty() }
+    }
+
+    /** Rename from a Sessions row on the PC screen: the row shows the new name, which the PC stores for Claude too. */
+    @Test
+    fun renameASessionFromItsRow() {
+        agent.hasSessions = true
+        agent.hasRenameSession = true
+        val conv = agent.chat.addConversation("myproject", "install tailscale on this pc")
+        pairAndOpen()
+        tapInDeck("sessions-myproject")
+        waitForText("install tailscale on this pc")
+        tapTag("session-rename-$conv")
+        waitForTag("rename-dialog")
+        type("rename-field", "Tailscale setup", replace = true)
+        tapTag("rename-save")
+        waitUntil { agent.chat.renamedTitle(conv) == "Tailscale setup" }
+        waitForText("Tailscale setup")
+        // Cancel leaves it as it is; an empty name can't be saved.
+        tapTag("session-rename-$conv")
+        type("rename-field", "", replace = true)
+        compose.onNodeWithTag("rename-save").assertIsNotEnabled()
+        tapTag("rename-cancel")
+        waitUntil { compose.onAllNodes(hasTestTag("rename-dialog")).fetchSemanticsNodes().isEmpty() }
+        assertEquals("Tailscale setup", agent.chat.renamedTitle(conv))
+    }
+
+    /** Rename from the open chat's menu; an older agent shows no rename at all. */
+    @Test
+    fun renameTheOpenChatFromItsMenu() {
+        agent.hasSessions = true
+        agent.hasRenameSession = true
+        pairAndOpen()
+        tapInDeck("chat-myproject")
+        waitForTag("chat-empty")
+        val session = agent.chat.sessionOf(agent.chat.ids().single())
+        send("hello there")
+        waitForText("You said: hello there")
+        tap("chat-more")
+        tapTag("chat-rename")
+        waitForTag("rename-dialog")
+        type("rename-field", "Greeting test", replace = true)
+        tapTag("rename-save")
+        waitUntil { agent.chat.renamedTitle(session) == "Greeting test" }
+        waitForText("Renamed to", substring = true)
+        tap("chat-sessions")
+        waitForText("Greeting test")
     }
 
     /** A conversation that began in Remote Control opens with its earlier turns (agent 1.5.0+ sends them as history). */

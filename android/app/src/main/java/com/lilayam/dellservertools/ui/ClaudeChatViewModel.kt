@@ -84,10 +84,14 @@ data class ClaudeChatUiState(
     val confirmNew: Boolean = false,
     /** Sessions can move to Remote Control (agent 1.5.0+): the button shows. */
     val canMoveToRemoteControl: Boolean = false,
-    /** Claude's replies take emoji reactions (agent 1.6.0+): long-pressing a reply offers them. */
+    /** Claude's replies take emoji reactions (agent 1.6.3+): long-pressing a reply offers them. */
     val canReact: Boolean = false,
     /** The Remote Control button was tapped: asking before this chat's conversation moves there. */
     val confirmMove: Boolean = false,
+    /** Sessions can be renamed (agent 1.6.0+): the menu item and the list's rename button show. */
+    val canRename: Boolean = false,
+    /** Rename was picked in the menu: asking for this chat's new name. */
+    val confirmRename: Boolean = false,
     /** This chat's conversation moved to Remote Control: the screen goes back to the PC. */
     val movedToRemoteControl: Boolean = false,
     /** Opening this conversation failed because Remote Control uses it: offering to move it into the app. */
@@ -155,7 +159,8 @@ class ClaudeChatViewModel(app: Application) : AndroidViewModel(app) {
                     val info = client.info()
                     _state.update {
                         it.copy(canPickMode = info.hasPermissionMode, hasSessions = info.hasSessions,
-                            canMoveToRemoteControl = info.hasMoveToRemoteControl, canReact = info.hasReactions)
+                            canMoveToRemoteControl = info.hasMoveToRemoteControl, canRename = info.hasRenameSession,
+                            canReact = info.hasReactions)
                     }
                     step(0, "Agent reached over Tailscale")
                     addStep("Starting Claude in ~/repos/$folder")
@@ -253,6 +258,28 @@ class ClaudeChatViewModel(app: Application) : AndroidViewModel(app) {
             if (s.chat != null && s.chat == _state.value.chat?.id) {
                 sessions.hide()
                 _state.update { it.copy(movedToRemoteControl = true) }
+            }
+        }
+    }
+
+    fun askRename() = _state.update { it.copy(confirmRename = true) }
+
+    fun cancelRename() = _state.update { it.copy(confirmRename = false) }
+
+    /** From the menu: names this chat's session. */
+    fun rename(title: String) {
+        val chat = _state.value.chat ?: return
+        val session = chat.session ?: return
+        _state.update { it.copy(confirmRename = false) }
+        rename(ClaudeSession(session, chat.title, chat.updated, false, chat.id, chat.running, chat.busy), title)
+    }
+
+    /** From the menu or the sessions list: names [s]; this chat's own title follows when it is this one. */
+    fun rename(s: ClaudeSession, title: String) {
+        sessions.rename(_state.value.folder, s, title, onFailed = { msg -> _state.update { it.copy(message = msg) } }) { t ->
+            _state.update { st ->
+                if (st.chat?.session == s.session) st.copy(chat = st.chat?.copy(title = t), message = "Renamed to \u201c$t\u201d.")
+                else st
             }
         }
     }
