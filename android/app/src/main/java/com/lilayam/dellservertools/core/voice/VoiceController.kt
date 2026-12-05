@@ -117,6 +117,9 @@ class VoiceController(
     private var watching = false
     private var watchHeard = false
 
+    /** When the current utterance started: voice detected in its first [BARGE_IN_GRACE_MS] is its own echo. */
+    private var speakStartedAt = 0L
+
     /** What the phone says, so the recognizer hearing it isn't taken for the user. */
     private val echo = EchoGuard()
     /** The voice was cut off by this batch of effects: the mic waits [MIC_GAP_MS] for the speaker to go quiet. */
@@ -312,8 +315,15 @@ class VoiceController(
         watch.start {
             synchronized(this) {
                 if (watching && !watchHeard && speaking) {
-                    watchHeard = true
-                    input(VoiceInput.BargeIn)
+                    if (clock() - speakStartedAt < BARGE_IN_GRACE_MS) {
+                        // The detector fires once; start it again so the user can still cut in a moment later.
+                        watching = false
+                        watch.stop()
+                        watchIfWanted()
+                    } else {
+                        watchHeard = true
+                        input(VoiceInput.BargeIn)
+                    }
                 }
             }
         }
@@ -370,6 +380,7 @@ class VoiceController(
                 if (listening) { listening = false; speechIn.cancel() }
                 generation++
                 speaking = true
+                speakStartedAt = clock()
                 statusSaying = false  // the reply's voice flushes the status line
                 echo.saying(fx.text)
                 val gen = generation
@@ -442,6 +453,14 @@ class VoiceController(
 
     companion object {
         const val MIC_GAP_MS = 300L
+
+        /**
+         * Voice detected this soon after an utterance starts is ignored. The phone speaker leaks the first word of
+         * Claude's voice into the mic before the echo canceller has adapted (seen: "Yes." and "Sorry." cut replies
+         * off), and the user can't have reacted to speech that has barely begun. A little over the detector's own
+         * settle time ([VadTuning.settleMs]).
+         */
+        const val BARGE_IN_GRACE_MS = 1_000L
 
         /** Claude's replies take 10 to 30 seconds: the first "still working" comes before the silence feels lost. */
         const val FIRST_UPDATE_MS = 10_000L

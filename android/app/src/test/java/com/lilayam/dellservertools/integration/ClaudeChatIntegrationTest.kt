@@ -163,6 +163,7 @@ class ClaudeChatIntegrationTest {
             waitFor("both messages") { agent.chat.sent.size == 2 }
             waitFor("the reply to be spoken") { speech.output.speaking }
             assertTrue(speech.watch.watching)
+            Thread.sleep(VoiceController.BARGE_IN_GRACE_MS + 100)  // voice right at its start is taken for echo
             // Over the reply: the voice stops at once, the words go out as a normal message, Claude isn't stopped.
             speech.input.say("Wait, one more thing.")
             waitFor("the voice to stop") { !speech.output.speaking }
