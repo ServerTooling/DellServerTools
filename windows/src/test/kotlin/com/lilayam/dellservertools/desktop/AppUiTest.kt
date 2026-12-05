@@ -81,15 +81,15 @@ class AppUiTest {
             waitUntil(timeoutMillis = 10_000) { s.trust.fingerprintFor("ssh:127.0.0.1:${ssh.port}") != null }
 
             waitUntil(timeoutMillis = 10_000) { runCatching { onNodeWithTag("quick:Power status").assertIsEnabled() }.isSuccess }
-            onNodeWithTag("quick:Power status").performClick()
+            onNodeWithTag("quick:Power status").performScrollTo().performClick()
             waitUntil(timeoutMillis = 10_000) { ssh.commands.isNotEmpty() }
             assertEquals("racadm serveraction powerstatus", ssh.commands.first())
 
-            onNodeWithTag("quick:Power off").performClick()
+            onNodeWithTag("quick:Power off").performScrollTo().performClick()
             onNodeWithTag("confirmText").assertIsDisplayed()
             onNodeWithTag("confirmNo").performClick()
             assertEquals(1, ssh.commands.size, "cancelled power action sends nothing")
-            onNodeWithTag("quick:Power off").performClick()
+            onNodeWithTag("quick:Power off").performScrollTo().performClick()
             onNodeWithTag("confirmYes").performClick()
             waitUntil(timeoutMillis = 10_000) { ssh.commands.contains("racadm serveraction powerdown") }
         } finally {
