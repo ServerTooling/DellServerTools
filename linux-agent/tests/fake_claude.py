@@ -14,6 +14,14 @@ What it does with a user message (the text after the agent's mode line):
   * "background"  starts a background task and ends the turn; ~1 s later (FAKE_CLAUDE_BG_SECONDS) the task finishes
                   and Claude starts a turn by itself to report it, as Claude Code does for a task notification;
   * otherwise: in voice mode "<spoken>Yes, I can hear you.</spoken> You said: …", typed "You said: …".
+A message that is only "/compact [instructions]" (no mode line) compacts like Claude Code 2.1 over stream-json:
+system status "compacting", status with compact_result, init, compact_boundary {pre_tokens, post_tokens}, the
+summary and "<local-command-stdout>" replayed as user messages with string content, then a result with zero usage
+and `local_command: "compact"` (FAKE_CLAUDE_COMPACT_SECONDS long; FAKE_CLAUDE_COMPACT_FAIL: an error result and no
+boundary instead).
+Usage: every turn grows the conversation by FAKE_CLAUDE_TURN_TOKENS (default 1000) from FAKE_CLAUDE_BASE_TOKENS
+(default 3000), reported like Claude Code: each assistant message's usage is that API call's, the result's usage adds
+up the turn's calls and lists the last one in `iterations`.
 Every argv and stdin message goes to FAKE_CLAUDE_LOG (JSON lines), when set.
 """
 import json
@@ -79,6 +87,25 @@ def user_text(content):
     return "\n".join(texts), images
 
 
+BASE_TOKENS = int(os.environ.get("FAKE_CLAUDE_BASE_TOKENS", "3000"))
+TURN_TOKENS = int(os.environ.get("FAKE_CLAUDE_TURN_TOKENS", "1000"))
+context = {"tokens": BASE_TOKENS, "calls": []}
+
+
+def call_usage():
+    """One API call's usage: most of the conversation from the cache, as Claude Code's calls are."""
+    n = context["tokens"]
+    u = {"input_tokens": 3, "cache_read_input_tokens": n - 503, "cache_creation_input_tokens": 500, "output_tokens": 20}
+    context["calls"].append(u)
+    return u
+
+
+def turn_usage():
+    calls, context["calls"] = context["calls"] or [call_usage()], []
+    total = {k: sum(c[k] for c in calls) for k in calls[0]}
+    return {**total, "iterations": [{**calls[-1], "type": "message"}]}
+
+
 def reply_text(say, sid):
     msg_id = "msg_" + uuid.uuid4().hex[:12]
     emit({"type": "stream_event", "session_id": sid, "parent_tool_use_id": None,
@@ -89,33 +116,60 @@ def reply_text(say, sid):
         emit({"type": "stream_event", "session_id": sid, "parent_tool_use_id": None,
               "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": word + " "}}})
     emit({"type": "assistant", "session_id": sid, "parent_tool_use_id": None,
-          "message": {"id": msg_id, "role": "assistant", "content": [{"type": "text", "text": say}]}})
+          "message": {"id": msg_id, "role": "assistant", "content": [{"type": "text", "text": say}],
+                      "usage": call_usage()}})
 
 
 def tool_use(name, inp, sid, result="ok", error=False):
     tid = "toolu_" + uuid.uuid4().hex[:12]
     emit({"type": "assistant", "session_id": sid, "parent_tool_use_id": None,
-          "message": {"id": "msg_" + tid, "role": "assistant",
+          "message": {"id": "msg_" + tid, "role": "assistant", "usage": call_usage(),
                       "content": [{"type": "tool_use", "id": tid, "name": name, "input": inp}]}})
     emit({"type": "user", "session_id": sid, "parent_tool_use_id": None,
           "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": tid, "content": result,
                                                     "is_error": error}]}})
 
 
-def result(sid, ok=True, text=""):
+def result(sid, ok=True, text="", **extra):
     emit({"type": "result", "subtype": "success" if ok else "error_during_execution", "is_error": not ok,
-          "result": text, "session_id": sid})
+          "result": text, "session_id": sid, "usage": turn_usage(), **extra})
+    context["tokens"] += TURN_TOKENS
+
+
+def compact(sid):
+    emit({"type": "system", "subtype": "status", "status": "compacting", "session_id": sid})
+    time.sleep(float(os.environ.get("FAKE_CLAUDE_COMPACT_SECONDS", "0.5")))
+    zero = {"input_tokens": 0, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "output_tokens": 0,
+            "iterations": []}
+    if os.environ.get("FAKE_CLAUDE_COMPACT_FAIL"):
+        emit({"type": "system", "subtype": "status", "status": None, "compact_result": "failed", "session_id": sid})
+        emit({"type": "result", "subtype": "error_during_execution", "is_error": True, "num_turns": 0,
+              "result": "Error during compaction: Not enough messages to compact.", "session_id": sid,
+              "usage": zero, "local_command": "compact"})
+        return
+    pre, post = context["tokens"], 1200
+    emit({"type": "system", "subtype": "status", "status": None, "compact_result": "success", "session_id": sid})
+    emit({"type": "system", "subtype": "init", "session_id": sid, "cwd": os.getcwd(), "tools": []})
+    emit({"type": "system", "subtype": "compact_boundary", "session_id": sid,
+          "compact_metadata": {"trigger": "manual", "pre_tokens": pre, "post_tokens": post}})
+    emit({"type": "user", "session_id": sid, "parent_tool_use_id": None, "isReplay": True, "message": {
+        "role": "user", "content": "This session is being continued from a previous conversation. Summary: …"}})
+    emit({"type": "user", "session_id": sid, "parent_tool_use_id": None, "isReplay": True, "message": {
+        "role": "user", "content": "<local-command-stdout>Compacted </local-command-stdout>"}})
+    emit({"type": "result", "subtype": "success", "is_error": False, "num_turns": 0, "result": "", "session_id": sid,
+          "usage": zero, "local_command": "compact"})
+    context["tokens"], context["calls"] = BASE_TOKENS + post, []
 
 
 def start_background(sid, voice):
-    """A background task: running (said within the turn that starts it, before its result, as Claude Code does),
-    then done, then the turn Claude starts by itself to give its result."""
+    """Starts a background task inside the turn, as Claude does: it is running before the turn's result."""
     task = {"task_id": "a" + uuid.uuid4().hex[:16], "task_type": "local_agent", "description": "Run the tests"}
     emit({"type": "system", "subtype": "background_tasks_changed", "tasks": [task], "session_id": sid})
     threading.Thread(target=background_job, args=(sid, voice, task), daemon=True).start()
 
 
 def background_job(sid, voice, task):
+    """A background task: done after a while, then the turn Claude starts by itself to give its result."""
     time.sleep(float(os.environ.get("FAKE_CLAUDE_BG_SECONDS", "1")))
     emit({"type": "system", "subtype": "task_notification", "task_id": task["task_id"], "status": "completed",
           "summary": "All tests pass.", "session_id": sid})
@@ -124,8 +178,7 @@ def background_job(sid, voice, task):
         emit({"type": "system", "subtype": "init", "session_id": sid, "cwd": os.getcwd(), "tools": []})
         say = "The tests finished: all pass."
         reply_text(f"<spoken>{say}</spoken>" if voice else say, sid)
-        emit({"type": "result", "subtype": "success", "is_error": False, "result": say, "session_id": sid,
-              "origin": {"kind": "task-notification", "producer": "session-task"}})
+        result(sid, True, say, origin={"kind": "task-notification", "producer": "session-task"})
 
 
 turn_lock = threading.Lock()
@@ -198,6 +251,9 @@ def main():
             first = False
         interrupt.clear()
         text, images = user_text(msg["message"]["content"])
+        if text.startswith("/compact"):
+            compact(sid)
+            continue
         voice = text.startswith("[Voice mode")
         said = text.split("\n\n", 1)[1] if "\n\n" in text else text
         said_first = said.split("\n")[0]

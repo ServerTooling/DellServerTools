@@ -141,14 +141,15 @@ below); Remote Control sessions keep whatever the Claude app sets.
 {"agentVersion": "1.4.0", "apiVersion": 1, "hostname": "mypc",
  "defaults": {"model": "Claude's default", "effort": "default"}, "user": "Me",
  "features": ["chat", "permission_mode", "sessions", "move_to_remote_control", "rename_session",
-  "reactions"], "capabilities": {"ffmpeg": true, "whisper": false}}
+  "reactions", "auto_compact"], "capabilities": {"ffmpeg": true, "whisper": false}}
 ```
 
 `features` (1.2.0+) lists optional parts of the API; a client hides in-app chat unless it holds `chat`, and the
 chat's permission mode picker unless it holds `permission_mode` (1.3.0+). `sessions` (1.4.0+): several chats per
 folder next to Remote Control, the sessions list and archive (`GET sessions`, `chat/start` with `chat`, `session` or
 `takeOver`); without it a client shows the older either/or mode switch. `reactions` (1.6.3+): emoji reactions on
-Claude's messages (`chat/react`); without it a client hides them.
+Claude's messages (`chat/react`); without it a client hides them. `auto_compact`: long chats are compacted by
+themselves and log `compact` events (see the chat events).
 `capabilities`: what the PC adds to audio/video attachments (`ffmpeg`: frames and 16 kHz audio; `whisper`:
 a transcript, when `whisper-cli`/`whisper-cpp` and `WHISPER_MODEL` exist).
 
@@ -427,6 +428,7 @@ Every event has `seq`, `t` (Unix time, fractional) and `type`:
 | `background` | `count`, `tasks` [description] | (1.6.4+) the background agents/commands Claude has running changed; `tasks` lists the top-level ones |
 | `status` | `state`: `ready`, `starting`, `idle`, `asleep`, `stopped`, `updated`; `version`?, `from`? | the runner or Claude started or stopped. `updated` (agents after 1.6.5): the agent restarted this chat's runner on its new code (`version`; `from`: the version it ran, when that runner said) |
 | `reaction` | `target`, `emoji`, `answer` | (1.6.3+) the user reacted to the assistant event `target` (its `seq`) with `emoji`, replacing any reaction before; `emoji: null` removed it. `answer`: it was handed to Claude as a turn (a `user` event with `reaction: true` follows) |
+| `compact` | `state`: `running`, `done`, `failed`; `before`, `after`?, `error`? | (feature `auto_compact`) the agent is compacting the conversation (Claude Code's `/compact`) to keep turns fast, see below. `before`: tokens of the conversation before; `after` (`done`): Claude Code's count of the summary that replaces it (Claude's system prompt and tools not counted); `error` (`failed`): why not. Show `done` as a small muted line, e.g. "Summarized to stay fast (180k → 22k)" |
 | `mode` | `mode`, `requested`? | the permission mode changed (1.3.0+): picked in the app, or by Claude (leaving plan mode); `requested` when Claude is in another mode than asked (e.g. `auto` isn't available, so `default`) |
 
 Unknown types and fields: ignore. History is kept until the chat is deleted.
@@ -435,6 +437,18 @@ Unknown types and fields: ignore. History is kept until the chat is deleted.
 a conversation that began elsewhere (Remote Control, a terminal), its turns so far; when a chat comes back from
 Remote Control, the turns it had there. They carry Claude's times in `t`, each prompt's turn ends with a
 `turn_end`, and their `user` ids are not ones the app sent.
+
+Compaction (feature `auto_compact`): every turn re-reads the whole conversation, so a chat that has gone on for hours
+takes a minute before its first word, long before Claude Code compacts by itself (near the full context window).
+The runner therefore notes, after each turn, how many tokens Claude read in the turn's last API call (input plus
+cache read plus cache creation). Past `CHAT_COMPACT_TOKENS` (default 60000; `0` turns it off) and once the chat has
+been quiet for `CHAT_COMPACT_IDLE_SECONDS` (default 15) with no turn running, nothing queued, no open permission
+question and no background agents or commands (those would die if Claude had to restart), it sends Claude
+`/compact`, asking it to keep decisions, open branches/PRs, the user's rules and running or queued work. That logs
+`compact` `running`, then `done` (or `failed`). The compaction answers no message: it has **no `turn_end`**, its
+summary isn't shown, and the chat is `busy` while it runs. Messages sent meanwhile are queued and answered after it,
+each with its own `turn_end`. After a compaction, or a failed one, the conversation has to grow by half the threshold
+before the next.
 
 ### `POST /api/v1/chat/interrupt`, `/stop`, `/delete`
 

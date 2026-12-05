@@ -125,6 +125,15 @@ sealed interface ChatItem {
     /** A turn that didn't finish normally. */
     data class Ended(override val key: String, val interrupted: Boolean, val error: String?) : ChatItem
 
+    /** The agent summarized the conversation to keep Claude quick: "Summarized to stay fast (180k → 22k)". */
+    data class Compacted(override val key: String, val before: Long, val after: Long) : ChatItem {
+        val text: String
+            get() = if (before > 0 && after > 0) "Summarized to stay fast (${tokens(before)} → ${tokens(after)})"
+            else "Summarized to stay fast"
+
+        private fun tokens(n: Long) = if (n < 1000) "$n" else "${(n + 500) / 1000}k"
+    }
+
     /** The permission mode changed; [requested] when Claude couldn't use the mode asked for. */
     data class ModeChange(override val key: String, val mode: PermissionMode, val requested: PermissionMode?) : ChatItem {
         val text: String
@@ -244,6 +253,11 @@ object ChatTimeline {
                     flushTools(); flushReply()
                     if (!e.woke) open = maxOf(0, open - 1)  // a woke turn closes no message of ours
                     if (!e.ok) items += ChatItem.Ended("e${e.seq}", e.interrupted, e.error)
+                }
+                // Only a finished compaction is worth a line; running and failed ones change nothing the user sees.
+                is ChatEvent.Compacted -> if (e.state == "done") {
+                    flushTools(); flushReply()
+                    items += ChatItem.Compacted("c${e.seq}", e.before, e.after)
                 }
                 is ChatEvent.ModeChanged -> PermissionMode.fromWire(e.mode)?.let { m ->
                     flushTools(); flushReply()
