@@ -98,10 +98,13 @@ fun MessageLine(message: String?, onClear: () -> Unit) {
 
 @Composable
 fun AutoRefresh(enabled: Boolean, intervalMs: Long, refresh: () -> Unit) {
+    // On Dispatchers.Default: a delay loop on the UI clock keeps Compose UI tests from ever going idle.
     LaunchedEffect(enabled) {
-        while (enabled) {
-            delay(intervalMs)
-            refresh()
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+            while (enabled) {
+                delay(intervalMs)
+                refresh()
+            }
         }
     }
 }

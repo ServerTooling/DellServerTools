@@ -25,7 +25,8 @@ connections, tests for every behavior, no new dependencies without justification
 | IdracScreenScreen (console preview) | done (`IdracPreviewScreen`); auto-refresh missing |
 | JNLP import | done (`JnlpImport`, "Import .jnlp" on the profiles screen, `FilePicker`) |
 | ProxmoxScreens / ProxmoxViewModel | partial (storage detail/upload/download/volumes/prune/add-edit in `node/StorageActions.kt`; Restore from a backup volume missing): login, TLS pinning, nodes/guests, start/shutdown/reboot/stop |
-| GuestActions, Create CT/VM, Edit guest, VmHardwareSections, Clone, Restore, Backup jobs, Firewall, Graphs, Node disks/system, Permissions, Storage | missing (core builders already compile in this module) |
+| GuestActions, Create CT/VM, Edit guest, VmHardwareSections, Clone, Restore | missing (core builders already compile in this module) |
+| Backup jobs, Firewall, Graphs, Node disks/certificates, Node system, Permissions, Storage (+ prune, add/edit), node/guest shell, VNC | done (`desktop/node/`, opened from the Proxmox screen via `NodeToolsBar`/`GuestToolButtons`; shared server calls in `NodeWorkbench`); storage volume "Restore..." button waits for the Restore screen |
 | ProxmoxShellScreen / GuestShell, VncScreen | done (`node/ProxmoxShellScreen`, `node/VncScreen`; mouse and keyboard act on the VM directly) |
 | ClaudeHostScreen / chat | missing (core/claude compiles here; CLAUDE_DEVICE secret kind exists; no permission/model/effort controls) |
 | RunnersScreen | missing (core `RunnersClient` compiles here) |
