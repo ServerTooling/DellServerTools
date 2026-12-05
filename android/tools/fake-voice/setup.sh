@@ -13,21 +13,38 @@ ROOT=$DIR/root BIN=$DIR/bin SITE=$DIR/site DL=$DIR/dl
 mkdir -p "$ROOT" "$BIN" "$SITE" "$DL"
 
 # --- espeak-ng + mbrola us2: the packages unpacked into ROOT, run through wrappers in BIN.
-if [ ! -x "$ROOT/usr/bin/espeak-ng" ] || [ ! -x "$ROOT/usr/bin/mbrola" ] || [ ! -d "$ROOT/usr/share/mbrola/us2" ]; then
-  pkgs=(espeak-ng libespeak-ng1 espeak-ng-data libpcaudio0 libsonic0 mbrola mbrola-us2)
+# Their shared libraries come along too, except the ones the system already has: a CI runner has no audio
+# stack (libpulse, libasound), which espeak-ng links even when it only writes a file. Re-run when the marker of
+# this layout is missing (an older install lacked the libraries).
+if [ ! -f "$ROOT/.complete-v2" ]; then
+  rm -rf "$ROOT" && mkdir -p "$ROOT"
+  # The espeak and mbrola packages always (their data must sit in ROOT), their libraries only when missing.
+  base=(espeak-ng libespeak-ng1 espeak-ng-data libpcaudio0 libsonic0 mbrola mbrola-us2)
   rm -rf "$DL/debs" && mkdir -p "$DL/debs"
-  # apt checks each .deb against the signed package lists. If the system's lists are stale, refresh a private copy
-  # (no root needed for that either).
-  if ! (cd "$DL/debs" && apt-get download "${pkgs[@]}" >/dev/null 2>&1); then
+  opts=()
+  # The packages to fetch: the base ones and every dependency (recursively) the system doesn't have installed.
+  missing() {
+    apt-cache "${opts[@]}" depends --recurse --no-recommends --no-suggests --no-conflicts --no-breaks \
+      --no-replaces --no-enhances "${base[@]}" | grep -E '^[a-z0-9]' | sort -u | while read -r p; do
+      case " ${base[*]} " in *" $p "*) echo "$p"; continue ;; esac
+      [ "$(dpkg-query -W -f='${db:Status-Status}' "$p" 2>/dev/null)" = installed ] || echo "$p"
+    done
+  }
+  # apt checks each .deb against the signed package lists. If the system's lists are stale or missing, refresh a
+  # private copy (no root needed for that either).
+  if ! pkgs=$(missing) || [ -z "$pkgs" ] || ! (cd "$DL/debs" && apt-get download $pkgs >/dev/null 2>&1); then
     mkdir -p "$DL/apt/lists/partial" "$DL/apt/cache/archives/partial"
     opts=(-o Dir::State::Lists="$DL/apt/lists" -o Dir::Cache="$DL/apt/cache" -o Debug::NoLocking=1)
     apt-get "${opts[@]}" update -qq >/dev/null
-    (cd "$DL/debs" && apt-get "${opts[@]}" download "${pkgs[@]}" >/dev/null)
+    pkgs=$(missing)
+    (cd "$DL/debs" && apt-get "${opts[@]}" download $pkgs >/dev/null)
   fi
   for deb in "$DL/debs"/*.deb; do dpkg -x "$deb" "$ROOT"; done
   rm -rf "$DL/debs" "$DL/apt"
+  touch "$ROOT/.complete-v2"
 fi
-LIBS=$(dirname "$(find "$ROOT" -name 'libespeak-ng.so.1' | head -1)")
+# Every folder of ROOT holding a shared library (libpulse keeps its private one in a pulseaudio/ subfolder).
+LIBS=$(find "$ROOT" -name '*.so*' -printf '%h\n' | sort -u | paste -sd: -)
 DATA=$(dirname "$(dirname "$(find "$ROOT" -path '*/espeak-ng-data/phontab' | head -1)")")
 # espeak-ng and mbrola look for mbrola voices under XDG_DATA_DIRS (…/mbrola/us2).
 cat >"$BIN/espeak-ng" <<EOF
@@ -39,6 +56,8 @@ cat >"$BIN/mbrola" <<EOF
 XDG_DATA_DIRS="$ROOT/usr/share:\${XDG_DATA_DIRS:-/usr/local/share:/usr/share}" exec "$ROOT/usr/bin/mbrola" "\$@"
 EOF
 chmod +x "$BIN/espeak-ng" "$BIN/mbrola"
+# Fail here, with the loader's message, rather than in the tests if a library is still missing.
+"$BIN/espeak-ng" --version >/dev/null
 
 # --- ffmpeg: BtbN's static linux64 build, checked against the release's checksums.
 if [ ! -x "$BIN/ffmpeg" ]; then
