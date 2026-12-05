@@ -14,7 +14,8 @@ class VoiceStateMachineTest {
         assertEquals(listOf(VoiceEffect.StartListening), m.on(VoiceInput.MicPressed))
         assertEquals(MicMode.HOLD, m.state.mic)
         assertEquals(listOf(VoiceEffect.FinishListening), m.on(VoiceInput.MicReleased))
-        assertEquals(listOf(VoiceEffect.Send("hello")), m.on(VoiceInput.Heard(" hello ", final = true)))
+        assertEquals(listOf(VoiceEffect.Send("hello"), VoiceEffect.Status(VoiceStateMachine.SAY_HEARD)),
+            m.on(VoiceInput.Heard(" hello ", final = true)))
         assertEquals(VoicePhase.THINKING, m.state.phase)
     }
 
@@ -117,5 +118,34 @@ class VoiceStateMachineTest {
         assertEquals("Claude wants to change a file. Allow it? Say yes or no.", ask("Edit"))
         assertEquals("Claude wants to use create issue. Allow it? Say yes or no.", ask("mcp__github__create_issue"))
         assertFalse(ask("Bash").contains("rm"))
+    }
+
+    @Test
+    fun `still working is said only while Claude works with nothing else going on`() {
+        assertTrue(m.on(VoiceInput.StillWorking).isEmpty())  // idle: nothing to wait for
+        m.on(VoiceInput.MicPressed)
+        m.on(VoiceInput.Heard("run the tests", final = true))
+        assertEquals(listOf(VoiceEffect.Status("Still working.")), m.on(VoiceInput.StillWorking))
+        m.on(VoiceInput.Activity("Bash: npm test", "Bash"))
+        assertEquals(listOf(VoiceEffect.Status("Still working, running a command.")), m.on(VoiceInput.StillWorking))
+        m.on(VoiceInput.ReplyReady("Done."))
+        assertTrue(m.on(VoiceInput.StillWorking).isEmpty())  // speaking the reply
+    }
+
+    @Test
+    fun `still working says what kind of thing Claude does, never the command`() {
+        assertEquals("Still working, changing a file.", VoiceStateMachine.stillWorking("Edit"))
+        assertEquals("Still working, using create issue.", VoiceStateMachine.stillWorking("mcp__github__create_issue"))
+        assertEquals("Still working.", VoiceStateMachine.stillWorking("SomethingNew"))
+        assertEquals("Still working.", VoiceStateMachine.stillWorking(""))
+    }
+
+    @Test
+    fun `what Claude says by itself is spoken, and waits for a reply being said`() {
+        assertEquals(listOf(VoiceEffect.Speak("The tests pass.")), m.on(VoiceInput.Unprompted("The tests pass.")))
+        assertEquals(VoicePhase.SPEAKING, m.state.phase)
+        assertTrue(m.on(VoiceInput.Unprompted("The docs are done.")).isEmpty())
+        assertEquals(listOf(VoiceEffect.Speak("The docs are done.")), m.on(VoiceInput.SpeechDone))
+        assertTrue(m.on(VoiceInput.Unprompted(" ")).isEmpty())
     }
 }

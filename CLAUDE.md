@@ -42,6 +42,7 @@ Run from `android/` (needs JDK 17 and Android SDK platform 35; `./gradlew` boots
 
 ```bash
 ./gradlew testDebugUnitTest                 # unit + integration + E2E (Robolectric) — what CI gates on
+./gradlew testDebugUnitTest -PtestForks=4   # override parallel test JVMs (default: cores/3, clamped 2..10)
 ./gradlew assembleDebug                     # APK: app/build/outputs/apk/debug/app-debug.apk
 ./gradlew connectedDebugAndroidTest         # E2E on a device/emulator (manual CI job only)
 ./gradlew testDebugUnitTest --tests 'com.lilayam.dellservertools.core.proxmox.LxcRequestTest'   # single test class
@@ -82,3 +83,8 @@ There is no lint task configured. Every push to `main` that touches `android/` (
 - No personal data anywhere, commit messages and PR text included (see "Public repository" above). `viewer.jnlp`
   files are git-ignored; they hold one-time tokens.
 - Don't log credentials or weaken Keystore storage.
+- Never require admin rights: no `sudo` in scripts, skills or instructions. Tools and test dependencies install under
+  the home folder (e.g. JDK in `~/.local/share/jdk-17`, the emulator via the SDK's `sdkmanager`, `apt-get download` +
+  `dpkg -x` into a prefix, static binaries), idempotently and checksum-verified.
+- Git worktrees go inside the repo at `.claude/worktrees/<name>` (git-ignored), never as sibling folders: the linux-agent
+  lists every folder in `~/repos` as a project. `.claude/skills/e2e-local/` runs the local end-to-end checks.

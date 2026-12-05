@@ -7,7 +7,8 @@ agent restarts or updates. The runner:
     agent reads to answer long polls; history therefore survives the phone, the agent and the runner going away;
   * writes the reply being typed right now to partial.json (replaced, never appended);
   * takes commands on a unix socket (`sock`, mode 600) as one JSON line in, one JSON line out:
-      send {id, text, voice, files}   interrupt   permission {id, allow}   mode {mode}   stop   ping
+      send {id, text, voice, files}   react {seq, emoji}   interrupt   permission {id, allow}   mode {mode}
+      stop   ping
     and, from chat_mcp.py (the MCP server Claude starts): ask {tool, input}, share {path, caption};
   * starts Claude when a message arrives and resumes the same conversation (--resume) after Claude or the runner
     exited; exits by itself after CHAT_IDLE_SECONDS without work.
@@ -58,7 +59,46 @@ VOICE_LINE = ("[Voice mode: the user is driving and hears your reply through tex
 TYPED_LINE = "[Typed mode: the user is reading on a phone screen. Answer normally; don't use <spoken> tags.]"
 SYSTEM_PROMPT = ("You are being used from the DellServerTools phone app. When you create or change a file the user "
                  "should open on the phone (a report, image, log, archive), call the share_file tool with its path. "
-                 "Each user message starts with a [Voice mode …] or [Typed mode …] line: follow the latest one.")
+                 "Each user message starts with a [Voice mode …] or [Typed mode …] line: follow the latest one. "
+                 # The user talks to this chat from a phone, often driving: a turn that codes for minutes leaves them
+                 # unanswered, and their next message waits behind it. Helpers do the work; this chat stays free.
+                 "Stay available to talk: answer every message within seconds. Do quick questions and short lookups "
+                 "yourself, but hand any task that needs more (coding, tests, builds, research, long reads) to a "
+                 "background agent (the Agent tool with run_in_background), tell the user in a sentence what you "
+                 "started, and end your turn. Don't wait for it or poll it: you are told when it finishes, and then "
+                 "you give the user the result. Run at most 3 background agents at once: when 3 are running, queue "
+                 "further work, tell the user it is queued, and start it when one finishes. While helpers work, "
+                 "answer new messages at once; when asked how things are going, check on them. "
+                 "The user can react to your messages with an emoji. A message that is only a [Reaction] line is "
+                 "the user's answer to the quoted message of yours: 👍 means yes / go ahead with what that message "
+                 "asked or proposed, 👎 means no. It approves only that quoted message's question, nothing else and "
+                 "nothing later. A [Reactions since your last turn: …] line lists other reactions as context; they "
+                 "approve nothing.")
+
+# Emoji reactions on Claude's messages (POST chat/react). 👍/👎 on Claude's latest message while it's idle answer it
+# (a turn); every other reaction waits silently and is prepended to the user's next message as context.
+REACTIONS = ("👍", "❤️", "✅", "😂", "🙏", "🚀", "👎")
+ANSWER_REACTIONS = ("👍", "👎")
+REACTION_QUOTE = 200          # characters of the reacted message quoted in an answer reaction
+SILENT_QUOTE = 80             # ... and in the line of silent reactions
+
+
+def quote(text, n):
+    """The start of a message of Claude's, on one line, for a reaction to point at."""
+    text = " ".join(re.sub(r"</?spoken>", " ", text or "").split())
+    return text if len(text) <= n else text[:n - 1].rstrip() + "…"
+
+
+def reaction_text(emoji, text):
+    return f'[Reaction] {emoji} on your message: "{quote(text, REACTION_QUOTE)}"'
+
+
+def silent_reactions_line(pending, snippets):
+    """One context line for the reactions since Claude's last turn ({target seq: emoji}, in order)."""
+    if not pending:
+        return ""
+    return "[Reactions since your last turn: " + ", ".join(
+        f'{emoji} on "{quote(snippets.get(seq, ""), SILENT_QUOTE)}"' for seq, emoji in pending.items()) + "]"
 
 
 def clean_env():
@@ -154,6 +194,8 @@ def transcript_history(path, after=None):
             voice = text.startswith("[Voice mode")
             if text.startswith(("[Voice mode", "[Typed mode")):
                 text = text.split("\n", 1)[1].strip() if "\n" in text else ""
+            if text.startswith("[Reactions since your last turn:"):
+                text = text.split("\n", 1)[1].strip() if "\n" in text else ""
             if not text or text.startswith("<"):  # tool results, slash command output, reminders
                 continue
             if in_turn:
@@ -192,6 +234,13 @@ class EventLog:
         self.user_ids = set()
         self.has_content = False    # any prompt or reply yet (else a conversation that began elsewhere is loaded)
         self.last_t = 0.0
+        # For reactions: the start of each of Claude's messages, the newest assistant/user seq, each message's
+        # reaction now, and reactions Claude hasn't been told about yet (cleared by the next user message).
+        self.snippets = {}
+        self.last_assistant = 0
+        self.last_user = 0
+        self.reactions = {}
+        self.silent = {}
         try:
             with open(path, "rb") as f:
                 for line in f:
@@ -204,6 +253,7 @@ class EventLog:
                         self.user_ids.add(e["id"])
                     self.has_content = self.has_content or e.get("type") in ("user", "assistant")
                     self.last_t = max(self.last_t, float(e.get("t") or 0))
+                    self.note(e)
         except OSError:
             pass
         self.f = open(path, "ab")
@@ -220,7 +270,28 @@ class EventLog:
             os.fsync(self.f.fileno())
             if type_ == "user" and fields.get("id"):
                 self.user_ids.add(fields["id"])
+            self.note(e)
             return e
+
+    def note(self, e):
+        t, seq = e.get("type"), e.get("seq")
+        if not isinstance(seq, int):
+            return
+        if t == "assistant":
+            self.snippets[seq] = quote(str(e.get("text") or ""), REACTION_QUOTE)
+            self.last_assistant = seq
+        elif t == "user":
+            self.last_user = seq
+            self.silent.clear()
+        elif t == "reaction" and isinstance(e.get("target"), int):
+            target, emoji = e["target"], e.get("emoji")
+            if emoji:
+                self.reactions[target] = emoji
+            else:
+                self.reactions.pop(target, None)
+            self.silent.pop(target, None)
+            if emoji and not e.get("answer"):
+                self.silent[target] = emoji
 
 
 class Ask:
@@ -246,6 +317,7 @@ class Runner:
         self.proc = None
         self.pending = 0            # messages handed to Claude whose turn hasn't ended
         self.interrupted = False
+        self.background = 0         # background agents/commands Claude has running; they wake it when they finish
         self.asks = {}
         self.last_activity = time.time()
         self.queue = []
@@ -351,6 +423,16 @@ class Runner:
         if t == "system" and msg.get("subtype") == "status" and msg.get("permissionMode"):
             self.apply_mode(msg["permissionMode"])  # changed by us, or by Claude (leaving plan mode)
             return
+        if t == "system" and msg.get("subtype") == "background_tasks_changed":
+            tasks = [x for x in msg.get("tasks") or [] if isinstance(x, dict)]
+            with self.lock:
+                changed = len(tasks) != self.background
+                self.background = len(tasks)
+                self.last_activity = time.time()
+            if changed:
+                self.log.append("background", count=len(tasks),
+                                tasks=[str(x.get("description") or "")[:120] for x in tasks if not x.get("parent_task_id")])
+            return
         if t == "control_response":
             self.on_control_response(msg.get("response") or {})
             return
@@ -384,14 +466,19 @@ class Runner:
             return
         if t == "result":
             self.clear_partial()
+            # A turn Claude started by itself when a background task finished: it answers no message of ours.
+            woke = (msg.get("origin") or {}).get("kind") == "task-notification"
             with self.lock:
-                interrupted = self.interrupted
-                self.pending = max(0, self.pending - 1)
-                if self.pending == 0:
-                    self.interrupted = False
+                interrupted = self.interrupted and not woke
+                if not woke:
+                    self.pending = max(0, self.pending - 1)
+                    if self.pending == 0:
+                        self.interrupted = False
                 self.last_activity = time.time()
             ok = not msg.get("is_error") and msg.get("subtype") == "success"
             fields = {"ok": ok and not interrupted, "interrupted": interrupted}
+            if woke:
+                fields["woke"] = True
             if not ok and not interrupted:
                 fields["error"] = str(msg.get("result") or msg.get("subtype") or "error")[:500]
             self.log.append("turn_end", **fields)
@@ -414,7 +501,7 @@ class Runner:
 
     def restart_if_idle(self):
         with self.lock:
-            if not self.restart_for_mode or self.pending or self.asks:
+            if not self.restart_for_mode or self.pending or self.asks or self.background:
                 return
             self.restart_for_mode = False
             proc = self.proc
@@ -488,23 +575,56 @@ class Runner:
                 return {"ok": True, "duplicate": True}
             if self.stopping:
                 return {"ok": False, "code": "stopping", "error": "the chat is stopping"}
-            e = self.log.append("user", id=mid, text=text, voice=bool(req.get("voice")), files=files)
+            e = self.queue_message(mid, text, bool(req.get("voice")), files)
             if not self.meta.get("title") and text.strip():
                 self.meta["title"] = " ".join(text.split())[:60]
                 self.save_meta()
-            self.queue.append((text, bool(req.get("voice")), files))
-            self.pending += 1
-            self.last_activity = time.time()
-            self.queue_cv.notify()
         return {"ok": True, "seq": e["seq"]}
+
+    def queue_message(self, mid, text, voice, files, **extra):
+        """Logs a user message and queues it for Claude, with the reactions Claude hasn't heard about yet (logging
+        it clears them). Call with self.lock held."""
+        note = silent_reactions_line(self.log.silent, self.log.snippets)
+        e = self.log.append("user", id=mid, text=text, voice=voice, files=files, **extra)
+        self.queue.append((text, voice, files, note))
+        self.pending += 1
+        self.last_activity = time.time()
+        self.queue_cv.notify()
+        return e
+
+    def react(self, req):
+        """An emoji on one of Claude's messages (or none: removed). 👍/👎 on Claude's latest message, with no turn
+        running and nothing said since, answers it at once as a user message; anything else is told to Claude with
+        the next message. A reaction only ever points at the message it is on, so a 👍 on an older message never
+        approves anything newer."""
+        target, emoji = req.get("seq"), req.get("emoji")
+        if emoji is not None and emoji not in REACTIONS:
+            return {"ok": False, "code": "bad_request", "error": "emoji: one of " + " ".join(REACTIONS) + " or null"}
+        with self.lock:
+            if not isinstance(target, int) or isinstance(target, bool) or target not in self.log.snippets:
+                return {"ok": False, "code": "unknown_message", "error": "seq isn't one of Claude's messages here"}
+            if self.stopping:
+                return {"ok": False, "code": "stopping", "error": "the chat is stopping"}
+            if self.log.reactions.get(target) == emoji:
+                return {"ok": True, "answer": False, "unchanged": True}
+            answer = (emoji in ANSWER_REACTIONS and target == self.log.last_assistant
+                      and target > self.log.last_user and self.pending == 0 and not self.queue and not self.asks)
+            e = self.log.append("reaction", target=target, emoji=emoji, answer=answer)
+            out = {"ok": True, "seq": e["seq"], "answer": answer}
+            if answer:
+                u = self.queue_message("reaction-" + uuid.uuid4().hex[:16],
+                                       reaction_text(emoji, self.log.snippets[target]), False, [],
+                                       reaction=True, emoji=emoji, target=target)
+                out["userSeq"] = u["seq"]
+        return out
 
     def worker(self):
         while True:
             with self.lock:
                 while not self.queue:
                     self.queue_cv.wait()
-                text, voice, files = self.queue.pop(0)
-            content = self.build_content(text, voice, files)
+                text, voice, files, note = self.queue.pop(0)
+            content = self.build_content(text, voice, files, note)
             self.ensure_claude()
             ok = self.write_claude({"type": "user", "session_id": "", "parent_tool_use_id": None,
                                     "message": {"role": "user", "content": content}})
@@ -513,8 +633,8 @@ class Runner:
                     self.pending = max(0, self.pending - 1)
                 self.log.append("turn_end", ok=False, interrupted=False, error="Couldn't hand the message to Claude.")
 
-    def build_content(self, text, voice, files):
-        lines = [VOICE_LINE if voice else TYPED_LINE, "", text]
+    def build_content(self, text, voice, files, note=""):
+        lines = [VOICE_LINE if voice else TYPED_LINE, "", *([note, ""] if note else []), text]
         blocks = []
         notes = []
         for f in files:
@@ -648,6 +768,8 @@ class Runner:
                         "asks": len(self.asks), "pid": os.getpid()}
         if op == "send":
             return self.send(req)
+        if op == "react":
+            return self.react(req)
         if op == "interrupt":
             return self.interrupt()
         if op == "permission":
@@ -681,7 +803,8 @@ class Runner:
         while True:
             time.sleep(min(5, max(1, IDLE_SECONDS / 4)))
             with self.lock:
-                idle = (self.pending == 0 and not self.asks and not self.queue
+                # Background work would die with Claude, and its result with it.
+                idle = (self.pending == 0 and not self.asks and not self.queue and not self.background
                         and time.time() - self.last_activity > IDLE_SECONDS)
             if idle:
                 self.stop("asleep")

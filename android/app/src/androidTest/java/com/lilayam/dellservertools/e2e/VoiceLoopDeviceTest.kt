@@ -1,0 +1,249 @@
+package com.lilayam.dellservertools.e2e
+
+import android.Manifest
+import android.os.Build
+import android.os.Bundle
+import android.os.ParcelFileDescriptor
+import android.speech.SpeechRecognizer
+import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import com.lilayam.dellservertools.core.claude.CachedChat
+import com.lilayam.dellservertools.core.claude.ChatCache
+import com.lilayam.dellservertools.core.claude.ChatSync
+import com.lilayam.dellservertools.core.claude.ClaudeHostClient
+import com.lilayam.dellservertools.core.claude.chatApi
+import com.lilayam.dellservertools.core.voice.SpeechIn
+import com.lilayam.dellservertools.core.voice.SpeechOut
+import com.lilayam.dellservertools.core.voice.VoiceChat
+import com.lilayam.dellservertools.core.voice.VoiceController
+import com.lilayam.dellservertools.core.voice.VoiceInput
+import com.lilayam.dellservertools.voice.AndroidSpeechIn
+import com.lilayam.dellservertools.voice.AndroidSpeechOut
+import java.io.File
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+
+/**
+ * Speak mode on a real device or emulator with real audio: the phone's own TTS synthesizes what the "user" says, the
+ * app's [AndroidSpeechIn] feeds it to the device's speech recognizer (EXTRA_AUDIO_SOURCE, Android 13+), the words go
+ * to a claude-rc agent running on the host (linux-agent/tests/contract_agent.py, scripted Claude), and the reply is
+ * said by [AndroidSpeechOut]. Only runs when given an agent (instrumentation arguments `agentPort`, `agentSecret`,
+ * optional `agentHost`, default the emulator's 10.0.2.2): `.claude/skills/e2e-local/voice_device.sh` does that.
+ */
+@RunWith(AndroidJUnit4::class)
+class VoiceLoopDeviceTest {
+    private val args = InstrumentationRegistry.getArguments()
+    private val context = InstrumentationRegistry.getInstrumentation().targetContext
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val cleanup = mutableListOf<() -> Unit>()
+
+    private class MemoryCache : ChatCache {
+        override fun load(key: String): CachedChat? = null
+        override fun save(key: String, chat: CachedChat) {}
+    }
+
+    /** The real voice, recording what it was asked to say and what it finished saying. */
+    private class RecordingOut(private val real: AndroidSpeechOut) : SpeechOut {
+        val spoken = CopyOnWriteArrayList<String>()
+        val finished = CopyOnWriteArrayList<String>()
+        val statuses = CopyOnWriteArrayList<String>()
+        override fun speak(text: String, onDone: () -> Unit) {
+            spoken += text
+            real.speak(text) { finished += text; onDone() }
+        }
+        override fun status(text: String, onDone: () -> Unit) {
+            statuses += text
+            real.status(text, onDone)
+        }
+        override fun stop() = real.stop()
+    }
+
+    /** The real recognizer, recording what it reported. */
+    private class RecordingIn(private val real: SpeechIn) : SpeechIn {
+        val log = CopyOnWriteArrayList<String>()
+        override fun start(listener: SpeechIn.Listener) = real.start(object : SpeechIn.Listener {
+            override fun onPartial(text: String) { log += "partial:$text"; listener.onPartial(text) }
+            override fun onFinal(text: String) { log += "final:$text"; listener.onFinal(text) }
+            override fun onNothing() { log += "nothing"; listener.onNothing() }
+            override fun onError(message: String) { log += "error:$message"; listener.onError(message) }
+        })
+        override fun finish() = real.finish()
+        override fun cancel() = real.cancel()
+    }
+
+    @Before
+    fun setUp() {
+        assumeTrue("needs a local agent (agentPort, agentSecret); see .claude/skills/e2e-local",
+            args.getString("agentPort") != null && args.getString("agentSecret") != null)
+        assumeTrue("EXTRA_AUDIO_SOURCE needs Android 13+", Build.VERSION.SDK_INT >= 33)
+        assertTrue("no speech recognizer on this device", SpeechRecognizer.isRecognitionAvailable(context))
+        InstrumentationRegistry.getInstrumentation().uiAutomation
+            .grantRuntimePermission(context.packageName, Manifest.permission.RECORD_AUDIO)
+    }
+
+    @After
+    fun tearDown() {
+        scope.cancel()
+        cleanup.reversed().forEach { runCatching(it) }
+    }
+
+    /** [text] as 16 kHz mono 16-bit PCM, synthesized by the device's TTS, with silence around it. */
+    private fun synthesize(text: String): ByteArray {
+        val ready = CountDownLatch(1)
+        var ok = false
+        val tts = TextToSpeech(context) { ok = it == TextToSpeech.SUCCESS; ready.countDown() }
+        try {
+            assertTrue("TTS didn't start", ready.await(30, TimeUnit.SECONDS) && ok)
+            val wav = File(context.cacheDir, "utterance.wav")
+            val done = CountDownLatch(1)
+            tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                override fun onStart(id: String?) = Unit
+                override fun onDone(id: String?) = done.countDown()
+                @Deprecated("Deprecated in Java")
+                override fun onError(id: String?) = done.countDown()
+            })
+            tts.synthesizeToFile(text, Bundle(), wav, "u")
+            assertTrue("TTS didn't synthesize", done.await(30, TimeUnit.SECONDS) && wav.length() > 44)
+            return withSilence(to16kMono(wav.readBytes()))
+        } finally {
+            tts.shutdown()
+        }
+    }
+
+    private fun to16kMono(wav: ByteArray): ShortArray {
+        val b = ByteBuffer.wrap(wav).order(ByteOrder.LITTLE_ENDIAN)
+        var pos = 12
+        var rate = 0
+        var channels = 1
+        var bits = 16
+        var data: ShortArray? = null
+        while (pos + 8 <= wav.size && data == null) {
+            val id = String(wav, pos, 4)
+            val size = b.getInt(pos + 4)
+            if (id == "fmt ") {
+                channels = b.getShort(pos + 10).toInt()
+                rate = b.getInt(pos + 12)
+                bits = b.getShort(pos + 22).toInt()
+            } else if (id == "data") {
+                val n = minOf(size, wav.size - pos - 8) / 2
+                data = ShortArray(n) { b.getShort(pos + 8 + it * 2) }
+            }
+            pos += 8 + size + (size and 1)
+        }
+        check(bits == 16 && rate > 0 && data != null) { "unexpected WAV: $bits bit, $rate Hz" }
+        val mono = if (channels == 1) data else ShortArray(data.size / channels) { data[it * channels] }
+        val out = ShortArray((mono.size.toLong() * 16_000 / rate).toInt())
+        for (i in out.indices) {
+            val src = i.toDouble() * rate / 16_000
+            val j = src.toInt().coerceAtMost(mono.size - 1)
+            val k = (j + 1).coerceAtMost(mono.size - 1)
+            out[i] = (mono[j] + (mono[k] - mono[j]) * (src - j)).toInt().toShort()
+        }
+        return out
+    }
+
+    private fun withSilence(pcm: ShortArray): ByteArray {
+        val lead = 8_000
+        val trail = 32_000  // 2 s: the recognizer hears the end of speech
+        val buf = ByteBuffer.allocate((lead + pcm.size + trail) * 2).order(ByteOrder.LITTLE_ENDIAN)
+        repeat(lead) { buf.putShort(0) }
+        pcm.forEach { buf.putShort(it) }
+        repeat(trail) { buf.putShort(0) }
+        return buf.array()
+    }
+
+    /** Each time the mic opens it hears the next utterance, else a few seconds of silence. */
+    private val utterances = LinkedBlockingQueue<ByteArray>()
+    private val listens = CopyOnWriteArrayList<Long>()
+
+    private fun audioSource(): ParcelFileDescriptor {
+        listens += System.currentTimeMillis()
+        val (read, write) = ParcelFileDescriptor.createPipe()
+        val audio = utterances.poll() ?: ByteArray(16_000 * 2 * 4)
+        Thread {
+            runCatching {
+                ParcelFileDescriptor.AutoCloseOutputStream(write).use { out ->
+                    // Real time, like a mic: a recognizer may not like a whole utterance at once.
+                    var off = 0
+                    while (off < audio.size) {
+                        val n = minOf(3_200, audio.size - off)
+                        out.write(audio, off, n)
+                        off += n
+                        Thread.sleep(100)
+                    }
+                }
+            }
+        }.start()
+        return read
+    }
+
+    /** What the test saw, for a failure message. */
+    private var diagnose: () -> String = { "" }
+
+    private fun waitFor(what: String, ms: Long, check: () -> Boolean) {
+        val until = System.currentTimeMillis() + ms
+        while (!check()) {
+            if (System.currentTimeMillis() > until) throw AssertionError("timed out waiting for $what; ${diagnose()}")
+            Thread.sleep(100)
+        }
+    }
+
+    @Test
+    fun spokenWordsReachTheAgentAndTheReplyIsSaid() {
+        val client = ClaudeHostClient(args.getString("agentHost") ?: "10.0.2.2", args.getString("agentPort")!!.toInt(),
+            args.getString("agentDevice") ?: "Pixel-test", args.getString("agentSecret")!!)
+        val id = client.startChat("myproject").id
+        val sync = ChatSync(client.chatApi(), id, MemoryCache(), waitSeconds = 5)
+        val realOut = AndroidSpeechOut(context)
+        val out = RecordingOut(realOut)
+        val input = RecordingIn(AndroidSpeechIn(context) { audioSource() })
+        val voice = VoiceController(input, out, object : VoiceChat {
+            override fun sendVoice(text: String) = sync.enqueue(text, voice = true).id
+            override fun interrupt() = client.interrupt(id)
+            override fun answer(id: String, allow: Boolean) = client.answerPermission(sync.chatId, id, allow)
+        })
+        cleanup += { realOut.shutdown() }
+        cleanup += { voice.close() }
+        cleanup += { sync.stop() }
+        sync.onEvents = voice::onEvents
+        sync.start(scope)
+        diagnose = {
+            "state=${voice.state.value} listens=${listens.size} heard=${input.log.take(20)} spoken=${out.spoken} finished=${out.finished} " +
+                "statuses=${out.statuses} events=${runCatching { client.events(id, 0, 0).events }.getOrElse { it }}"
+        }
+
+        // The recognizer must hear the synthetic voice: fake_claude answers anything else with "You said: …".
+        val second = synthesize("Please run the tests in the background.")
+        utterances += synthesize("Hi, hello, can you hear me?")
+        voice.input(VoiceInput.MicTapped)  // hands-free: the mic reopens after each reply
+        waitFor("the reply to the first utterance", 60_000) { out.finished.isNotEmpty() }
+        utterances += second
+        assertEquals("Yes, I can hear you.", out.finished[0])
+        val heard = client.events(id, 0, 0).events
+            .filterIsInstance<com.lilayam.dellservertools.core.claude.ChatEvent.User>().map { it.text }
+        assertTrue("recognized: $heard", heard.first().lowercase().contains("hear me"))
+
+        // The background loop: immediate reply, then the result Claude reports by itself, both said out loud.
+        waitFor("the background replies", 90_000) { out.finished.size >= 3 }
+        assertEquals(listOf("Yes, I can hear you.", "I started the tests in the background.",
+            "The tests finished: all pass."), out.finished.take(3))
+        assertTrue("statuses: ${out.statuses}", out.statuses.contains("Got it."))
+    }
+}

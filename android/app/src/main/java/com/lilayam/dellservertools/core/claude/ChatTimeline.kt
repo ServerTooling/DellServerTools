@@ -93,8 +93,17 @@ sealed interface ChatItem {
     data class Message(override val key: String, val text: String, val voice: Boolean, val files: List<ChatFile>,
                        val pending: Boolean = false, val failed: Boolean = false) : ChatItem
 
-    /** Claude's reply in one turn (its text blocks). [spoken] is what was said aloud, for a voice turn. */
-    data class Reply(override val key: String, val text: String, val spoken: String?, val voice: Boolean) : ChatItem
+    /**
+     * Claude's reply in one turn (its text blocks). [spoken] is what was said aloud, for a voice turn. [seq] is the
+     * block a reaction goes on (the one holding [reaction], else the last); null while it is still being typed.
+     */
+    data class Reply(override val key: String, val text: String, val spoken: String?, val voice: Boolean,
+                     val seq: Long? = null, val reaction: String? = null) : ChatItem
+
+    /** An answer reaction the PC handed to Claude: shown as a small "👍 reacted" line, not a bubble. */
+    data class Reacted(override val key: String, val emoji: String) : ChatItem {
+        val text: String get() = "$emoji reacted"
+    }
 
     /** Tool calls in a row, shown as one collapsed line. */
     data class Tools(override val key: String, val tools: List<ToolCall>) : ChatItem {
@@ -169,7 +178,11 @@ object ChatTimeline {
         val items = mutableListOf<ChatItem>()
         val answers = events.filterIsInstance<ChatEvent.PermissionAnswer>().associateBy { it.id }
         val toolDone = events.filterIsInstance<ChatEvent.ToolDone>().associateBy { it.id }
+        // Each Claude message's reaction now: the latest `reaction` event for it wins (null: removed).
+        val reactions = HashMap<Long, String?>()
+        events.filterIsInstance<ChatEvent.Reaction>().forEach { reactions[it.target] = it.emoji }
         var replyBlocks = mutableListOf<String>()
+        val replySeqs = mutableListOf<Long>()
         var replyKey = ""
         var voiceTurn = false
         var tools = mutableListOf<ToolCall>()
@@ -180,9 +193,12 @@ object ChatTimeline {
         fun flushReply() {
             if (replyBlocks.isNotEmpty()) {
                 val text = replyBlocks.joinToString("\n\n")
+                val reacted = replySeqs.lastOrNull { reactions[it] != null }
                 items += ChatItem.Reply(replyKey, SpokenText.display(text),
-                    if (voiceTurn) SpokenText.forSpeech(replyBlocks) else null, voiceTurn)
+                    if (voiceTurn) SpokenText.forSpeech(replyBlocks) else null, voiceTurn,
+                    seq = reacted ?: replySeqs.last(), reaction = reacted?.let { reactions[it] })
                 replyBlocks = mutableListOf()
+                replySeqs.clear()
             }
         }
 
@@ -198,7 +214,8 @@ object ChatTimeline {
                 is ChatEvent.User -> {
                     flushTools(); flushReply()
                     confirmed += e.id
-                    items += ChatItem.Message("u${e.seq}", e.text, e.voice, e.files)
+                    items += if (e.emoji != null) ChatItem.Reacted("u${e.seq}", e.emoji)
+                    else ChatItem.Message("u${e.seq}", e.text, e.voice, e.files)
                     voiceTurn = e.voice
                     open++
                 }
@@ -206,6 +223,7 @@ object ChatTimeline {
                     flushTools()
                     if (replyBlocks.isEmpty()) replyKey = "a${e.seq}"
                     replyBlocks += e.text
+                    replySeqs += e.seq
                 }
                 is ChatEvent.Tool -> {
                     flushReply()
@@ -224,14 +242,15 @@ object ChatTimeline {
                 }
                 is ChatEvent.TurnEnd -> {
                     flushTools(); flushReply()
-                    open = maxOf(0, open - 1)
+                    if (!e.woke) open = maxOf(0, open - 1)  // a woke turn closes no message of ours
                     if (!e.ok) items += ChatItem.Ended("e${e.seq}", e.interrupted, e.error)
                 }
                 is ChatEvent.ModeChanged -> PermissionMode.fromWire(e.mode)?.let { m ->
                     flushTools(); flushReply()
                     items += ChatItem.ModeChange("m${e.seq}", m, PermissionMode.fromWire(e.requested))
                 }
-                is ChatEvent.ToolDone, is ChatEvent.PermissionAnswer, is ChatEvent.Status, is ChatEvent.Unknown -> Unit
+                is ChatEvent.ToolDone, is ChatEvent.PermissionAnswer, is ChatEvent.Status, is ChatEvent.Reaction,
+                is ChatEvent.Unknown -> Unit
             }
         }
         flushTools()

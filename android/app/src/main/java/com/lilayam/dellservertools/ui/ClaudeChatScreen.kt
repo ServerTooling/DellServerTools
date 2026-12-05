@@ -82,6 +82,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -96,6 +97,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.lilayam.dellservertools.core.ServerProfile
 import com.lilayam.dellservertools.core.claude.ChatFile
 import com.lilayam.dellservertools.core.claude.ChatItem
+import com.lilayam.dellservertools.core.claude.Reactions
 import com.lilayam.dellservertools.core.claude.SpokenText
 import com.lilayam.dellservertools.core.voice.MicMode
 import com.lilayam.dellservertools.core.voice.VoiceInput
@@ -327,7 +329,11 @@ private fun ChatPanel(state: ClaudeChatUiState, vm: ClaudeChatViewModel, context
             items(view.items, key = { it.key }) { item ->
                 when (item) {
                     is ChatItem.Message -> UserBubble(item, vm)
-                    is ChatItem.Reply -> ReplyBlock(item)
+                    is ChatItem.Reply -> ReplyBlock(item, if (state.canReact) vm::react else null)
+                    is ChatItem.Reacted -> Text(
+                        item.text, color = c.muted, fontSize = 12.sp, textAlign = TextAlign.End,
+                        modifier = Modifier.fillMaxWidth().testTag("msg-reacted"),
+                    )
                     is ChatItem.Tools -> ToolsLine(item)
                     is ChatItem.Permission -> PermissionCard(item, vm)
                     is ChatItem.SharedFile -> FileCard(item.file, item.caption, state.downloads[item.file.fileId]) {
@@ -383,26 +389,81 @@ private fun UserBubble(m: ChatItem.Message, vm: ClaudeChatViewModel) {
     }
 }
 
+/** testTags of the reaction emoji ("react-thumbs-up" …), in [Reactions.ALL] order. */
+private val REACTION_TAGS = listOf("thumbs-up", "heart", "check", "laugh", "pray", "rocket", "thumbs-down")
+
+fun reactionTag(emoji: String) = "react-" + REACTION_TAGS[Reactions.ALL.indexOf(emoji).coerceAtLeast(0)]
+
+/** Claude's reply; with [react], long-pressing it offers the reaction emoji (like a messaging app). */
 @Composable
-private fun ReplyBlock(r: ChatItem.Reply) {
+private fun ReplyBlock(r: ChatItem.Reply, react: ((ChatItem.Reply, String) -> Unit)?) {
     val c = Blueprint.colors
     var open by rememberSaveable(r.key) { mutableStateOf(false) }
-    Column(Modifier.fillMaxWidth().testTag(if (r.key == "partial") "msg-partial" else "msg-claude")) {
-        if (r.voice && r.spoken != null) {
-            Text("SAID OUT LOUD", color = c.muted, fontFamily = BlueprintFonts.mono, fontSize = 10.sp)
-            Text("“${r.spoken}”", color = c.text, fontSize = 16.sp, modifier = Modifier.padding(top = 2.dp).testTag("msg-spoken"))
-            val details = SpokenText.details(r.text)
-            if (details.isNotBlank()) {
-                Text(
-                    if (open) "▾ Full answer" else "▸ Full answer",
-                    color = c.accentText, fontFamily = BlueprintFonts.mono, fontSize = 12.sp,
-                    modifier = Modifier.padding(top = 6.dp).clickable { open = !open }.testTag("msg-full-toggle"),
-                )
-                if (open) ReplyMarkdown(details)
+    var picking by remember(r.key) { mutableStateOf(false) }
+    val reactable = react != null && r.seq != null
+    // A plain long-press detector rather than a clickable: the reply's text and parts stay their own nodes.
+    Column(Modifier.fillMaxWidth()) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .then(if (reactable) Modifier
+                    .pointerInput(r.key) { detectTapGestures(onLongPress = { picking = !picking }) }
+                    .semantics { onLongClick(label = "React") { picking = !picking; true } } else Modifier)
+                .testTag(if (r.key == "partial") "msg-partial" else "msg-claude"),
+        ) {
+            if (r.voice && r.spoken != null) {
+                Text("SAID OUT LOUD", color = c.muted, fontFamily = BlueprintFonts.mono, fontSize = 10.sp)
+                Text("“${r.spoken}”", color = c.text, fontSize = 16.sp, modifier = Modifier.padding(top = 2.dp).testTag("msg-spoken"))
+                val details = SpokenText.details(r.text)
+                if (details.isNotBlank()) {
+                    Text(
+                        if (open) "▾ Full answer" else "▸ Full answer",
+                        color = c.accentText, fontFamily = BlueprintFonts.mono, fontSize = 12.sp,
+                        modifier = Modifier.padding(top = 6.dp).clickable { open = !open }.testTag("msg-full-toggle"),
+                    )
+                    if (open) ReplyMarkdown(details)
+                }
+            } else {
+                ReplyMarkdown(r.text)
+                if (r.key == "partial") Text("Claude is writing…", color = c.muted, fontStyle = FontStyle.Italic, fontSize = 12.sp)
             }
-        } else {
-            ReplyMarkdown(r.text)
-            if (r.key == "partial") Text("Claude is writing…", color = c.muted, fontStyle = FontStyle.Italic, fontSize = 12.sp)
+        }
+        if (reactable && picking) {
+            Row(
+                Modifier
+                    .padding(top = 6.dp)
+                    .background(c.track, RoundedCornerShape(20.dp))
+                    .padding(horizontal = 6.dp)
+                    .testTag("msg-react-row"),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Reactions.ALL.forEach { emoji ->
+                    val chosen = emoji == r.reaction
+                    Text(
+                        emoji, fontSize = 22.sp,
+                        modifier = Modifier
+                            .then(if (chosen) Modifier.background(c.accent.copy(alpha = 0.3f), RoundedCornerShape(16.dp)) else Modifier)
+                            .clickable(role = Role.Button, onClickLabel = if (chosen) "Remove $emoji" else "React $emoji") {
+                                picking = false
+                                react?.invoke(r, emoji)
+                            }
+                            .padding(horizontal = 6.dp, vertical = 4.dp)
+                            .testTag(reactionTag(emoji)),
+                    )
+                }
+            }
+        }
+        r.reaction?.let { emoji ->
+            Text(
+                emoji, fontSize = 15.sp,
+                modifier = Modifier
+                    .padding(top = 4.dp)
+                    .border(1.dp, c.line, RoundedCornerShape(12.dp))
+                    .then(if (reactable) Modifier.clickable(onClickLabel = "Change reaction") { picking = !picking } else Modifier)
+                    .padding(horizontal = 8.dp, vertical = 2.dp)
+                    .semantics { contentDescription = "Reacted $emoji" }
+                    .testTag("msg-reaction"),
+            )
         }
     }
 }

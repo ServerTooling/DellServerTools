@@ -136,4 +136,60 @@ class ChatTimelineTest {
         assertEquals(PermissionMode.MANUAL, v.mode)
         assertNull(ChatTimeline.build(listOf(user("a1b2c3d4", "go")), null, emptyList()).mode)
     }
+
+    @Test
+    fun `a turn Claude starts by itself shows its reply but closes none of the user's messages`() {
+        val woke = ChatEvent.TurnEnd(++seq, 0.0, true, false, null, woke = true)
+        val v = ChatTimeline.build(listOf(user("a1b2c3d4", "run the tests"), said("Started them in the background."),
+            end(), user("b2c3d4e5", "and the docs?"), said("The tests pass."), woke), null, emptyList())
+        assertTrue(v.busy)  // "and the docs?" is still waiting for its own reply
+        assertEquals("The tests pass.", (v.items.last() as ChatItem.Reply).text)
+    }
+
+    @Test
+    fun `woke is read from the turn_end event`() {
+        val e = ClaudeChatJson.event(org.json.JSONObject(
+            """{"seq": 3, "t": 1, "type": "turn_end", "ok": true, "interrupted": false, "woke": true}"""))
+        assertTrue((e as ChatEvent.TurnEnd).woke)
+        val plain = ClaudeChatJson.event(org.json.JSONObject("""{"seq": 4, "t": 1, "type": "turn_end", "ok": true}"""))
+        assertFalse((plain as ChatEvent.TurnEnd).woke)
+    }
+
+    @Test
+    fun `a reply carries its reaction, and an answer reaction is a small line that still opens a turn`() {
+        val q = said("Should I deploy?")
+        val events = listOf(
+            user("a1b2c3d4", "check it"), q, end(),
+            ChatEvent.Reaction(++seq, 0.0, q.seq, "❤️", false),
+            ChatEvent.Reaction(++seq, 0.0, q.seq, "👍", true),
+            ChatEvent.User(++seq, 0.0, "reaction-1", "[Reaction] 👍 on your message: \"Should I deploy?\"", false,
+                emptyList(), emoji = "👍", target = q.seq),
+        )
+        val v = ChatTimeline.build(events, null, emptyList())
+        val reply = v.items.filterIsInstance<ChatItem.Reply>().single()
+        assertEquals(q.seq, reply.seq)
+        assertEquals("👍", reply.reaction)
+        val line = v.items.last() as ChatItem.Reacted
+        assertEquals("👍 reacted", line.text)
+        assertTrue(v.items.none { it is ChatItem.Message && it.text.startsWith("[Reaction]") })
+        assertTrue(v.busy, "the answer reaction is a turn")
+
+        val removed = ChatTimeline.build(events.take(4) + ChatEvent.Reaction(++seq, 0.0, q.seq, null, false), null, emptyList())
+        assertNull(removed.items.filterIsInstance<ChatItem.Reply>().single().reaction)
+    }
+
+    @Test
+    fun `a reply of several blocks reacts on its last block, or the one already holding the reaction`() {
+        val first = said("Part one.")
+        val second = said("Shall I go on?")
+        val base = listOf(user("a1b2c3d4", "go"), first, second, end())
+        val plain = ChatTimeline.build(base, null, emptyList()).items.filterIsInstance<ChatItem.Reply>().single()
+        assertEquals(second.seq, plain.seq)
+        assertNull(plain.reaction)
+        val onFirst = ChatTimeline.build(base + ChatEvent.Reaction(++seq, 0.0, first.seq, "✅", false), null, emptyList())
+            .items.filterIsInstance<ChatItem.Reply>().single()
+        assertEquals(first.seq to "✅", onFirst.seq to onFirst.reaction)
+        // The reply being typed can't take a reaction yet.
+        assertNull((ChatTimeline.build(emptyList(), ChatPartial(1, "typing"), emptyList()).items.single() as ChatItem.Reply).seq)
+    }
 }

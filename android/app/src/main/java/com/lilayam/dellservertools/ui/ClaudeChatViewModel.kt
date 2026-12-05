@@ -13,6 +13,7 @@ import com.lilayam.dellservertools.core.claude.CachedChat
 import com.lilayam.dellservertools.core.claude.ChatEvent
 import com.lilayam.dellservertools.core.claude.ChatCache
 import com.lilayam.dellservertools.core.claude.ChatFile
+import com.lilayam.dellservertools.core.claude.ChatItem
 import com.lilayam.dellservertools.core.claude.ChatSync
 import com.lilayam.dellservertools.core.claude.ChatSyncState
 import com.lilayam.dellservertools.core.claude.ChatTarget
@@ -83,6 +84,8 @@ data class ClaudeChatUiState(
     val confirmNew: Boolean = false,
     /** Sessions can move to Remote Control (agent 1.5.0+): the button shows. */
     val canMoveToRemoteControl: Boolean = false,
+    /** Claude's replies take emoji reactions (agent 1.6.3+): long-pressing a reply offers them. */
+    val canReact: Boolean = false,
     /** The Remote Control button was tapped: asking before this chat's conversation moves there. */
     val confirmMove: Boolean = false,
     /** Sessions can be renamed (agent 1.6.0+): the menu item and the list's rename button show. */
@@ -156,7 +159,8 @@ class ClaudeChatViewModel(app: Application) : AndroidViewModel(app) {
                     val info = client.info()
                     _state.update {
                         it.copy(canPickMode = info.hasPermissionMode, hasSessions = info.hasSessions,
-                            canMoveToRemoteControl = info.hasMoveToRemoteControl, canRename = info.hasRenameSession)
+                            canMoveToRemoteControl = info.hasMoveToRemoteControl, canRename = info.hasRenameSession,
+                            canReact = info.hasReactions)
                     }
                     step(0, "Agent reached over Tailscale")
                     addStep("Starting Claude in ~/repos/$folder")
@@ -350,6 +354,22 @@ class ClaudeChatViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /**
+     * Reacts to Claude's [reply] with [emoji]; the reply's own emoji again removes it. The `reaction` event the PC
+     * logs shows it (on every phone); 👍/👎 on the latest reply also answers Claude.
+     */
+    fun react(reply: ChatItem.Reply, emoji: String) {
+        val c = client ?: return
+        val chat = sync?.chatId ?: return
+        val seq = reply.seq ?: return
+        if (!_state.value.canReact) return
+        val next = if (reply.reaction == emoji) null else emoji
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) { runCatching { c.react(chat, seq, next) } }
+                .onFailure { e -> _state.update { it.copy(message = "Couldn't react: ${describe(e)}") } }
+        }
+    }
+
     // ------------------------------------------------------------------ attachments
 
     fun attach(uri: Uri) {
@@ -478,6 +498,8 @@ class ClaudeChatViewModel(app: Application) : AndroidViewModel(app) {
         }, later = { ms, block ->
             // Wait off the main looper, then act on it: engines want the main thread, and a delay posted to the
             // main looper never fires under Robolectric's paused clock, so the mic would never open in tests.
+            viewModelScope.launch { withContext(Dispatchers.Default) { delay(ms) }; block() }
+        }, timer = { ms, block ->
             viewModelScope.launch { withContext(Dispatchers.Default) { delay(ms) }; block() }
         })
         v.seed(_state.value.sync.events)
