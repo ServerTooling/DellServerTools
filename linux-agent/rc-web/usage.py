@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Claude usage in the current 5-hour and 7-day windows, estimated from local transcripts (stdlib only).
 
-Same method as Jarvis's usage_scan: every `assistant` line in Claude Code's own transcripts
+Every `assistant` line in Claude Code's own transcripts
 (`~/.claude/projects/<folder>/<session>.jsonl`, plus `<session>/subagents/agent-*.jsonl`) carries
 `message.usage` with four token counts. We add those up by time, session and folder.
 
@@ -13,7 +13,7 @@ LIMITS, ON PURPOSE: this is an estimate from this PC's transcripts, not Anthropi
   Anthropic's real window may start at a different moment.
 - The 7-day window is rolling (the last 7 days); `resetsAt` is when its oldest message ages out. Anthropic's weekly
   reset is a fixed moment we can't see.
-- Token totals add input, output, cache reads and cache writes, as Jarvis does; cache reads are most of a long
+- Token totals add input, output, cache reads and cache writes; cache reads are most of a long
   chat, so the real weight toward a limit is lower than the sum. The four parts are reported separately.
 - A message streamed over several transcript lines counts once (first line wins, by message and request id).
 

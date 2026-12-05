@@ -205,7 +205,7 @@ Agent 1.1.0+; an older agent answers 404, so a client should hide its host-healt
 ### `GET /api/v1/usage` (additive)
 
 Claude use in the current 5-hour and 7-day windows, with who spent it. An **estimate** from this PC's own Claude
-Code transcripts (the method of Jarvis's usage scan), not Anthropic's numbers: use on other devices never shows
+Code transcripts, not Anthropic's numbers: use on other devices never shows
 up, and there is no percentage because the plan's limits aren't published. Cached for 30 seconds on the agent.
 An older agent answers 404, so a client should hide the gauges then.
 
