@@ -202,6 +202,35 @@ Agent 1.1.0+; an older agent answers 404, so a client should hide its host-healt
   folder itself): `path` relative to the folder when inside it (e.g. Claude's `.claude/worktrees/…`), else
   `~/…`; `branch` is `null` when detached; `prunable` means git lists it but its directory is gone (size 0).
 
+### `GET /api/v1/usage` (additive)
+
+Claude use in the current 5-hour and 7-day windows, with who spent it. An **estimate** from this PC's own Claude
+Code transcripts (the method of Jarvis's usage scan), not Anthropic's numbers: use on other devices never shows
+up, and there is no percentage because the plan's limits aren't published. Cached for 30 seconds on the agent.
+An older agent answers 404, so a client should hide the gauges then.
+
+```json
+{"estimate": true, "measured": true, "partial": false,
+ "fiveHour": {"tokens": {"input": 120, "output": 4000, "cacheRead": 900000, "cacheCreation": 30000, "total": 934120},
+              "startedAt": 1700040000, "resetsAt": 1700058000, "active": true},
+ "sevenDay": {"tokens": {"input": 0, "output": 0, "cacheRead": 0, "cacheCreation": 0, "total": 0},
+              "startedAt": 1699442000, "resetsAt": 1699500000},
+ "sessions": [{"session": "<session id>", "folder": "myproject", "sevenDayTokens": 934120,
+               "fiveHourTokens": 934120, "lastAt": 1700046000}],
+ "folders": [{"name": "myproject", "sevenDayTokens": 934120, "fiveHourTokens": 934120, "lastAt": 1700046000}],
+ "sampledAt": 1700046657}
+```
+
+- `fiveHour`: the "session block" containing now (starts at the first message after the last block ended,
+  rounded down to the hour UTC, lasts 5 hours); `active: false` with `startedAt`/`resetsAt` `null` and zero
+  tokens when none is running. Anthropic's real window may start elsewhere.
+- `sevenDay`: the last 7 days, rolling; `resetsAt` is when its oldest message ages out (`null` with no use).
+- `tokens.total` adds all four parts; cache reads are most of a long chat, so show the parts too.
+- `sessions` / `folders`: the top 20 by 7-day tokens, with their share of the 5-hour window. Folder **names**
+  only (a worktree reports its repository; the home folder is `~`), never paths.
+- `measured: false` means no transcripts were found (not "zero use"); `partial: true` means the per-call read
+  budget ran out and the totals will fill in over the next calls.
+
 ### `POST /api/v1/action`
 
 ```json
