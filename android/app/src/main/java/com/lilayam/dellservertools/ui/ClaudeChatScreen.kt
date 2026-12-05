@@ -344,6 +344,10 @@ private fun ChatPanel(state: ClaudeChatUiState, vm: ClaudeChatViewModel, context
                         fontFamily = BlueprintFonts.mono, textAlign = TextAlign.Center,
                         modifier = Modifier.fillMaxWidth().testTag("chat-mode-change"),
                     )
+                    is ChatItem.Compacted -> Text(
+                        item.text, color = c.muted, fontSize = 12.sp, textAlign = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth().testTag("chat-compacted"),
+                    )
                     is ChatItem.Ended -> Text(
                         if (item.interrupted) "Stopped." else "Claude couldn't finish: ${item.error ?: "unknown error"}",
                         color = if (item.interrupted) c.muted else c.badText, fontSize = 13.sp,

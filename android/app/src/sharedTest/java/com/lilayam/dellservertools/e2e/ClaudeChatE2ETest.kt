@@ -129,6 +129,12 @@ class ClaudeChatE2ETest : E2ETest() {
         waitForText("You said: hello there")
         assertEquals(false, agent.chat.sent.single().voice)
 
+        // A long chat the PC compacted: one muted line, and the chat isn't left "working".
+        send("compact now")
+        waitForTag("chat-compacted")
+        compose.onNodeWithText("Summarized to stay fast (182k → 22k)").assertExists()
+        waitUntil { compose.onAllNodes(hasTestTag("chat-working")).fetchSemanticsNodes().isEmpty() }
+
         // A permission question: allowed once from its card.
         send("needs permission")
         waitForTag("permission-allow")

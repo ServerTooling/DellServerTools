@@ -12,7 +12,8 @@ import org.json.JSONObject
  * The in-app chats of [FakeClaudeHost] (linux-agent/API.md "In-app chats"), with a scripted Claude that answers like
  * linux-agent/tests/fake_claude.py: a voice message gets `<spoken>Yes, I can hear you.</spoken> You said: <text>`, a
  * typed one `You said: <text>`. Words in the message pick other turns: "permission" asks to run a command,
- * "share" shares a file, "slow" works until it is stopped. [replies] overrides the next answers.
+ * "share" shares a file, "slow" works until it is stopped, "compact" answers and then compacts the conversation like
+ * an agent with `auto_compact` (no turn_end of its own). [replies] overrides the next answers.
  */
 class FakeClaudeChats {
     companion object {
@@ -299,6 +300,11 @@ class FakeClaudeChats {
                 files["${c.id}/$fid"] = f to sharedBytes
                 emit(c, "file", JSONObject(f.toString()).put("caption", "The report"))
                 finish(c, if (m.voice) "<spoken>I sent you the report.</spoken> It's report.txt." else "Here is the report.")
+            }
+            "compact" in words -> {
+                finish(c, "You said: ${m.text}")
+                emit(c, "compact", JSONObject().put("state", "running").put("before", 182_000))
+                emit(c, "compact", JSONObject().put("state", "done").put("before", 182_000).put("after", 21_700))
             }
             "slow" in words -> {
                 c.slow = true
