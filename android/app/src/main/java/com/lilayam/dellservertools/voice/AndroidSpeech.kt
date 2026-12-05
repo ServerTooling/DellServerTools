@@ -17,6 +17,7 @@ import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import com.lilayam.dellservertools.core.voice.SpeechIn
 import com.lilayam.dellservertools.core.voice.SpeechOut
+import com.lilayam.dellservertools.core.voice.Transcript
 import java.util.Locale
 import java.util.UUID
 
@@ -61,9 +62,11 @@ class AndroidSpeechIn(
                 }
 
                 override fun onResults(results: Bundle?) {
-                    val text = best(results)?.takeIf { it.isNotBlank() } ?: lastHeard
+                    // The alternative that agrees with the words on screen, else those words: the final pass may
+                    // rewrite the sentence ("big benefits" became "pictures").
+                    val text = Transcript.pick(lastHeard.orEmpty(), all(results))
                     release()
-                    if (text.isNullOrBlank()) listener.onNothing() else listener.onFinal(text)
+                    if (text.isBlank()) listener.onNothing() else listener.onFinal(text)
                 }
 
                 override fun onError(error: Int) {
@@ -111,8 +114,9 @@ class AndroidSpeechIn(
         source = null
     }
 
-    private fun best(b: Bundle?): String? =
-        b?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
+    private fun best(b: Bundle?): String? = all(b).firstOrNull()
+
+    private fun all(b: Bundle?): List<String> = b?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION).orEmpty()
 
     companion object {
         /**

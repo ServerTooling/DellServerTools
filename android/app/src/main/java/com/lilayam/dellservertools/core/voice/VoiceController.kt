@@ -383,7 +383,7 @@ class VoiceController(
             /** This recognizer is the one running: never one cancelled before, nor anything while Claude talks. */
             private fun live() = listening && token == listenToken && !speaking && !statusSaying
 
-            /** The words on screen, sent if the recognizer doesn't end the utterance itself. */
+            /** The words on screen: what a final result must agree with ([Transcript]). */
             private var lastPartial = ""
             private var quietGen = 0
 
@@ -399,7 +399,7 @@ class VoiceController(
                 if (live()) {
                     listening = false
                     quietGen++
-                    input(VoiceInput.Heard(text, final = true))
+                    input(VoiceInput.Heard(Transcript.pick(lastPartial, listOf(text)), final = true))
                 }
             }
 
