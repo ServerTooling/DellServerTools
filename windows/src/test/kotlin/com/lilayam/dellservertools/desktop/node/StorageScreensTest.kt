@@ -34,7 +34,7 @@ class StorageScreensTest {
     }
 
     private fun androidx.compose.ui.test.ComposeUiTest.waitEnabled(tag: String) =
-        waitUntil(timeoutMillis = 10_000) { onAllNodes(hasTestTag(tag) and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
+        pollUntil { onAllNodes(hasTestTag(tag) and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
 
     private fun androidx.compose.ui.test.ComposeUiTest.tapAction(tag: String) {
         onNode(hasScrollAction()).performScrollToNode(hasTestTag(tag))
@@ -74,7 +74,7 @@ class StorageScreensTest {
         waitText("debian-13.1.0-amd64-netinst.iso", substring = true)
         onNodeWithTag("download-go").performClick()
 
-        waitUntil(timeoutMillis = 10_000) { r.pve.lastCall("POST", "/nodes/pve/storage/local/download-url") != null }
+        pollUntil { r.pve.lastCall("POST", "/nodes/pve/storage/local/download-url") != null }
         assertEquals(
             mapOf("url" to "https://example.org/debian.iso", "filename" to "debian-13.1.0-amd64-netinst.iso", "content" to "iso"),
             r.pve.lastCall("POST", "/nodes/pve/storage/local/download-url")!!.params,
@@ -89,16 +89,16 @@ class StorageScreensTest {
         scrollToTag("volume-vzdump-qemu-100-2026_10_13-01_00_00.vma.zst").performClick()
         onNodeWithTag("volume-protected").performClick()
         onNodeWithTag("volume-save").performClick()
-        waitUntil(timeoutMillis = 10_000) { r.pve.calls.any { it.method == "PUT" } }
+        pollUntil { r.pve.calls.any { it.method == "PUT" } }
         assertEquals(mapOf("notes" to "web-01", "protected" to "1"), r.pve.calls.last { it.method == "PUT" }.params)
-        waitUntil(timeoutMillis = 10_000) { r.wb.state.value.busy == null }
+        pollUntil { r.wb.state.value.busy == null }
 
         scrollToTag("volume-debian-12.7.0-amd64-netinst.iso").performClick()
         waitEnabled("volume-delete")
         onNodeWithTag("volume-delete").performClick()
         waitText("Tap again to delete for good")
         onNodeWithTag("volume-delete").performClick()
-        waitUntil(timeoutMillis = 10_000) { r.pve.calls.any { it.method == "DELETE" } }
+        pollUntil { r.pve.calls.any { it.method == "DELETE" } }
         assertEquals(
             "/nodes/pve/storage/local/content/local%3Aiso%2Fdebian-12.7.0-amd64-netinst.iso",
             r.pve.calls.last { it.method == "DELETE" }.path,
@@ -127,7 +127,7 @@ class StorageScreensTest {
         tapAction("storage-upload")
         waitTag("upload-go")
         onNodeWithTag("upload-go").performClick()
-        waitUntil(timeoutMillis = 10_000) { r.pve.uploads.isNotEmpty() }
+        pollUntil { r.pve.uploads.isNotEmpty() }
         val body = r.pve.uploads.single()
         assertTrue(String(body, Charsets.ISO_8859_1).contains("name=\"content\"\r\n\r\niso"))
         assertTrue(String(body, Charsets.ISO_8859_1).contains("filename=\"tiny.iso\""))
@@ -177,8 +177,8 @@ class StorageScreensTest {
         onNodeWithTag("storage-remove-go").assertIsNotEnabled()
         onNodeWithTag("storage-remove-confirm").performTextInput("local")
         onNodeWithTag("storage-remove-go").performClick()
-        waitUntil(timeoutMillis = 10_000) { r.pve.lastCall("DELETE", "/storage/local") != null }
-        waitUntil(timeoutMillis = 10_000) { r.backs == 1 }
+        pollUntil { r.pve.lastCall("DELETE", "/storage/local") != null }
+        pollUntil { r.backs == 1 }
     }
 
     @Test
@@ -195,7 +195,7 @@ class StorageScreensTest {
         onNodeWithTag("prune-go").performClick()
         onNodeWithTag("confirm-ok").performClick()
 
-        waitUntil(timeoutMillis = 10_000) { r.pve.lastCall("DELETE", "/nodes/pve/storage/local/prunebackups") != null }
+        pollUntil { r.pve.lastCall("DELETE", "/nodes/pve/storage/local/prunebackups") != null }
         assertEquals(mapOf("prune-backups" to "keep-last=1"), r.pve.lastCall("DELETE", "/nodes/pve/storage/local/prunebackups")!!.params)
     }
 
@@ -208,12 +208,12 @@ class StorageScreensTest {
         onNodeWithTag("storage-field-path").performTextInput("/mnt/usb")
         onNodeWithTag("storage-save").performClick()
 
-        waitUntil(timeoutMillis = 10_000) { r.pve.lastCall("POST", "/storage") != null }
+        pollUntil { r.pve.lastCall("POST", "/storage") != null }
         assertEquals(
             mapOf("storage" to "usb", "type" to "dir", "content" to "iso,vztmpl,backup", "path" to "/mnt/usb"),
             r.pve.lastCall("POST", "/storage")!!.params,
         )
-        waitUntil(timeoutMillis = 10_000) { r.backs == 1 }
+        pollUntil { r.backs == 1 }
     }
 
     @Test
@@ -224,7 +224,7 @@ class StorageScreensTest {
         waitTag("storage-save")
         onNodeWithTag("storage-enabled").performClick()
         onNodeWithTag("storage-save").performClick()
-        waitUntil(timeoutMillis = 10_000) { r.pve.lastCall("PUT", "/storage/local") != null }
+        pollUntil { r.pve.lastCall("PUT", "/storage/local") != null }
         assertEquals(mapOf("disable" to "1"), r.pve.lastCall("PUT", "/storage/local")!!.params)
         assertNotNull(r.pve.lastCall("PUT", "/storage/local"))
     }

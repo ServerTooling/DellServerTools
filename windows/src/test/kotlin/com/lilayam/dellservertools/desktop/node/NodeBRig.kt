@@ -35,13 +35,27 @@ class NodeBRig : AutoCloseable {
     }
 }
 
+/**
+ * Polls [check] in real time until it holds, letting the UI settle between tries. ComposeUiTest.waitUntil's own
+ * timeout runs on the test clock, so a condition that never holds would hang the test instead of failing it.
+ */
+@OptIn(ExperimentalTestApi::class)
+fun ComposeUiTest.pollUntil(what: String = "condition", timeoutMs: Long = 10_000, check: () -> Boolean) {
+    val end = System.currentTimeMillis() + timeoutMs
+    while (!runCatching(check).getOrDefault(false)) {
+        if (System.currentTimeMillis() > end) throw AssertionError("Timed out waiting for $what")
+        Thread.sleep(20)
+        waitForIdle()
+    }
+}
+
 @OptIn(ExperimentalTestApi::class)
 fun ComposeUiTest.waitTag(tag: String, timeoutMs: Long = 10_000) =
-    waitUntil(timeoutMillis = timeoutMs) { onAllNodes(hasTestTag(tag)).fetchSemanticsNodes().isNotEmpty() }
+    pollUntil("tag $tag", timeoutMs) { onAllNodes(hasTestTag(tag)).fetchSemanticsNodes().isNotEmpty() }
 
 @OptIn(ExperimentalTestApi::class)
 fun ComposeUiTest.waitText(text: String, substring: Boolean = false, timeoutMs: Long = 10_000) =
-    waitUntil(timeoutMillis = timeoutMs) { onAllNodes(androidx.compose.ui.test.hasText(text, substring = substring)).fetchSemanticsNodes().isNotEmpty() }
+    pollUntil("text $text", timeoutMs) { onAllNodes(androidx.compose.ui.test.hasText(text, substring = substring)).fetchSemanticsNodes().isNotEmpty() }
 
 /** Scrolls the screen's lazy list to the node tagged [tag]. */
 @OptIn(ExperimentalTestApi::class)
