@@ -147,6 +147,33 @@ class ChatTimelineTest {
     }
 
     @Test
+    fun `a finished compaction is one muted line between turns and leaves the turn count alone`() {
+        val events = listOf(user("a1b2c3d4", "hello"), said("Hi."), end(),
+            ClaudeChatJson.event(org.json.JSONObject(
+                """{"seq": ${++seq}, "t": 1, "type": "compact", "state": "running", "before": 181400}""")),
+            ClaudeChatJson.event(org.json.JSONObject(
+                """{"seq": ${++seq}, "t": 2, "type": "compact", "state": "done", "before": 181400, "after": 21600}""")),
+            user("b2c3d4e5", "and now?"), said("Still here."), end())
+        val v = ChatTimeline.build(events, null, emptyList())
+        val lines = v.items.filterIsInstance<ChatItem.Compacted>()
+        assertEquals(listOf("Summarized to stay fast (181k → 22k)"), lines.map { it.text })
+        assertEquals(ChatItem.Reply::class, v.items[v.items.indexOf(lines[0]) - 1]::class)
+        assertFalse(v.busy)
+        // A failed one shows nothing; without numbers the line still reads.
+        val failed = ClaudeChatJson.event(org.json.JSONObject(
+            """{"seq": ${++seq}, "t": 3, "type": "compact", "state": "failed", "before": 70000, "error": "no"}"""))
+        assertTrue(ChatTimeline.build(listOf(failed), null, emptyList()).items.isEmpty())
+        assertEquals("Summarized to stay fast", ChatItem.Compacted("c1", 0, 0).text)
+        assertEquals("Summarized to stay fast (65k → 900)", ChatItem.Compacted("c1", 65_000, 900).text)
+    }
+
+    @Test
+    fun `compact events survive the phone's cache`() {
+        val e = ChatEvent.Compacted(7, 1.5, "done", 180_000, 22_000)
+        assertEquals(e, ClaudeChatJson.event(ClaudeChatJson.toJson(e)))
+    }
+
+    @Test
     fun `woke is read from the turn_end event`() {
         val e = ClaudeChatJson.event(org.json.JSONObject(
             """{"seq": 3, "t": 1, "type": "turn_end", "ok": true, "interrupted": false, "woke": true}"""))

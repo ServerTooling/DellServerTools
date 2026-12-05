@@ -138,6 +138,13 @@ sealed interface ChatEvent {
 
     data class Status(override val seq: Long, override val time: Double, val state: String) : ChatEvent
 
+    /**
+     * The agent compacted the conversation to keep turns fast (feature `auto_compact`): [state] is `running`, `done`
+     * or `failed`; [before]/[after] in tokens (0 when not given). It answers no message and has no [TurnEnd].
+     */
+    data class Compacted(override val seq: Long, override val time: Double, val state: String, val before: Long,
+                         val after: Long) : ChatEvent
+
     /** The permission mode changed: [requested] when Claude is in another mode than asked (Auto not available). */
     data class ModeChanged(override val seq: Long, override val time: Double, val mode: String, val requested: String?) :
         ChatEvent
@@ -221,6 +228,7 @@ object ClaudeChatJson {
             "turn_end" -> ChatEvent.TurnEnd(seq, t, o.optBoolean("ok"), o.optBoolean("interrupted"),
                 if (o.isNull("error")) null else o.optString("error").takeIf { it.isNotEmpty() }, o.optBoolean("woke"))
             "status" -> ChatEvent.Status(seq, t, o.optString("state"))
+            "compact" -> ChatEvent.Compacted(seq, t, o.optString("state"), o.optLong("before"), o.optLong("after"))
             "mode" -> ChatEvent.ModeChanged(seq, t, o.optString("mode"),
                 if (o.isNull("requested")) null else o.optString("requested").takeIf { it.isNotEmpty() })
             else -> ChatEvent.Unknown(seq, t, type)
@@ -263,6 +271,8 @@ object ClaudeChatJson {
             is ChatEvent.TurnEnd -> o.put("type", "turn_end").put("ok", e.ok).put("interrupted", e.interrupted)
                 .put("error", e.error ?: JSONObject.NULL)
             is ChatEvent.Status -> o.put("type", "status").put("state", e.state)
+            is ChatEvent.Compacted -> o.put("type", "compact").put("state", e.state).put("before", e.before)
+                .put("after", e.after)
             is ChatEvent.ModeChanged -> o.put("type", "mode").put("mode", e.mode).put("requested", e.requested ?: JSONObject.NULL)
             is ChatEvent.Unknown -> o.put("type", e.type)
         }

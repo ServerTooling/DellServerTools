@@ -215,7 +215,7 @@ def agent_info(user=None):
     return {"agentVersion": agent_update.installed_version(), "apiVersion": API_VERSION,
             "hostname": socket.gethostname(), "defaults": claude_defaults(), "user": user,
             "features": ["chat", "permission_mode", "sessions", "move_to_remote_control", "rename_session",
-                         "reactions"],
+                         "reactions", "auto_compact"],
             "capabilities": chat_runner.capabilities()}
 
 

@@ -751,6 +751,156 @@ class ChatTest(unittest.TestCase):
         evs = self.events_until(cid, lambda e: any(x["type"] == "turn_end" and x.get("woke") for x in e), timeout=30)
         self.assertNotIn("asleep", [e.get("state") for e in evs])
 
+    # ------------------------------------------------------------------ compaction
+
+    def compacting_chat(self, **env):
+        """A chat whose runner compacts past 5000 tokens at once when idle; the fake's conversation starts at 6000,
+        so the first turn takes it over the threshold."""
+        cid = self.start()
+        d = chat.chat_dir(cid)
+        chat.stop_runner(d)
+        self.log_mark = len(fake_log())  # the fake's log is shared by all tests
+        chat.ensure_runner(d, {**server.ENV, "CHAT_COMPACT_TOKENS": "5000", "CHAT_COMPACT_IDLE_SECONDS": "0",
+                               "FAKE_CLAUDE_BASE_TOKENS": "6000", **env})
+        return cid
+
+    @staticmethod
+    def compacted(evs):
+        return any(e["type"] == "compact" and e["state"] in ("done", "failed") for e in evs)
+
+    def compact_prompts(self):
+        return [m["data"] for m in fake_log()[self.log_mark:] if m["kind"] == "stdin" and m["data"].get("type") == "user"
+                and m["data"]["message"]["content"][0]["text"].startswith("/compact")]
+
+    def test_a_long_chat_is_compacted_when_idle_and_turns_stay_in_step(self):
+        cid = self.compacting_chat()
+        self.send(cid, "hello")
+        evs = self.events_until(cid, self.compacted)
+        compact = [e for e in evs if e["type"] == "compact"]
+        # running: what the last turn read; done: Claude Code's own count, which includes that turn's reply.
+        self.assertEqual([{"state": "running", "before": 6000}, {"state": "done", "before": 7000, "after": 1200}],
+                         [{k: v for k, v in e.items() if k not in ("seq", "t", "type")} for e in compact])
+        end = next(e for e in evs if e["type"] == "turn_end")
+        self.assertLess(end["seq"], compact[0]["seq"])
+        # The compaction answers no message: no turn_end of its own, and nothing it printed shows as a reply.
+        self.assertEqual(1, sum(1 for e in evs if e["type"] == "turn_end"))
+        self.assertEqual(["You said: hello"], [e["text"] for e in evs if e["type"] == "assistant"])
+        # Sent as a slash command on its own: a mode line in front would make it an ordinary message.
+        prompt = self.compact_prompts()[-1]["message"]["content"][0]["text"]
+        self.assertTrue(prompt.startswith("/compact Keep the decisions made, open branches and PRs"), prompt)
+        # The next message gets its own reply and turn_end. The summary keeps the conversation above this low
+        # threshold, but it must grow first: no compaction after every turn.
+        self.send(cid, "still there?")
+        more = self.events_until(cid, self.ended(), after=evs[-1]["seq"])
+        self.assertIn("You said: still there?", [e.get("text") for e in more])
+        time.sleep(1)
+        code, body = self.get(f"/api/v1/chat/events?chat={cid}&after={evs[-1]['seq']}")
+        self.assertNotIn("compact", [e["type"] for e in body["events"]])
+        self.assertEqual(1, len(self.compact_prompts()))
+
+    def test_a_message_sent_while_compacting_waits_and_gets_its_own_turn(self):
+        cid = self.compacting_chat(FAKE_CLAUDE_COMPACT_SECONDS="2")
+        self.send(cid, "hello")
+        evs = self.events_until(cid, lambda e: any(x["type"] == "compact" for x in e))
+        code, body = self.get(f"/api/v1/chats?folder=myproject")
+        self.assertTrue(next(c for c in body["chats"] if c["id"] == cid)["busy"])
+        self.send(cid, "meanwhile")
+        evs += self.events_until(cid, self.ended(), after=evs[-1]["seq"])
+        done = next(e for e in evs if e["type"] == "compact" and e["state"] == "done")
+        reply = next(e for e in evs if e.get("text") == "You said: meanwhile")
+        self.assertLess(done["seq"], reply["seq"])
+        self.assertEqual(2, sum(1 for e in evs if e["type"] == "turn_end"))
+
+    def test_no_compaction_while_a_permission_question_is_open(self):
+        cid = self.compacting_chat()
+        self.send(cid, "hello")
+        evs = self.events_until(cid, self.compacted)
+        # Past the threshold again (the floor is measured by the next turn, then it has to grow by 2500).
+        for text in ("one", "two", "three"):
+            self.send(cid, text)
+            evs += self.events_until(cid, self.ended(), after=evs[-1]["seq"])
+        self.send(cid, "permission please")
+        evs += self.events_until(cid, lambda e: any(x["type"] == "permission" for x in e), after=evs[-1]["seq"])
+        ask = evs[-1]
+        time.sleep(1)
+        self.assertEqual(1, len(self.compact_prompts()))
+        self.post("/api/v1/chat/permission", {"chat": cid, "id": ask["id"], "allow": True})
+        evs = self.events_until(cid, self.compacted, after=ask["seq"])
+        end = next(e for e in evs if e["type"] == "turn_end")
+        self.assertLess(end["seq"], next(e for e in evs if e["type"] == "compact")["seq"])
+        self.assertEqual(2, len(self.compact_prompts()))
+
+    def test_no_compaction_while_background_work_runs(self):
+        cid = self.compacting_chat(FAKE_CLAUDE_BG_SECONDS="2")
+        self.send(cid, "background: run the tests")
+        evs = self.events_until(cid, self.compacted, timeout=30)
+        woke = next(e for e in evs if e["type"] == "turn_end" and e.get("woke"))
+        idle = next(e for e in evs if e["type"] == "background" and e["count"] == 0)
+        first = next(e for e in evs if e["type"] == "compact")
+        self.assertLess(idle["seq"], first["seq"])
+        self.assertLess(woke["seq"], first["seq"])
+
+    def test_compaction_waits_for_the_chat_to_be_quiet(self):
+        cid = self.compacting_chat(CHAT_COMPACT_IDLE_SECONDS="2")
+        self.send(cid, "hello")
+        evs = self.events_until(cid, self.ended())
+        self.send(cid, "and another")  # within the quiet time: the compaction waits for this turn
+        evs += self.events_until(cid, self.compacted, after=evs[-1]["seq"])
+        ends = [e for e in evs if e["type"] == "turn_end"]
+        self.assertEqual(2, len(ends))
+        running = next(e for e in evs if e["type"] == "compact")
+        self.assertLess(ends[1]["seq"], running["seq"])
+        self.assertGreaterEqual(running["t"] - ends[1]["t"], 1.5)
+
+    def test_threshold_zero_never_compacts(self):
+        cid = self.compacting_chat(CHAT_COMPACT_TOKENS="0")
+        self.send(cid, "hello")
+        evs = self.events_until(cid, self.ended())
+        self.send(cid, "again")
+        evs += self.events_until(cid, self.ended(), after=evs[-1]["seq"])
+        time.sleep(1)
+        code, body = self.get(f"/api/v1/chat/events?chat={cid}&after=0")
+        self.assertNotIn("compact", [e["type"] for e in body["events"]])
+        self.assertEqual([], self.compact_prompts())
+
+    def test_a_failed_compaction_is_logged_and_not_retried_at_once(self):
+        cid = self.compacting_chat(FAKE_CLAUDE_COMPACT_FAIL="1")
+        self.send(cid, "hello")
+        evs = self.events_until(cid, self.compacted)
+        failed = evs[-1]
+        self.assertEqual(("compact", "failed", 6000), (failed["type"], failed["state"], failed["before"]))
+        self.assertIn("Not enough messages", failed["error"])
+        self.assertEqual(1, sum(1 for e in evs if e["type"] == "turn_end"))
+        self.send(cid, "still there?")
+        more = self.events_until(cid, self.ended(), after=failed["seq"])
+        self.assertIn("You said: still there?", [e.get("text") for e in more])
+        time.sleep(1)
+        self.assertEqual(1, len(self.compact_prompts()))
+
+    def test_history_from_claudes_record_leaves_out_compaction_summaries(self):
+        import chat_runner
+        f = TMP / "compacted.jsonl"
+        f.write_text("\n".join(json.dumps(e) for e in [
+            {"type": "user", "uuid": "u1", "message": {"role": "user", "content": "first question"}},
+            {"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": "answer"}]}},
+            {"type": "system", "subtype": "compact_boundary"},
+            {"type": "user", "isCompactSummary": True, "isVisibleInTranscriptOnly": True,
+             "message": {"role": "user", "content": "This session is being continued from a previous conversation."}},
+            {"type": "user", "message": {"role": "user", "content": "<command-name>/compact</command-name>"}},
+            {"type": "user", "uuid": "u2", "message": {"role": "user", "content": "next question"}},
+        ]))
+        users = [e["text"] for e in chat_runner.transcript_history(f) if e["type"] == "user"]
+        self.assertEqual(["first question", "next question"], users)
+
+    def test_usage_is_the_last_api_call_not_the_turns_sum(self):
+        import chat_runner
+        usage = {"input_tokens": 6, "cache_read_input_tokens": 64918, "cache_creation_input_tokens": 19470,
+                 "iterations": [{"input_tokens": 2, "cache_read_input_tokens": 27582,
+                                 "cache_creation_input_tokens": 6496}]}
+        self.assertEqual(34080, chat_runner.result_context(usage))
+        self.assertEqual(0, chat_runner.result_context({"input_tokens": 5}))
+        self.assertEqual(0, chat_runner.context_tokens(None))
+
     # ------------------------------------------------------------------ files
 
     def upload(self, cid, data, name, chunk=40):
@@ -983,6 +1133,7 @@ class ChatTest(unittest.TestCase):
         self.assertIn("chat", body["features"])
         self.assertIn("sessions", body["features"])
         self.assertIn("rename_session", body["features"])
+        self.assertIn("auto_compact", body["features"])
         self.assertEqual({"ffmpeg", "whisper"}, set(body["capabilities"]))
 
 

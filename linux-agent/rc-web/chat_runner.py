@@ -11,7 +11,10 @@ agent restarts or updates. The runner:
       stop   ping
     and, from chat_mcp.py (the MCP server Claude starts): ask {tool, input}, share {path, caption};
   * starts Claude when a message arrives and resumes the same conversation (--resume) after Claude or the runner
-    exited; exits by itself after CHAT_IDLE_SECONDS without work.
+    exited; exits by itself after CHAT_IDLE_SECONDS without work;
+  * compacts the conversation (Claude Code's /compact) once it is past CHAT_COMPACT_TOKENS and the chat is idle:
+    every turn re-reads the whole conversation, so a long chat gets slow to answer well before Claude Code would
+    compact by itself (near the full context window).
 
 Nothing from a request reaches a shell: Claude gets the message on stdin as JSON, and every process is started
 with an argv list. The chat's permission mode is one of PERMISSION_MODES, chosen per chat in the app like the Claude
@@ -45,6 +48,16 @@ MAX_INLINE_IMAGE = 3_750_000          # the API's per-image limit, before base64
 INLINE_IMAGE_TYPES = {"image/png", "image/jpeg", "image/gif", "image/webp"}
 PARTIAL_EVERY = 0.15
 PREPROCESS_TIMEOUT = 600
+
+# Compact once the conversation Claude reads each turn is past this many tokens (0: never), after the chat has been
+# quiet for COMPACT_IDLE_SECONDS, so a quick follow-up doesn't wait behind the summary. After a compaction (or a
+# failed one) it must grow by half the threshold again first: the summary plus Claude's system prompt and tools can
+# stay above a low threshold, which would otherwise compact after every turn.
+COMPACT_TOKENS = int(os.environ.get("CHAT_COMPACT_TOKENS", "60000"))
+COMPACT_IDLE_SECONDS = float(os.environ.get("CHAT_COMPACT_IDLE_SECONDS", "15"))
+# Sent as a user message on its own (no mode line): Claude Code runs slash commands given over stream-json.
+COMPACT_PROMPT = ("/compact Keep the decisions made, open branches and PRs and their state, the user's rules and "
+                  "preferences, background work still running or queued, and what we were about to do next.")
 
 # The modes a chat can be in, as the Claude app offers them: Manual (ask before changes), Accept edits, Plan, Auto
 # (Claude decides). Never bypassPermissions or dontAsk: those skip the checks altogether.
@@ -172,7 +185,7 @@ def transcript_history(path, after=None):
         except ValueError:
             continue
         if isinstance(e, dict) and e.get("type") in ("user", "assistant") and not e.get("isSidechain") \
-                and not e.get("isMeta") and isinstance(e.get("message"), dict):
+                and not e.get("isMeta") and not e.get("isCompactSummary") and isinstance(e.get("message"), dict):
             entries.append(e)
             content = e["message"].get("content")
             for b in content if isinstance(content, list) else ():
@@ -326,6 +339,12 @@ class Runner:
         self.partial = {"text": "", "n": 0, "written": 0.0}
         self.mode_requests = {}     # control request id -> the mode asked of a running Claude
         self.restart_for_mode = False
+        self.context = 0            # tokens Claude read in the last turn's last API call (the conversation's size)
+        self.turn_context = 0       # ... of the last main-thread API call so far in this turn
+        self.compacting = None      # while a compaction runs: {"before": tokens, "boundary": compact_metadata}
+        self.compact_floor = 0      # context right after the last compaction (or failed try): it must grow first
+        self.measure_floor = False  # the next turn's context is that floor
+        self.compact_timer = None
 
     def load_history(self):
         """A chat on a conversation that began elsewhere shows it from the start, and one that comes back from Remote
@@ -436,6 +455,11 @@ class Runner:
         if t == "control_response":
             self.on_control_response(msg.get("response") or {})
             return
+        if t == "system" and msg.get("subtype") == "compact_boundary":
+            with self.lock:
+                if self.compacting is not None:
+                    self.compacting["boundary"] = msg.get("compact_metadata") or {}
+            return
         if msg.get("parent_tool_use_id"):
             return  # a subagent's own messages: its Task tool line already shows it
         if t == "stream_event":
@@ -446,6 +470,9 @@ class Runner:
                 self.set_partial(self.partial["text"] + ev["delta"].get("text", ""))
             return
         if t == "assistant":
+            used = context_tokens((msg.get("message") or {}).get("usage"))
+            if used:
+                self.turn_context = used
             for block in (msg.get("message") or {}).get("content") or []:
                 if block.get("type") == "text" and block.get("text", "").strip():
                     self.clear_partial()
@@ -469,6 +496,21 @@ class Runner:
             # A turn Claude started by itself when a background task finished: it answers no message of ours.
             woke = (msg.get("origin") or {}).get("kind") == "task-notification"
             with self.lock:
+                # Claude handles its input in order, so the first result after /compact is the compaction's.
+                compacted = self.compacting if not woke else None
+                if compacted is not None:
+                    self.compacting = None
+                    self.last_activity = time.time()
+            if compacted is not None:
+                self.on_compacted(compacted, msg)
+                return
+            used = result_context(msg.get("usage")) or self.turn_context
+            with self.lock:
+                self.turn_context = 0
+                if used:
+                    self.context = used
+                    if self.measure_floor:
+                        self.compact_floor, self.measure_floor = used, False
                 interrupted = self.interrupted and not woke
                 if not woke:
                     self.pending = max(0, self.pending - 1)
@@ -483,6 +525,66 @@ class Runner:
                 fields["error"] = str(msg.get("result") or msg.get("subtype") or "error")[:500]
             self.log.append("turn_end", **fields)
             self.restart_if_idle()
+            self.schedule_compact()
+
+    # ------------------------------------------------------------------ compaction
+
+    def compact_due(self):
+        """Past the threshold, grown since the last compaction, and nothing going on that a compaction would hold
+        up or (by restarting Claude, should it come to that) kill. Call with self.lock held."""
+        return (COMPACT_TOKENS > 0 and self.context > COMPACT_TOKENS
+                and self.context - self.compact_floor >= COMPACT_TOKENS // 2
+                and self.compacting is None and not self.stopping and not self.restart_for_mode
+                and self.pending == 0 and not self.queue and not self.asks and not self.background
+                and bool(self.proc and self.proc.poll() is None))
+
+    def schedule_compact(self):
+        with self.lock:
+            if not self.compact_due():
+                return
+            if self.compact_timer:
+                self.compact_timer.cancel()
+            self.compact_timer = threading.Timer(COMPACT_IDLE_SECONDS, self.maybe_compact)
+            self.compact_timer.daemon = True
+            self.compact_timer.start()
+
+    def maybe_compact(self):
+        with self.lock:
+            # Anything since the timer was set (a message, a reaction, a permission answer) puts it off.
+            if not self.compact_due() or time.time() - self.last_activity < COMPACT_IDLE_SECONDS - 0.05:
+                return
+            before = self.context
+            self.compacting = {"before": before, "boundary": None}
+            self.last_activity = time.time()
+        self.log.append("compact", state="running", before=before)
+        if not self.write_claude({"type": "user", "session_id": "", "parent_tool_use_id": None,
+                                  "message": {"role": "user", "content": [{"type": "text", "text": COMPACT_PROMPT}]}}):
+            with self.lock:
+                failed, self.compacting = self.compacting, None
+            if failed is not None:
+                self.compact_failed(failed, "Couldn't reach Claude.")
+
+    def on_compacted(self, compacted, msg):
+        """The compaction's own result: it answers no message, so no turn_end (the app's turn tracking and speak
+        mode never see it); only a `compact` event. Claude Code reports a compaction that worked with a
+        compact_boundary (tokens before and after) ahead of its result."""
+        meta = compacted.get("boundary")
+        ok = meta is not None and not msg.get("is_error")
+        if not ok:
+            self.compact_failed(compacted, str(msg.get("result") or msg.get("subtype") or "no summary")[:300])
+        else:
+            before = _int(meta.get("pre_tokens")) or compacted["before"]
+            after = _int(meta.get("post_tokens"))
+            with self.lock:
+                self.context = after or 0
+                self.compact_floor, self.measure_floor = 0, True
+            self.log.append("compact", state="done", before=before, after=after)
+        self.restart_if_idle()
+
+    def compact_failed(self, compacted, error):
+        with self.lock:
+            self.compact_floor, self.measure_floor = self.context, False  # retry only after it grows again
+        self.log.append("compact", state="failed", before=compacted["before"], error=error)
 
     def on_control_response(self, r):
         with self.lock:
@@ -506,7 +608,7 @@ class Runner:
 
     def restart_if_idle(self):
         with self.lock:
-            if not self.restart_for_mode or self.pending or self.asks or self.background:
+            if not self.restart_for_mode or self.pending or self.asks or self.background or self.compacting:
                 return
             self.restart_for_mode = False
             proc = self.proc
@@ -540,7 +642,11 @@ class Runner:
             self.pending = 0
             self.interrupted = False
             self.last_activity = time.time()
+            compacting, self.compacting = self.compacting, None
+            self.turn_context = 0
         self.deny_all("Claude stopped.")
+        if compacting is not None:
+            self.compact_failed(compacting, "Claude stopped.")
         if pending:
             if interrupted:
                 self.log.append("turn_end", ok=False, interrupted=True)
@@ -769,7 +875,8 @@ class Runner:
         op = req.get("op")
         if op == "ping":
             with self.lock:
-                return {"ok": True, "busy": self.pending > 0, "claude": bool(self.proc and self.proc.poll() is None),
+                return {"ok": True, "busy": self.pending > 0 or self.compacting is not None,
+                        "claude": bool(self.proc and self.proc.poll() is None),
                         "asks": len(self.asks), "pid": os.getpid()}
         if op == "send":
             return self.send(req)
@@ -810,7 +917,7 @@ class Runner:
             with self.lock:
                 # Background work would die with Claude, and its result with it.
                 idle = (self.pending == 0 and not self.asks and not self.queue and not self.background
-                        and time.time() - self.last_activity > IDLE_SECONDS)
+                        and self.compacting is None and time.time() - self.last_activity > IDLE_SECONDS)
             if idle:
                 self.stop("asleep")
 
@@ -829,6 +936,28 @@ class Runner:
         while True:
             conn, _ = srv.accept()
             threading.Thread(target=self.handle, args=(conn,), daemon=True).start()
+
+
+def _int(v):
+    return v if isinstance(v, int) and not isinstance(v, bool) and v > 0 else 0
+
+
+def context_tokens(usage):
+    """What one API call read: new input plus cached (read or written). That is the whole conversation Claude was
+    given, which is what makes a turn slow to start."""
+    if not isinstance(usage, dict):
+        return 0
+    return sum(_int(usage.get(k)) for k in ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"))
+
+
+def result_context(usage):
+    """The conversation's size from a turn's `result`: its usage adds up every API call of the turn (a turn with
+    tool calls reads the conversation several times), so take the last call's, which Claude Code lists last in
+    `iterations`. Without it, 0: the caller falls back to the turn's last assistant message."""
+    its = usage.get("iterations") if isinstance(usage, dict) else None
+    if isinstance(its, list) and its and isinstance(its[-1], dict):
+        return context_tokens(its[-1])
+    return 0
 
 
 def terminate(proc):
