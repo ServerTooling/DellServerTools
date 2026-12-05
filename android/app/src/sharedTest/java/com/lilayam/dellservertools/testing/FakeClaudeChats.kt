@@ -337,6 +337,14 @@ class FakeClaudeChats {
     @Synchronized
     fun typing(chatId: String, text: String) = setPartial(chat(chatId), text)
 
+    /** A slow turn finishes with [reply]. */
+    @Synchronized
+    fun finishSlow(chatId: String, reply: String) {
+        val c = chat(chatId)
+        c.slow = false
+        finish(c, reply)
+    }
+
     @Synchronized
     fun answer(chatId: String, id: String, allow: Boolean) {
         val c = chat(chatId)

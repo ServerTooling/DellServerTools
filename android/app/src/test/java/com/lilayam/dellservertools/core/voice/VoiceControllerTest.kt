@@ -1,8 +1,10 @@
 package com.lilayam.dellservertools.core.voice
 
 import com.lilayam.dellservertools.core.claude.ChatEvent
+import com.lilayam.dellservertools.core.claude.ChatPartial
 import com.lilayam.dellservertools.testing.ScriptedSpeech
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
@@ -49,6 +51,17 @@ class VoiceControllerTest {
         ChatEvent.TurnEnd(++seq, 0.0, ok, interrupted, error)
 
     private fun state() = voice.state.value
+    private var partialN = 0
+    private fun typing(text: String?) = voice.onPartial(text?.let { ChatPartial(++partialN, it) })
+    private fun woke() = ChatEvent.TurnEnd(++seq, 0.0, true, false, null, woke = true)
+
+    /** Hold to talk: [words] went to Claude as msg1 and the agent logged it. */
+    private fun asked(words: String = "run the tests") {
+        voice.input(VoiceInput.MicPressed)
+        speech.input.say(words)
+        voice.input(VoiceInput.MicReleased)
+        voice.onEvents(listOf(user("msg${chat.sent.size}")))
+    }
 
     @Test
     fun `the words heard go to Claude exactly, as a voice message`() {
@@ -312,6 +325,159 @@ class VoiceControllerTest {
         assertEquals(listOf("The tests pass."), speech.output.spoken)
         speech.output.finish()
         assertEquals(VoicePhase.THINKING, state().phase)  // still waiting for the docs answer
+        voice.onEvents(listOf(assistant("<spoken>Docs done.</spoken>"), end()))
+        assertEquals(listOf("The tests pass.", "Docs done."), speech.output.spoken)
+    }
+
+    // ---------------------------------------------------------------- speaking early
+
+    @Test
+    fun `the spoken part is said the moment its closing tag streams in, while the details still come`() {
+        asked()
+        typing("<spoken>The tests")
+        typing("<spoken>The tests pass, all")
+        assertTrue(speech.output.spoken.isEmpty(), "said before the spoken part was complete")
+        typing("<spoken>The tests pass, all twelve.</spoken> Details: ")
+        assertEquals(listOf("The tests pass, all twelve."), speech.output.spoken)
+        assertEquals(VoicePhase.SPEAKING, state().phase)
+        typing("<spoken>The tests pass, all twelve.</spoken> Details: unit 8, integration 4.")
+        speech.output.finish()
+        assertEquals(VoicePhase.THINKING, state().phase)  // the turn is still running
+        voice.onEvents(listOf(assistant("<spoken>The tests pass, all twelve.</spoken> Details: unit 8, integration 4."), end()))
+        typing(null)
+        assertEquals(listOf("The tests pass, all twelve."), speech.output.spoken, "said twice")
+        assertEquals(VoicePhase.IDLE, state().phase)
+        assertEquals(0, state().awaiting)
+    }
+
+    @Test
+    fun `a finished block with the spoken part is said before the tools after it run`() {
+        asked()
+        voice.onEvents(listOf(assistant("<spoken>I'll run them now.</spoken> Starting with the unit tests."),
+            ChatEvent.Tool(++seq, 0.0, "t1", "Bash", "Bash: npm test")))
+        assertEquals(listOf("I'll run them now."), speech.output.spoken)
+        speech.output.finish()
+        voice.onEvents(listOf(assistant("All 12 pass."), end()))
+        assertEquals(listOf("I'll run them now."), speech.output.spoken)
+    }
+
+    @Test
+    fun `a final spoken part that reads differently from the early one is not said again`() {
+        asked()
+        typing("<spoken>Done.</spoken> More")
+        speech.output.finish()
+        voice.onEvents(listOf(assistant("<spoken>Done, with one warning.</spoken> More"), end()))
+        assertEquals(listOf("Done."), speech.output.spoken)
+    }
+
+    @Test
+    fun `a reply with no spoken tag is still said at the turn's end`() {
+        asked()
+        typing("I updated two files. See main.kt")
+        assertTrue(speech.output.spoken.isEmpty())
+        voice.onEvents(listOf(assistant("I updated two files. See main.kt and the docs."), end()))
+        assertEquals(listOf("I updated two files. See main.kt and the docs."), speech.output.spoken)
+    }
+
+    @Test
+    fun `a spoken part that completes while the user talks waits for them`() {
+        asked()
+        voice.input(VoiceInput.MicPressed)  // adding something while Claude works
+        typing("<spoken>Here it is.</spoken> det")
+        assertTrue(speech.output.spoken.isEmpty(), "spoke over the user")
+        assertFalse(speech.log.contains("cancel"), "cut the user off")
+        speech.input.say("and the docs too")
+        voice.input(VoiceInput.MicReleased)
+        assertEquals(listOf("Here it is."), speech.output.spoken)
+        speech.output.finish()
+        voice.onEvents(listOf(user("msg2"), assistant("<spoken>Here it is.</spoken> details"), end()))
+        assertEquals(listOf("Here it is."), speech.output.spoken)  // the first turn's end says nothing more
+        typing("<spoken>Docs too.</spoken>")
+        assertEquals(listOf("Here it is.", "Docs too."), speech.output.spoken)
+    }
+
+    @Test
+    fun `stop after an early reply silences it and nothing more is said`() {
+        asked()
+        typing("<spoken>Working on it now.</spoken> det")
+        assertTrue(speech.output.speaking)
+        voice.input(VoiceInput.StopWork)
+        assertFalse(speech.output.speaking)
+        assertEquals(1, chat.interrupts)
+        voice.onEvents(listOf(end(ok = false, interrupted = true)))
+        typing(null)
+        assertEquals(listOf("Working on it now."), speech.output.spoken)
+        assertEquals(VoicePhase.IDLE, state().phase)
+        assertEquals(0, state().awaiting)
+        assertFalse(state().earlySaid)
+    }
+
+    @Test
+    fun `no still-working lines after the reply was said early, and a failed end stays quiet`() {
+        val timers = mutableListOf<() -> Unit>()
+        voice = VoiceController(speech.input, speech.output, chat, timer = { _, block -> timers += block })
+        asked()
+        val before = timers.size
+        typing("<spoken>Found it.</spoken> det")
+        speech.output.finish()
+        assertEquals(VoicePhase.THINKING, state().phase)
+        timers.forEach { it() }
+        assertEquals(before, timers.size, "a still-working timer was set after the reply")
+        assertEquals(listOf(VoiceStateMachine.SAY_HEARD), speech.output.statuses)
+        voice.onEvents(listOf(end(ok = false, error = "boom")))
+        assertEquals(listOf("Found it."), speech.output.spoken)
+    }
+
+    @Test
+    fun `a woke turn is said early too, and not again at its end`() {
+        asked("run the tests")
+        voice.onEvents(listOf(assistant("<spoken>Started in the background.</spoken>"), end()))
+        speech.output.finish()
+        typing("<spoken>The tests finished: all pass.</spoken> det")
+        assertEquals("The tests finished: all pass.", speech.output.spoken.last())
+        speech.output.finish()
+        voice.onEvents(listOf(assistant("<spoken>The tests finished: all pass.</spoken> det"), woke()))
+        typing(null)
+        assertEquals(listOf("Started in the background.", "The tests finished: all pass."), speech.output.spoken)
+        assertEquals(VoicePhase.IDLE, state().phase)
+    }
+
+    @Test
+    fun `a message sent while a woke turn streams never takes that turn's words as its reply`() {
+        asked("start the tests")
+        voice.onEvents(listOf(assistant("<spoken>Started.</spoken>"), end()))
+        speech.output.finish()
+        typing("The tests")  // Claude reports by itself...
+        voice.input(VoiceInput.MicPressed)
+        speech.input.say("and the docs?")
+        voice.input(VoiceInput.MicReleased)
+        voice.onEvents(listOf(user("msg2")))  // ...when this message comes in
+        typing("<spoken>The tests pass.</spoken>")
+        assertEquals(listOf("Started."), speech.output.spoken, "the woke turn's words taken as the reply")
+        voice.onEvents(listOf(assistant("<spoken>The tests pass.</spoken>"), woke()))
+        typing(null)
+        assertEquals(listOf("Started.", "The tests pass."), speech.output.spoken)
+        speech.output.finish()
+        assertEquals(VoicePhase.THINKING, state().phase)  // still waiting for the docs answer
+        typing("<spoken>Docs done.</spoken> det")
+        assertEquals(listOf("Started.", "The tests pass.", "Docs done."), speech.output.spoken)
+        speech.output.finish()
+        voice.onEvents(listOf(assistant("<spoken>Docs done.</spoken> det"), end()))
+        assertEquals(3, speech.output.spoken.size)
+        assertEquals(VoicePhase.IDLE, state().phase)
+    }
+
+    @Test
+    fun `words said early that turn out to be a woke turn's leave the waiting reply to come`() {
+        asked("and the docs?")
+        // The woke turn had started, unseen, just before the message: its words came in as if they were the reply.
+        typing("<spoken>The tests pass.</spoken>")
+        speech.output.finish()
+        voice.onEvents(listOf(assistant("<spoken>The tests pass.</spoken>"), woke()))
+        typing(null)
+        assertEquals(listOf("The tests pass."), speech.output.spoken)
+        assertEquals(VoicePhase.THINKING, state().phase)
+        assertEquals(1, state().awaiting)
         voice.onEvents(listOf(assistant("<spoken>Docs done.</spoken>"), end()))
         assertEquals(listOf("The tests pass.", "Docs done."), speech.output.spoken)
     }
