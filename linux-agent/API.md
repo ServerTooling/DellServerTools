@@ -367,6 +367,23 @@ conversation's summary title or first prompt. Chats' `title` follows the same ru
 `chat`: the in-app chat on it, or `null`. Open one with `chat/start` and `session`. `remoteControl` (1.5.0+):
 Remote Control is running on it (it was moved there with `sessions/remote_control`); open it with `takeOver`.
 
+### `GET /api/v1/sessions/state` (additive, no version bump)
+
+Which live Claude Code sessions on this PC (Remote Control, terminal; read from `~/.claude` rosters and the tail of
+each transcript) need you. Separate from `GET sessions` above, which lists one folder's conversations.
+
+```json
+{"sessions": [{"sessionId": "<uuid>", "folder": "myproject", "name": "Fix the login bug", "state": "needs_you",
+               "reason": "permission", "question": "Bash: npm test", "waitingSince": 1700000100.0}]}
+```
+
+`state`: `needs_you`, `working`, `idle` or `gone` (the process ended; listed while its roster file remains).
+`reason` (only when `needs_you`, else `null`): `permission` (a permission or other dialog), `question` (the CLI asked
+something, or its last message ended in a question), `input` (waiting, no more detail; treat unknown values as
+`input`). `question`: the pending tool (`Bash: npm test`) or the question's text, one line, at most 600
+characters, else `null`. `waitingSince`: epoch seconds, else `null`. `folder`: the listed folder the session's
+working directory is in, or `null`. Needs-you sessions come first, longest-waiting first; at most 100 entries.
+
 ### `POST /api/v1/sessions/archive` (1.4.0+)
 
 `{"folder": "myproject", "session": "<uuid>", "archived": true}` hides a conversation from the sessions list

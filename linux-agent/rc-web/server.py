@@ -38,6 +38,7 @@ import agent_update  # noqa: E402  (next to this file; -I keeps the script dir o
 import chat  # noqa: E402
 import chat_runner  # noqa: E402
 import devices  # noqa: E402
+import session_watch  # noqa: E402
 import stats  # noqa: E402
 
 API_VERSION = 1
@@ -453,6 +454,19 @@ def sessions_list(q):
     return 200, {"sessions": chat.list_sessions(name, fs[name], archived, rc_sid)}
 
 
+def sessions_state():
+    """GET sessions/state: which live Claude Code sessions on this PC need you (session_watch.py). Paths stay
+    here: each entry names the listed folder its working directory is in (or is), else null."""
+    fs = folders()
+    out = []
+    for s in session_watch.watch():
+        cwd = Path(s.pop("cwd"))
+        s["folder"] = next((n for n, p in fs.items() if cwd == p or p in cwd.parents), None)
+        s["name"] = s["name"] or s["folder"] or cwd.name
+        out.append(s)
+    return 200, {"sessions": out}
+
+
 def session_to_remote_control(req):
     """POST sessions/remote_control (1.5.0+): Remote Control continues this conversation. Its in-app chat (if any) is
     put to sleep and let go of it, and Remote Control already running in the folder is restarted on it."""
@@ -688,6 +702,8 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if url.path == "/api/v1/sessions":
                 return self._json(*sessions_list(q))
+            if url.path == "/api/v1/sessions/state":
+                return self._json(*sessions_state())
             if url.path == "/api/v1/chats":
                 folder = (q.get("folder") or [None])[0]
                 return self._json(200, {"chats": chat.list_chats(folder)})
