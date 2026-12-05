@@ -533,6 +533,42 @@ duplicating bytes; a finished upload answers `done` again. Files up to 200 MB; *
 The file's bytes, with its `Content-Type` and `Content-Disposition`. Honours `Range: bytes=…` (**206**, or
 **416** outside the file). **404** `unknown_file`.
 
+## Memory (feature `memory`)
+
+The assistant's long-term memory: plain Markdown files, one fact per file, in `~/.local/share/claude-control/memory/`,
+in Claude Code's own memory format so a Claude session can read the folder natively. Each file is
+`---`, `name: <name>`, `description: <one line>`, `metadata:` with `  type: <type>`, `---`, then the body.
+`MEMORY.md` holds one `- [<name>](<name>.md) — <description>` line per memory and is rewritten from the files after
+every change, so it always matches them. Additive: no `API_VERSION` bump. All calls are signed; `PUT` and `DELETE`
+need `X-Requested-With: claude-rc-web` like `POST`. A client shows memory only when `features` holds `memory`.
+
+A memory is `{"name", "description", "type", "size", "updated"}` (`updated` is epoch seconds; `body` is added when
+one is read, added or edited).
+
+- `name`: a kebab-case slug, `[a-z0-9]` words joined by single dashes, at most 60 characters. It is the file name
+  and the only identifier; anything else is **400** `bad_request`.
+- `description`: one line (whitespace is collapsed), 1 to 240 characters.
+- `type`: `user`, `feedback`, `project` or `reference`.
+- `body`: Markdown, at most 16 KiB (**413** `too_large`). At most 500 memories (**409** `too_many`).
+
+### `GET /api/v1/memory[?name=<name>]`
+
+Without `name`: `{"memories": [<memory>…]}` sorted by name. With it: `{"memory": <memory with body>}`;
+**404** `unknown_memory`.
+
+### `POST /api/v1/memory`
+
+`{"name": "tea-preference", "description": "Prefers green tea", "type": "user", "body": "Likes it without sugar."}`
+adds a memory: **201** `{"memory": <memory with body>}`, **409** `exists` when the name is taken.
+
+### `PUT /api/v1/memory`
+
+The same body replaces an existing memory wholesale: **200** `{"memory": …}`, **404** `unknown_memory`.
+
+### `DELETE /api/v1/memory?name=<name>`
+
+**200** `{"ok": true}`, **404** `unknown_memory`. The query is part of the signed path.
+
 ## No web page
 
 The agent serves no HTML and has no unsigned endpoints: anything outside `/api/v1/` is **404**
