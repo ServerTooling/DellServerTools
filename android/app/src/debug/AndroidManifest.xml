@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <!-- Debug builds only: lets the local end-to-end scenarios (.claude/skills/e2e-local/scenarios.py) speak to
+             speak mode through the real recognizer. Inert unless that harness creates the fake-mic folder. -->
+        <provider
+            android:name="com.lilayam.dellservertools.e2e.FakeMicInit"
+            android:authorities="${applicationId}.fakemic"
+            android:exported="false" />
+    </application>
+</manifest>
