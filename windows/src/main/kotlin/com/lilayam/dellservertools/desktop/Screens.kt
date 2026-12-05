@@ -49,6 +49,7 @@ fun ProfilesScreen(
     onPreview: (String) -> Unit,
     updates: com.lilayam.dellservertools.desktop.update.UpdateController? = null,
     onExit: () -> Unit = {},
+    onAddLinuxPc: (() -> Unit)? = null,
 ) {
     val profiles by services.profiles.collectAsState()
     val update = updates?.state?.collectAsState()?.value
@@ -56,7 +57,10 @@ fun ProfilesScreen(
     Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Text("Servers", style = MaterialTheme.typography.headlineSmall)
-            Button(onClick = onAdd, modifier = Modifier.testTag("addServer")) { Text("Add server") }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                onAddLinuxPc?.let { OutlinedButton(onClick = it, modifier = Modifier.testTag("addLinuxPc")) { Text("Add Linux PC (Claude)") } }
+                Button(onClick = onAdd, modifier = Modifier.testTag("addServer")) { Text("Add server") }
+            }
         }
         update?.available?.let { r ->
             Card(Modifier.fillMaxWidth().testTag("updateBanner")) {
@@ -77,9 +81,9 @@ fun ProfilesScreen(
                         Text(p.displayName, style = MaterialTheme.typography.titleMedium)
                         Text("${p.type.label} - ${p.host}:${p.port}")
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            if (p.type != ServerType.LINUX_CLAUDE) {
+                            if (p.type != ServerType.LINUX_CLAUDE || onAddLinuxPc != null) {
                                 Button(onClick = { onOpen(p) }, modifier = Modifier.testTag("open:${p.displayName}")) {
-                                    Text(if (p.type == ServerType.PROXMOX) "Open" else "Terminal")
+                                    Text(if (p.type == ServerType.IDRAC6) "Terminal" else "Open")
                                 }
                             }
                             if (p.type == ServerType.IDRAC6) {
@@ -118,6 +122,7 @@ fun ProfileEditScreen(services: Services, profileId: String?, onDone: () -> Unit
     var port by remember { mutableStateOf((existing?.port ?: ServerProfile.defaultPort(type)).toString()) }
     var sshPort by remember { mutableStateOf((existing?.sshPort ?: 22).toString()) }
     var webPort by remember { mutableStateOf((existing?.webPort ?: 443).toString()) }
+    var runnersPort by remember { mutableStateOf((existing?.runnersPort ?: ServerProfile.DEFAULT_RUNNERS_PORT).toString()) }
     var realm by remember { mutableStateOf(existing?.realm ?: "pam") }
     var tokenId by remember { mutableStateOf(existing?.apiTokenId.orEmpty()) }
     var secret by remember { mutableStateOf("") }
@@ -150,6 +155,7 @@ fun ProfileEditScreen(services: Services, profileId: String?, onDone: () -> Unit
             Field("SSH port (shell)", sshPort, { sshPort = it }, "sshPort")
             Field("Realm (pam or pve)", realm, { realm = it }, "realm")
             Field("API token ID (optional, user@realm!name)", tokenId, { tokenId = it }, "tokenId")
+            Field("pve-runners port (its web.listen)", runnersPort, { runnersPort = it }, "runnersPort")
         }
         OutlinedTextField(
             value = secret,
@@ -177,6 +183,7 @@ fun ProfileEditScreen(services: Services, profileId: String?, onDone: () -> Unit
                             port = port.toInt(),
                             sshPort = sshPort.toIntOrNull() ?: 22,
                             webPort = webPort.toIntOrNull() ?: 443,
+                            runnersPort = runnersPort.toIntOrNull() ?: ServerProfile.DEFAULT_RUNNERS_PORT,
                             realm = realm.ifBlank { "pam" },
                             apiTokenId = tokenId.trim(),
                             rememberPassword = remember,
@@ -260,7 +267,7 @@ fun IdracPreviewScreen(services: Services, profile: ServerProfile, onBack: () ->
 }
 
 @Composable
-fun ProxmoxScreen(services: Services, profile: ServerProfile, onBack: () -> Unit, onShell: () -> Unit) {
+fun ProxmoxScreen(services: Services, profile: ServerProfile, onBack: () -> Unit, onShell: () -> Unit, onRunners: (() -> Unit)? = null) {
     SecretGate(services, profile, onBack) { secret ->
         val scope = rememberControllerScope()
         val controller = remember { ProxmoxController(scope, services.trust) }
@@ -271,6 +278,7 @@ fun ProxmoxScreen(services: Services, profile: ServerProfile, onBack: () -> Unit
                 OutlinedButton(onClick = onBack, modifier = Modifier.testTag("back")) { Text("Back") }
                 OutlinedButton(onClick = controller::refresh, modifier = Modifier.testTag("refreshProxmox")) { Text("Refresh") }
                 OutlinedButton(onClick = onShell, modifier = Modifier.testTag("hostShell")) { Text("Host shell") }
+                onRunners?.let { OutlinedButton(onClick = it, modifier = Modifier.testTag("openRunners")) { Text("Runners") } }
             }
             Text(
                 state.version?.let { "Proxmox VE $it" } ?: if (state.loading) "Connecting..." else "Not connected",

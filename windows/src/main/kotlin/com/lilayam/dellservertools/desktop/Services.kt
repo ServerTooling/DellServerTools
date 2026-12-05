@@ -14,6 +14,8 @@ class Services(
     private val profileStore: ProfileStore,
     val secrets: SecretStore,
     val trust: TrustStore,
+    /** The app-data folder, for files that aren't settings (Claude chat histories and downloads); null in some tests. */
+    val dataDir: java.io.File? = null,
 ) {
     private val _profiles = MutableStateFlow(profileStore.load())
     val profiles: StateFlow<List<ServerProfile>> = _profiles.asStateFlow()
@@ -49,6 +51,7 @@ class Services(
             ProfileStore(java.io.File(dir, "profiles.json")),
             SecretStore.forCurrentOs(dir),
             TrustStore(java.io.File(dir, "trust.json")),
+            dir,
         )
     }
 }
