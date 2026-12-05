@@ -109,8 +109,11 @@ class VncScreenTest {
             moveTo(at(0, 0))
             scroll(1f)
         }
-        pollUntil("wheel down") { r.pve.vnc.pointer.toList().any { it.third == 16 } }
-        assertEquals(Triple(0, 0, 0), r.pve.vnc.pointer.last())
+        // The wheel is a press then a release message; wait for both rather than read the list between them.
+        pollUntil("wheel down and release") {
+            val sent = r.pve.vnc.pointer.toList()
+            sent.any { it.third == 16 } && sent.last() == Triple(0, 0, 0)
+        }
     }
 
     @Test
