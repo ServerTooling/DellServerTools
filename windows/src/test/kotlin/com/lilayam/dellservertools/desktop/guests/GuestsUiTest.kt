@@ -234,4 +234,72 @@ class GuestsUiTest {
         assertEquals("1", pve.lastCreateParams["unique"])
         assertNull(pve.lastCreateParams["force"])
     }
+
+    @Test
+    fun `Move disk lists the disks and storages and sends the move_disk params`() = runComposeUiTest {
+        show(vm100)
+        tap("guest-move-disk")
+        tap("move-disk-scsi0")
+        awaitText("Target storage")
+        onNodeWithTag("move-go").assertIsNotEnabled()
+        tap("move-target-local-zfs")
+        tap("move-format-raw")
+        tap("move-go")
+        until("move_disk") { pve.lastCall("POST", "/nodes/pve/qemu/100/move_disk") != null }
+        val p = pve.lastCall("POST", "/nodes/pve/qemu/100/move_disk")!!.params
+        assertEquals("scsi0", p["disk"])
+        assertEquals("local-zfs", p["storage"])
+        assertEquals("raw", p["format"])
+        assertEquals("1", p["delete"])
+    }
+
+    @Test
+    fun `Convert to template needs the typed id`() = runComposeUiTest {
+        show(vm100)
+        tap("guest-template")
+        await("template-confirm")
+        onNodeWithTag("template-go").assertIsNotEnabled()
+        onNodeWithTag("template-confirm").performTextInput("100")
+        onNodeWithTag("template-go").performClick()
+        until("template") { pve.vmTemplate }
+    }
+
+    @Test
+    fun `Hibernate saves the memory to disk after a confirmation`() = runComposeUiTest {
+        pve.vmRunning.set(true)
+        show(vm100)
+        tap("guest-action-hibernate")
+        awaitText("Save the VM's memory to disk")
+        tap("confirm-go")
+        until("suspend") { pve.lastCall("POST", "/nodes/pve/qemu/100/status/suspend") != null }
+        assertEquals("1", pve.lastCall("POST", "/nodes/pve/qemu/100/status/suspend")!!.params["todisk"])
+    }
+
+    @Test
+    fun `a locked guest shows the lock and disables the actions`() = runComposeUiTest {
+        pve.vmLock = "backup"
+        show(vm100)
+        await("guest-locked")
+        onNodeWithTag("guest-action-start").assertIsNotEnabled()
+        onNodeWithTag("guest-delete").assertIsNotEnabled()
+        onNodeWithTag("guest-restore").assertIsNotEnabled()
+    }
+
+    @Test
+    fun `Protection switch sends protection=1 through the config update`() = runComposeUiTest {
+        show(vm100)
+        tap("guest-protection")
+        until("config") { pve.lastConfigParams.isNotEmpty() }
+        assertEquals("1", pve.lastConfigParams["protection"])
+    }
+
+    @Test
+    fun `Deleting a snapshot asks first and then calls DELETE`() = runComposeUiTest {
+        show(vm100)
+        tap("snapshot-delete:clean")
+        awaitText("Delete snapshot \"clean\"?")
+        assertNull(pve.lastCall("DELETE", "/nodes/pve/qemu/100/snapshot/clean"))
+        tap("confirm-go")
+        until("delete snapshot") { pve.lastCall("DELETE", "/nodes/pve/qemu/100/snapshot/clean") != null }
+    }
 }
