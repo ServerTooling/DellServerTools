@@ -153,3 +153,39 @@ class AppUiTest {
         }
     }
 }
+
+@OptIn(ExperimentalTestApi::class)
+class UpdateUiTest {
+    private val release = com.lilayam.dellservertools.desktop.update.WindowsRelease(listOf(0, 2, 0), "windows-v0.2.0", "m", "s", "p")
+
+    @Test
+    fun `an available update is offered, downloaded, installed and the app exits`() = runComposeUiTest {
+        val s = Services.open(Files.createTempDirectory("dst-ui").toFile())
+        var downloaded: java.io.File? = null
+        var launched: java.io.File? = null
+        var exited = false
+        val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Default)
+        val controller = com.lilayam.dellservertools.desktop.update.UpdateController(
+            scope, installed = "0.1.0", check = { release },
+            download = { _, f, _ -> downloaded = f }, launch = { launched = it }, downloadDir = Files.createTempDirectory("dst-dl").toFile(),
+        )
+        setContent { App(s, controller) { exited = true } }
+        waitUntil(timeoutMillis = 10_000) { runCatching { onNodeWithTag("updateBanner").assertIsDisplayed() }.isSuccess }
+        onNodeWithTag("installUpdate").performClick()
+        waitUntil(timeoutMillis = 10_000) { exited }
+        assertEquals(downloaded, launched)
+        assertTrue(launched!!.name.endsWith("0.2.0.msi"))
+        scope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
+    }
+
+    @Test
+    fun `a failed check shows an error and no banner`() = runComposeUiTest {
+        val s = Services.open(Files.createTempDirectory("dst-ui").toFile())
+        val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Default)
+        val controller = com.lilayam.dellservertools.desktop.update.UpdateController(scope, installed = "0.1.0", check = { error("offline") })
+        setContent { App(s, controller) }
+        waitUntil(timeoutMillis = 10_000) { runCatching { onNodeWithTag("updateError").assertIsDisplayed() }.isSuccess }
+        onNodeWithTag("updateBanner").assertDoesNotExist()
+        scope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
+    }
+}

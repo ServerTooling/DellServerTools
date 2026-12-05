@@ -29,5 +29,6 @@ connections, tests for every behavior, no new dependencies without justification
 | ProxmoxShellScreen / GuestShell, VncScreen | missing (core/vnc and core/proxmox TermProxy/VncProxy are shared) |
 | ClaudeHostScreen / chat | missing (core/claude compiles here; CLAUDE_DEVICE secret kind exists; no permission/model/effort controls) |
 | RunnersScreen | missing (core `RunnersClient` compiles here) |
-| WebScreen | missing (plan: open the default browser) |
-| Updater (UpdateViewModel) | missing (plan: only `windows-v*` releases, never releases/latest) |
+| WebScreen | done differently: `ExternalLinks` opens http(s) pages (the profile's console page) in the default browser; no embedded browser/JCEF (not worth ~100 MB) |
+| Updater (UpdateViewModel) | done: `WindowsUpdate` + `UpdateController` + banner; lists releases, keeps only `windows-v*`, verifies the MSI's SHA-256, runs msiexec; MSI not Authenticode-signed yet. Workflow: `.github/workflows/windows-release.yml` (untested on a real runner) |
+| pc-console (legacy Java console) | linked: iDRAC card has a "Java console help" button opening `pc-console/` on GitHub; launching the script from the app is not done |

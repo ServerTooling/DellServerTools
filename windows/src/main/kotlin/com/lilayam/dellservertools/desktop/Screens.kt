@@ -47,13 +47,28 @@ fun ProfilesScreen(
     onEdit: (String) -> Unit,
     onOpen: (ServerProfile) -> Unit,
     onPreview: (String) -> Unit,
+    updates: com.lilayam.dellservertools.desktop.update.UpdateController? = null,
+    onExit: () -> Unit = {},
 ) {
     val profiles by services.profiles.collectAsState()
+    val update = updates?.state?.collectAsState()?.value
+    LaunchedEffect(updates) { updates?.checkNow() }
     Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Text("Servers", style = MaterialTheme.typography.headlineSmall)
             Button(onClick = onAdd, modifier = Modifier.testTag("addServer")) { Text("Add server") }
         }
+        update?.available?.let { r ->
+            Card(Modifier.fillMaxWidth().testTag("updateBanner")) {
+                Row(Modifier.padding(12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text("Version ${r.displayName} is available.", modifier = Modifier.padding(top = 10.dp))
+                    Button(onClick = { updates.install(onExit) }, enabled = update.progress == null, modifier = Modifier.testTag("installUpdate")) {
+                        Text(update.progress?.let { if (it >= 0) "Downloading ${(it * 100).toInt()}%" else "Downloading..." } ?: "Update")
+                    }
+                }
+            }
+        }
+        update?.error?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.testTag("updateError")) }
         if (profiles.isEmpty()) Text("No servers yet. Add an iDRAC6 or a Proxmox VE host.", modifier = Modifier.testTag("emptyHint"))
         LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             items(profiles, key = { it.id }) { p ->
@@ -68,6 +83,15 @@ fun ProfilesScreen(
                                 }
                             }
                             if (p.type == ServerType.IDRAC6) {
+                                if (ExternalLinks.isSafe(p.consoleUrl)) {
+                                    OutlinedButton(onClick = { ExternalLinks.open(p.consoleUrl) }, modifier = Modifier.testTag("consolePage:${p.displayName}")) {
+                                        Text("Console page")
+                                    }
+                                }
+                                // pc-console/ runs Dell's legacy Java console on this PC (BIOS keys, F1/F2).
+                                OutlinedButton(onClick = { ExternalLinks.open(ExternalLinks.PC_CONSOLE_URL) }, modifier = Modifier.testTag("javaConsole:${p.displayName}")) {
+                                    Text("Java console help")
+                                }
                                 OutlinedButton(onClick = { onPreview(p.id) }, modifier = Modifier.testTag("preview:${p.displayName}")) {
                                     Text("Screen preview")
                                 }

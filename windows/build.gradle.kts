@@ -19,6 +19,18 @@ kotlin {
     jvmToolchain(17)
 }
 
+// The running app reads its own version (for the update check) from this generated resource.
+val writeVersion by tasks.registering {
+    val out = layout.buildDirectory.file("generated/version/app-version.txt")
+    inputs.property("version", appVersion)
+    outputs.file(out)
+    doLast { out.get().asFile.apply { parentFile.mkdirs() }.writeText(appVersion) }
+}
+tasks.processResources {
+    dependsOn(writeVersion)
+    from(layout.buildDirectory.dir("generated/version"))
+}
+
 // The platform-independent core is shared with the Android app by compiling its source directory
 // into this module, so there is one copy and the Android build is untouched. Nothing in it needs
 // Android except org.json (provided by the platform on Android, a dependency here). The Android

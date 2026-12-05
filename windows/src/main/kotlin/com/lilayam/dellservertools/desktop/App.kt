@@ -19,7 +19,11 @@ sealed interface Screen {
 
 /** Navigation root. */
 @Composable
-fun App(services: Services) {
+fun App(
+    services: Services,
+    updates: com.lilayam.dellservertools.desktop.update.UpdateController? = null,
+    onExit: () -> Unit = {},
+) {
     var screen by remember { mutableStateOf<Screen>(Screen.Profiles) }
     val back = { screen = Screen.Profiles }
     MaterialTheme {
@@ -36,6 +40,8 @@ fun App(services: Services) {
                         }
                     },
                     onPreview = { screen = Screen.IdracPreview(it) },
+                    updates = updates,
+                    onExit = onExit,
                 )
                 is Screen.Edit -> ProfileEditScreen(services, s.profileId, onDone = back)
                 is Screen.Terminal -> services.profile(s.profileId)?.let { TerminalScreen(services, it, back) } ?: back()

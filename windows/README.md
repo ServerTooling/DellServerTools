@@ -44,8 +44,8 @@ The iDRAC6's legacy SSH algorithms are enabled for iDRAC profiles only (`SshShel
 
 See the checklist in `CLAUDE.md`. Done: server profiles, SSH terminal with quick commands (racadm power
 actions ask first), iDRAC screen preview, Proxmox login with certificate pinning, node/guest list and
-start/shutdown/reboot/stop. Not yet: the rest of the Proxmox screens, Claude host / Control Deck, GitHub runners,
-in-app updater.
+start/shutdown/reboot/stop. Also: in-app updater (own `windows-v*` releases only). Not yet: the rest of the Proxmox screens, Claude host /
+Control Deck, GitHub runners.
 
 For the graphical iDRAC console (the legacy Java viewer) on Windows use `../pc-console/`, which is a
 separate PowerShell launcher.
