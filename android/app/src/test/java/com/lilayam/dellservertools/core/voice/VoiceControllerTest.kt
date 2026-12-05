@@ -127,16 +127,19 @@ class VoiceControllerTest {
         voice.input(VoiceInput.MicTapped)
         speech.input.say("first question")
         voice.onEvents(listOf(user("msg1"), assistant("<spoken>First answer.</spoken>"), end()))
-        assertEquals(1, speech.input.starts)
         assertTrue(speech.output.speaking)
+        val starts = speech.input.starts
         speech.output.finish()
         assertEquals(VoicePhase.LISTENING, state().phase)
-        assertEquals(2, speech.input.starts)
+        assertEquals(starts + 1, speech.input.starts)
         speech.input.say("second question")
         assertEquals(listOf("first question", "second question"), chat.sent)
         assertTrue(speech.echoRisks.isEmpty(), speech.echoRisks.toString())
-        assertEquals(listOf("listen", "heard: first question", "speak: First answer.", "spoke", "listen",
-            "heard: second question"), speech.log)
+        // While Claude worked the mic listened along (hearing only its own status line, which isn't sent), and closed
+        // for the reply.
+        assertEquals(listOf("listen", "heard: first question", "listen", "echo: ${VoiceStateMachine.SAY_HEARD}", "listen", "cancel",
+            "speak: First answer.", "spoke", "listen", "heard: second question", "listen", "echo: ${VoiceStateMachine.SAY_HEARD}", "listen"),
+            speech.log)
     }
 
     @Test
@@ -252,10 +255,12 @@ class VoiceControllerTest {
         voice.input(VoiceInput.MicTapped)
         speech.input.say("go")
         voice.onEvents(listOf(user("msg1"), assistant("<spoken>Talking.</spoken>"), end()))
+        val starts = speech.input.starts
         voice.close()
         assertTrue(speech.log.last() == "stop")
+        assertFalse(speech.watch.watching)
         speech.output.finish()  // a late "done" from the engine starts nothing
-        assertEquals(1, speech.input.starts)
+        assertEquals(starts, speech.input.starts)
     }
 
     @Test
