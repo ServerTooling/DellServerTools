@@ -499,6 +499,8 @@ class ClaudeChatViewModel(app: Application) : AndroidViewModel(app) {
             // Wait off the main looper, then act on it: engines want the main thread, and a delay posted to the
             // main looper never fires under Robolectric's paused clock, so the mic would never open in tests.
             viewModelScope.launch { withContext(Dispatchers.Default) { delay(ms) }; block() }
+        }, timer = { ms, block ->
+            viewModelScope.launch { withContext(Dispatchers.Default) { delay(ms) }; block() }
         })
         v.seed(_state.value.sync.events)
         voice = v

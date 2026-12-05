@@ -17,6 +17,8 @@ data class VoiceState(
     val said: String = "",
     /** One line on what Claude is doing while it thinks ("Bash: npm test"). */
     val activity: String = "",
+    /** The tool behind [activity] ("Bash"), for saying what kind of thing Claude is doing, never the command. */
+    val activityTool: String = "",
     val question: VoiceQuestion? = null,
     val error: String? = null,
     /** Voice messages sent whose reply hasn't come yet. */
@@ -46,6 +48,12 @@ sealed interface VoiceEffect {
     /** Stop Claude's work (the turn), not just its voice. */
     data object InterruptClaude : VoiceEffect
     data class Answer(val id: String, val allow: Boolean) : VoiceEffect
+
+    /**
+     * A short line while Claude works ("Got it.", "Still working."), so a driver knows they were heard. Said only
+     * while nothing else is said or heard, and never changes the phase: anything else said cuts it off.
+     */
+    data class Status(val text: String) : VoiceEffect
 }
 
 sealed interface VoiceInput {
@@ -57,6 +65,9 @@ sealed interface VoiceInput {
     data class ListenFailed(val message: String) : VoiceInput
     data class ReplyReady(val spoken: String) : VoiceInput
 
+    /** Claude spoke up by itself (background work it handed off finished): said like a reply, answering nothing. */
+    data class Unprompted(val spoken: String) : VoiceInput
+
     /** The turn ended without a reply to speak (stopped, or failed). */
     data class TurnEnded(val interrupted: Boolean, val error: String?) : VoiceInput
     data object SpeechDone : VoiceInput
@@ -64,7 +75,10 @@ sealed interface VoiceInput {
 
     /** Answered elsewhere (another phone, the chat screen) or withdrawn. */
     data class PermissionGone(val id: String) : VoiceInput
-    data class Activity(val text: String) : VoiceInput
+    data class Activity(val text: String, val tool: String = "") : VoiceInput
+
+    /** Claude has been working a while with nothing said: time for a "still working" line. */
+    data object StillWorking : VoiceInput
 
     /** Tap anywhere, or the steering-wheel / headset play-pause button: cut Claude's voice short. */
     data object CutIn : VoiceInput
@@ -120,8 +134,10 @@ class VoiceStateMachine(initial: VoiceState = VoiceState()) {
                         text.isEmpty() -> { state = s.copy(heard = ""); doneListening(fx) }
                         else -> {
                             fx += VoiceEffect.Send(text)
-                            state = s.copy(phase = VoicePhase.THINKING, heard = text, activity = "", awaiting = s.awaiting + 1)
-                            deliverQueued(fx)
+                            state = s.copy(phase = VoicePhase.THINKING, heard = text, activity = "", activityTool = "",
+                                awaiting = s.awaiting + 1)
+                            // Heard and sent: say so at once, unless something that waited is said instead.
+                            if (!deliverQueued(fx)) fx += VoiceEffect.Status(SAY_HEARD)
                         }
                     }
                 }
@@ -145,6 +161,12 @@ class VoiceStateMachine(initial: VoiceState = VoiceState()) {
             is VoiceInput.ReplyReady -> if (s.awaiting > 0) {  // else: stale (the work was stopped)
                 state = s.copy(awaiting = s.awaiting - 1)
                 say(fx, input.spoken)
+            }
+            is VoiceInput.Unprompted -> if (input.spoken.isNotBlank() && s.phase != VoicePhase.SPEAKING) {
+                say(fx, input.spoken)
+            } else if (input.spoken.isNotBlank()) {
+                // After the reply being said; never cuts it off.
+                state = s.copy(queuedReply = listOfNotNull(s.queuedReply, input.spoken).joinToString(" "))
             }
             is VoiceInput.TurnEnded -> if (s.awaiting > 0) {
                 state = s.copy(awaiting = s.awaiting - 1)
@@ -174,7 +196,10 @@ class VoiceStateMachine(initial: VoiceState = VoiceState()) {
                     state = s.copy(question = null)
                 }
             }
-            is VoiceInput.Activity -> state = s.copy(activity = input.text)
+            is VoiceInput.Activity -> state = s.copy(activity = input.text, activityTool = input.tool)
+            VoiceInput.StillWorking -> if (s.phase == VoicePhase.THINKING && s.awaiting > 0 && s.question == null) {
+                fx += VoiceEffect.Status(stillWorking(s.activityTool))
+            }
             VoiceInput.CutIn -> when (s.phase) {
                 VoicePhase.SPEAKING -> {
                     fx += VoiceEffect.StopSpeaking
@@ -293,6 +318,23 @@ class VoiceStateMachine(initial: VoiceState = VoiceState()) {
     companion object {
         const val SAY_YES_OR_NO = "Sorry, please say yes or no."
         const val SAY_FAILED = "Something went wrong on the PC. The details are in the chat."
+        const val SAY_HEARD = "Got it."
+
+        /** "Still working", with what kind of thing Claude is doing when that's known; never a command or path. */
+        fun stillWorking(tool: String): String {
+            val doing = when {
+                tool.isBlank() -> null
+                tool == "Bash" -> "running a command"
+                tool in setOf("Edit", "Write", "MultiEdit", "NotebookEdit") -> "changing a file"
+                tool == "WebFetch" -> "reading a web page"
+                tool == "WebSearch" -> "searching the web"
+                tool in setOf("Read", "Grep", "Glob") -> "reading files"
+                tool == "Agent" || tool == "Task" -> "working with a helper"
+                tool.startsWith("mcp__") -> "using ${tool.substringAfterLast("__").replace('_', ' ')}"
+                else -> null
+            }
+            return if (doing == null) "Still working." else "Still working, $doing."
+        }
         private val YES = Regex("^(yes|yeah|yep|yup|sure|ok|okay|allow|allow it|go ahead|do it|please do)\\b")
         private val NO = Regex("^(no|nope|nah|deny|don't|do not|stop|cancel|never mind)\\b")
 

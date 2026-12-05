@@ -176,6 +176,43 @@ class ChatTest(unittest.TestCase):
         self.assertTrue(text.startswith("[Voice mode"))
         self.assertTrue(text.endswith("\n\nHi, hello, can you hear me?"))
 
+    def test_every_chat_is_told_to_stay_available_and_hand_work_to_background_agents(self):
+        cid = self.start()
+        self.send(cid, "hello")
+        self.events_until(cid, self.ended())
+        argv = [e["data"] for e in fake_log() if e["kind"] == "argv"][-1]
+        prompt = argv[argv.index("--append-system-prompt") + 1]
+        self.assertIn("Stay available to talk", prompt)
+        self.assertIn("run_in_background", prompt)
+        self.assertIn("at most 3 background agents at once", prompt)
+        self.assertIn("queue", prompt)
+
+    def test_a_background_task_wakes_claude_and_its_turn_is_marked_woke(self):
+        cid = self.start()
+        self.send(cid, "background: run the tests", voice=True)
+        woke = lambda evs: any(e["type"] == "turn_end" and e.get("woke") for e in evs)
+        evs = self.events_until(cid, woke)
+        ends = [e for e in evs if e["type"] == "turn_end"]
+        self.assertEqual([None, True], [e.get("woke") for e in ends])
+        self.assertTrue(all(e["ok"] for e in ends))
+        self.assertIn("<spoken>The tests finished: all pass.</spoken>", [e.get("text") for e in evs])
+        counts = [e["count"] for e in evs if e["type"] == "background"]
+        self.assertEqual([1, 0], counts)
+        self.assertEqual(["Run the tests"], next(e for e in evs if e["type"] == "background")["tasks"])
+        # The woke turn answered none of our messages: the next one still gets its own reply and turn_end.
+        self.send(cid, "still there?")
+        evs = self.events_until(cid, self.ended(), after=evs[-1]["seq"])
+        self.assertIn("You said: still there?", [e.get("text") for e in evs])
+
+    def test_a_message_sent_while_a_background_task_runs_is_answered_at_once(self):
+        cid = self.start()
+        self.send(cid, "background: run the tests")
+        evs = self.events_until(cid, self.ended())
+        self.send(cid, "how is it going?")
+        evs = self.events_until(cid, lambda e: any(x.get("text") == "You said: how is it going?" for x in e),
+                                after=evs[-1]["seq"])
+        self.assertFalse(any(e.get("woke") for e in evs if e["type"] == "turn_end"))
+
     def test_mode_can_switch_every_message(self):
         cid = self.start()
         self.send(cid, "one", voice=True)
@@ -704,6 +741,15 @@ class ChatTest(unittest.TestCase):
         self.send(cid, "wake up")
         evs = self.events_until(cid, self.ended())
         self.assertIn("asleep", [e.get("state") for e in evs])
+
+    def test_a_runner_with_background_work_does_not_fall_asleep(self):
+        cid = self.start()
+        d = chat.chat_dir(cid)
+        chat.stop_runner(d)
+        chat.ensure_runner(d, {**server.ENV, "CHAT_IDLE_SECONDS": "1", "FAKE_CLAUDE_BG_SECONDS": "6"})
+        self.send(cid, "background: run the tests")
+        evs = self.events_until(cid, lambda e: any(x["type"] == "turn_end" and x.get("woke") for x in e), timeout=30)
+        self.assertNotIn("asleep", [e.get("state") for e in evs])
 
     # ------------------------------------------------------------------ files
 

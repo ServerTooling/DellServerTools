@@ -414,7 +414,8 @@ Every event has `seq`, `t` (Unix time, fractional) and `type`:
 | `permission` | `id`, `tool`, `summary`, `detail` | Claude asks to use a tool; answer with `chat/permission` |
 | `permission_answer` | `id`, `allow`, `auto`? | answered (`auto`: denied because the turn was stopped) |
 | `file` | `fileId`, `name`, `size`, `mime`, `caption` | Claude shared a file; download with `GET /api/v1/file` |
-| `turn_end` | `ok`, `interrupted`, `error`? | Claude finished (or was stopped, or failed) |
+| `turn_end` | `ok`, `interrupted`, `error`?, `woke`? | Claude finished (or was stopped, or failed). `woke: true` (1.6.4+): a turn Claude started by itself when a background task finished; it answers no `user` message |
+| `background` | `count`, `tasks` [description] | (1.6.4+) the background agents/commands Claude has running changed; `tasks` lists the top-level ones |
 | `status` | `state`: `ready`, `starting`, `idle`, `asleep`, `stopped` | the runner or Claude started or stopped |
 | `reaction` | `target`, `emoji`, `answer` | (1.6.3+) the user reacted to the assistant event `target` (its `seq`) with `emoji`, replacing any reaction before; `emoji: null` removed it. `answer`: it was handed to Claude as a turn (a `user` event with `reaction: true` follows) |
 | `mode` | `mode`, `requested`? | the permission mode changed (1.3.0+): picked in the app, or by Claude (leaving plan mode); `requested` when Claude is in another mode than asked (e.g. `auto` isn't available, so `default`) |

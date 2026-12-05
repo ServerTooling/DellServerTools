@@ -42,6 +42,20 @@ class FakeVoiceAudioTest {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val dir = kotlin.io.path.createTempDirectory("fake-voice").toFile()
 
+    /**
+     * The first error on a speech thread (speech.py failing, say): those threads run on executors, which would swallow
+     * it and leave the test waiting out its timeout with no reason given.
+     */
+    private val speechError = java.util.concurrent.atomic.AtomicReference<Throwable?>(null)
+
+    private fun onSpeechThread(block: () -> Unit): Runnable = Runnable {
+        try {
+            block()
+        } catch (e: Throwable) {
+            speechError.compareAndSet(null, e)
+        }
+    }
+
     /** speech.py serve: synthesize and recognize, one request at a time. */
     class FakeVoice(root: File, private val dir: File) : Closeable {
         private val p = ProcessBuilder("python3", "android/tools/fake-voice/speech.py", "serve").directory(root)
@@ -94,15 +108,15 @@ class FakeVoiceAudioTest {
         override fun start(listener: SpeechIn.Listener) {
             this.listener = listener
             released.clear()
-            pool.execute {
+            pool.execute(onSpeechThread {
                 val meant = queue.take()
                 val text = voiceTool.hear(voiceTool.say(meant))
                 heard += meant to text
-                if (this.listener !== listener) return@execute
+                if (this.listener !== listener) return@onSpeechThread
                 listener.onPartial(text.substringBefore(' '))  // the user is talking
                 if (holdUntilRelease) released.take()
                 if (this.listener === listener) listener.onFinal(text)
-            }
+            })
         }
 
         override fun finish() {
@@ -135,12 +149,12 @@ class FakeVoiceAudioTest {
 
         override fun speak(text: String, onDone: () -> Unit) {
             stopAt = 0L
-            pool.execute {
+            pool.execute(onSpeechThread {
                 val wav = voiceTool.say(text)
                 val heard = voiceTool.hear(wav)
                 // speech.py writes 16 kHz mono 16-bit PCM (javax.sound isn't on Android's unit-test classpath).
                 val ms = (wav.length() - 44) * 1000 / 32_000
-                if (stopAt != 0L) { said += Said(text, heard, true, 0); return@execute }
+                if (stopAt != 0L) { said += Said(text, heard, true, 0); return@onSpeechThread }
                 playing = true
                 val until = System.currentTimeMillis() + ms
                 while (System.currentTimeMillis() < until && stopAt == 0L) Thread.sleep(10)
@@ -148,7 +162,7 @@ class FakeVoiceAudioTest {
                 val cut = stopAt != 0L
                 said += Said(text, heard, cut, if (cut) System.currentTimeMillis() - stopAt else 0)
                 if (!cut) onDone()
-            }
+            })
         }
 
         override fun stop() {
@@ -179,6 +193,7 @@ class FakeVoiceAudioTest {
     private fun waitFor(what: String, ms: Long = 60_000, check: () -> Boolean) {
         val until = System.currentTimeMillis() + ms
         while (!check()) {
+            speechError.get()?.let { throw AssertionError("the fake voice failed while waiting for $what", it) }
             if (System.currentTimeMillis() > until) throw AssertionError("timed out waiting for $what")
             Thread.sleep(50)
         }
