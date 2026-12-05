@@ -9,8 +9,8 @@ This repository holds every component, each in its own folder with its own relea
 
 | Folder | What | Releases |
 | --- | --- | --- |
-| [`android/`](android) | the app | `build-<N>` on every app change to `main`, `v*` tags; always the "latest" release |
-| [`linux-agent/`](linux-agent) | claude-rc agent for Linux PCs | `linux-agent-v<VERSION>` on every change to `main` with a new `VERSION` |
+| [`android/`](android) | the app | `v<x.y.z>` on every app change to `main` (numbered automatically); always the "latest" release |
+| [`linux-agent/`](linux-agent) | claude-rc agent for Linux PCs | `linux-agent-v<x.y.z>` on every change to `main` (numbered automatically) |
 | [`pve-runners/`](pve-runners) | ephemeral GitHub Actions runners on the Proxmox host (Go service) | `pve-runners-build-<n>` on every runner change to `main`, `pve-runners-v<x.y.z>` tags, `pve-runners-template-…` images |
 | [`pc-console/`](pc-console) | Windows launcher for the iDRAC6 Java console | none (run from a checkout) |
 
@@ -206,14 +206,18 @@ Each component releases on its own; only the app's releases are ever marked "lat
 reads `releases/latest`.
 
 - **App** ([release.yml](.github/workflows/release.yml)): every push to `main` that changes `android/` (or that
-  workflow) is published as a release named `build-<N>` (version code N, keeping the ten newest); every `v*` tag is
-  published under its own name. Changes elsewhere (agent, docs) publish no APK.
+  workflow) is published as a release named `v<x.y.z>` (keeping the ten newest). Changes elsewhere (agent, docs)
+  publish no APK.
 - **Linux agent** ([linux-agent-release.yml](.github/workflows/linux-agent-release.yml)): every push
-  to `main` that changes `linux-agent/` publishes `linux-agent-v<VERSION>` if that release doesn't exist yet,
-  creating the tag itself, so bump `linux-agent/VERSION` and merge (a merge without a bump publishes nothing). It
-  publishes `claude-control-<VERSION>.tar.gz` and `SHA256SUMS`, not marked latest. Agents update from it
+  to `main` that changes `linux-agent/` publishes `linux-agent-v<x.y.z>`, creating the tag itself. It
+  publishes `claude-control-<x.y.z>.tar.gz` and `SHA256SUMS`, not marked latest. Agents update from it
   (`claude-rc update` or **Update** in the app); they read the releases list and pick the newest
   `linux-agent-v*` tag. Its tests run on changes to `linux-agent/` ([linux-agent.yml](.github/workflows/linux-agent.yml)).
+- **Version numbers** ([next-version.sh](.github/scripts/next-version.sh)): nobody edits a version for a normal
+  change. Each app or agent release gets one patch more than that component's newest release (`v1.1.0` →
+  `v1.1.1`). `android/VERSION` and `linux-agent/VERSION` hold the lowest version the next release may get: raise
+  one in a PR (e.g. to `1.2.0` or `2.0.0`) to bump the minor or major version. The app's Android version code still
+  comes from the workflow's run number, so it keeps growing and installed apps keep updating.
 - **pve-runners** ([pve-runners-release.yml](.github/workflows/pve-runners-release.yml)): every push to `main`
   that changes `pve-runners/` publishes `pve-runners-build-<n>` (the edge channel); a `pve-runners-v<x.y.z>` tag
   publishes a stable release; [pve-runners-templates.yml](.github/workflows/pve-runners-templates.yml) publishes

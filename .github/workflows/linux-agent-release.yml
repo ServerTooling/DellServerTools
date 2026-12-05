@@ -1,9 +1,10 @@
 name: Linux agent release
 
-# Every push to main that touches linux-agent/ publishes linux-agent-v<VERSION> (claude-control-<VERSION>.tar.gz
-# and SHA256SUMS) if that release doesn't exist yet; the workflow creates the tag itself, so nobody has to push
-# one. A merge that leaves linux-agent/VERSION unchanged publishes nothing: installed agents update only to a
-# higher version, so bump VERSION to ship a change. A hand-pushed linux-agent-v* tag still publishes the same way.
+# Every push to main that touches linux-agent/ publishes a new linux-agent-v<x.y.z> (claude-control-<x.y.z>.tar.gz
+# and SHA256SUMS), numbered automatically: one patch above the newest linux-agent-v* release, or linux-agent/VERSION
+# when that is higher (raise it in a PR to bump the minor or major version; see .github/scripts/next-version.sh).
+# The workflow writes the number into VERSION in the release only and creates the tag itself, so nobody edits
+# VERSION or pushes a tag for a normal change.
 # It is never marked "latest": that is the Android app's release, which its in-app updater finds through
 # releases/latest. The agent's own updater lists all releases and picks the newest linux-agent-v* tag.
 on:
@@ -12,9 +13,8 @@ on:
     paths:
       - "linux-agent/**"
       - ".github/workflows/linux-agent-release.yml"
-    # Tag pushes ignore path filters, so a linux-agent-v* tag always publishes.
-    tags: ["linux-agent-v*"]
-  # Publish the current VERSION from main again if a run was missed (Actions → Linux agent release → Run workflow).
+      - ".github/scripts/next-version.sh"
+  # Publish main as the next version if a run was missed (Actions → Linux agent release → Run workflow).
   workflow_dispatch:
 
 permissions:
@@ -27,7 +27,7 @@ concurrency:
 jobs:
   release:
     # A manual run from another branch must not publish.
-    if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/linux-agent-v')
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     defaults:
@@ -39,44 +39,30 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Release tag
-        id: tag
+      - name: Version
         run: |
-          version="$(cat VERSION)"
-          tag="linux-agent-v$version"
-          if [ "$GITHUB_REF_TYPE" = tag ] && [ "$GITHUB_REF_NAME" != "$tag" ]; then
-            echo "::error::Tag $GITHUB_REF_NAME doesn't match linux-agent/VERSION ($tag)."
-            exit 1
-          fi
-          if gh release view "$tag" >/dev/null 2>&1; then
-            echo "::notice::$tag is already published; bump linux-agent/VERSION to release this change."
-            echo "publish=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "publish=true" >> "$GITHUB_OUTPUT"
-          fi
+          version="$(../.github/scripts/next-version.sh VERSION linux-agent-v)"
+          # The agent and installer read VERSION from the tarball, so it carries the release's number.
+          echo "$version" > VERSION
           echo "VERSION=$version" >> "$GITHUB_ENV"
-          echo "TAG=$tag" >> "$GITHUB_ENV"
+          echo "TAG=linux-agent-v$version" >> "$GITHUB_ENV"
 
       - uses: actions/setup-python@v5
-        if: steps.tag.outputs.publish == 'true'
         with:
           python-version: "3.12"
 
       - name: Tests
-        if: steps.tag.outputs.publish == 'true'
         run: |
           bash -n claude-rc.sh install.sh build-release.sh
           python3 -m unittest discover -s tests -t tests
 
       - name: Build
-        if: steps.tag.outputs.publish == 'true'
         run: ./build-release.sh "$RUNNER_TEMP/out"
 
       - name: Publish (not latest)
-        if: steps.tag.outputs.publish == 'true'
         working-directory: ${{ runner.temp }}/out
         run: |
-          # --target creates the tag on this commit when it doesn't exist (a hand-pushed tag is used as it is).
+          # --target creates the tag on this commit.
           gh release create "$TAG" "claude-control-$VERSION.tar.gz" SHA256SUMS \
             --target "$GITHUB_SHA" --latest=false --title "Linux agent $VERSION" \
             --notes "claude-rc agent $VERSION for Linux PCs, built from main at ${GITHUB_SHA::7}. Installed agents update to it with \`claude-rc update\` or **Update** in the app. Manual install: see linux-agent/README.md. Verify with \`sha256sum -c SHA256SUMS\`."

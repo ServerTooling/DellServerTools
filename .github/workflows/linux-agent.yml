@@ -42,16 +42,11 @@ jobs:
       - name: Build the release assets
         run: ./build-release.sh "$RUNNER_TEMP/out" && (cd "$RUNNER_TEMP/out" && sha256sum -c SHA256SUMS)
 
-      - name: Will merging publish a release?
-        # Merging to main publishes linux-agent-v<VERSION> only if that release doesn't exist yet.
+      - name: Which version will merging publish?
+        # The release workflow numbers releases itself (.github/scripts/next-version.sh); nobody bumps VERSION.
         if: github.event_name == 'pull_request'
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          tag="linux-agent-v$(cat VERSION)"
-          if gh release view "$tag" >/dev/null 2>&1; then
-            echo "::warning::$tag is already published, so merging releases nothing. Bump linux-agent/VERSION to ship this change."
-          else
-            echo "::notice::Merging publishes $tag."
-          fi
+          echo "::notice::Merging publishes linux-agent-v$(../.github/scripts/next-version.sh VERSION linux-agent-v) (one patch more for each agent change merged before it)."
