@@ -22,3 +22,6 @@ keystore.properties
 
 # Python
 __pycache__/
+
+# Git worktrees (see CLAUDE.md)
+.claude/worktrees/

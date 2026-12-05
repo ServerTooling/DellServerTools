@@ -242,7 +242,7 @@ object ChatTimeline {
                 }
                 is ChatEvent.TurnEnd -> {
                     flushTools(); flushReply()
-                    open = maxOf(0, open - 1)
+                    if (!e.woke) open = maxOf(0, open - 1)  // a woke turn closes no message of ours
                     if (!e.ok) items += ChatItem.Ended("e${e.seq}", e.interrupted, e.error)
                 }
                 is ChatEvent.ModeChanged -> PermissionMode.fromWire(e.mode)?.let { m ->

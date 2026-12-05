@@ -20,6 +20,8 @@ fun repoRoot(): File? = generateSequence(File(System.getenv("DST_REPO") ?: Syste
 class RealAgent(
     /** Scripted replies for fake_claude.py: first substring of the message that matches picks the reply. */
     replies: Map<String, String> = emptyMap(),
+    /** Extra environment for the agent and fake_claude.py (e.g. FAKE_CLAUDE_BG_SECONDS). */
+    env: Map<String, String> = emptyMap(),
 ) : Closeable {
     private val process: Process
     val port: Int
@@ -39,6 +41,7 @@ class RealAgent(
             f.writeText(JSONObject(replies).toString())
             pb.environment()["FAKE_CLAUDE_REPLIES"] = f.path
         }
+        pb.environment().putAll(env)
         process = pb.start()
         val first = process.inputStream.bufferedReader().readLine() ?: error("the agent didn't start")
         val (_, p, l) = first.split(" ", limit = 3)
