@@ -2,6 +2,7 @@ package com.lilayam.dellservertools.desktop
 
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -152,10 +153,13 @@ fun ProfileEditScreen(services: Services, profileId: String?, onDone: () -> Unit
         Field(if (type == ServerType.IDRAC6) "SSH port" else "API / web port", port, { port = it }, "port")
         if (type == ServerType.IDRAC6) Field("Web (HTTPS) port, for the screen preview", webPort, { webPort = it }, "webPort")
         if (type == ServerType.PROXMOX) {
-            Field("SSH port (shell)", sshPort, { sshPort = it }, "sshPort")
+            // Side by side: the form stays short enough to show Save without scrolling.
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Box(Modifier.weight(1f)) { Field("SSH port (shell)", sshPort, { sshPort = it }, "sshPort") }
+                Box(Modifier.weight(1f)) { Field("pve-runners port", runnersPort, { runnersPort = it }, "runnersPort") }
+            }
             Field("Realm (pam or pve)", realm, { realm = it }, "realm")
             Field("API token ID (optional, user@realm!name)", tokenId, { tokenId = it }, "tokenId")
-            Field("pve-runners port (its web.listen)", runnersPort, { runnersPort = it }, "runnersPort")
         }
         OutlinedTextField(
             value = secret,

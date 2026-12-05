@@ -27,8 +27,8 @@ connections, tests for every behavior, no new dependencies without justification
 | ProxmoxScreens / ProxmoxViewModel | partial: login, TLS pinning, nodes/guests, start/shutdown/reboot/stop |
 | GuestActions, Create CT/VM, Edit guest, VmHardwareSections, Clone, Restore, Backup jobs, Firewall, Graphs, Node disks/system, Permissions, Storage | missing (core builders already compile in this module) |
 | ProxmoxShellScreen / GuestShell, VncScreen | missing (core/vnc and core/proxmox TermProxy/VncProxy are shared) |
-| ClaudeHostScreen / chat | missing (core/claude compiles here; CLAUDE_DEVICE secret kind exists; no permission/model/effort controls) |
-| RunnersScreen | missing (core `RunnersClient` compiles here) |
+| ClaudeHostScreen / chat | done (`desktop/claude/`): pairing (`LinuxPcEditScreen`, secret only in `SecretStore` as CLAUDE_DEVICE), Control Deck (folders, start/stop/restart/log/keys/autostart, terminal feed, host health, folder disk use + worktrees, clone/new folder, agent update), legacy RC/in-app mode switch, sessions (list/archive/rename/move to Remote Control), typed chat (permissions, reactions, attachments, downloads, new session, take over). Not ported: speak mode (phone-only), the per-chat permission-mode picker (the Claude app owns permission mode/model/effort) |
+| RunnersScreen | done (`desktop/runners/`): overview, actions (args, confirm, live output), settings (all field kinds, secrets, new pool, save/undo), add org/account in the browser; reached from the Proxmox screen's Runners button |
 | WebScreen | done differently: `ExternalLinks` opens http(s) pages (the profile's console page) in the default browser; no embedded browser/JCEF (not worth ~100 MB) |
 | Updater (UpdateViewModel) | done: `WindowsUpdate` + `UpdateController` + banner; lists releases, keeps only `windows-v*`, verifies the MSI's SHA-256, runs msiexec; MSI not Authenticode-signed yet. Workflow: `.github/workflows/windows-release.yml` (untested on a real runner) |
 | pc-console (legacy Java console) | linked: iDRAC card has a "Java console help" button opening `pc-console/` on GitHub; launching the script from the app is not done |
