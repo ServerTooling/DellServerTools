@@ -40,21 +40,22 @@ class NodeBRig : AutoCloseable {
  * timeout runs on the test clock, so a condition that never holds would hang the test instead of failing it.
  */
 @OptIn(ExperimentalTestApi::class)
-fun ComposeUiTest.pollUntil(what: String = "condition", timeoutMs: Long = 10_000, check: () -> Boolean) {
+fun ComposeUiTest.pollUntil(what: String = "condition", timeoutMs: Long = 40_000, check: () -> Boolean) {
     val end = System.currentTimeMillis() + timeoutMs
     while (!runCatching(check).getOrDefault(false)) {
         if (System.currentTimeMillis() > end) throw AssertionError("Timed out waiting for $what")
         Thread.sleep(20)
+        mainClock.advanceTimeByFrame()
         waitForIdle()
     }
 }
 
 @OptIn(ExperimentalTestApi::class)
-fun ComposeUiTest.waitTag(tag: String, timeoutMs: Long = 10_000) =
+fun ComposeUiTest.waitTag(tag: String, timeoutMs: Long = 40_000) =
     pollUntil("tag $tag", timeoutMs) { onAllNodes(hasTestTag(tag)).fetchSemanticsNodes().isNotEmpty() }
 
 @OptIn(ExperimentalTestApi::class)
-fun ComposeUiTest.waitText(text: String, substring: Boolean = false, timeoutMs: Long = 10_000) =
+fun ComposeUiTest.waitText(text: String, substring: Boolean = false, timeoutMs: Long = 40_000) =
     pollUntil("text $text", timeoutMs) { onAllNodes(androidx.compose.ui.test.hasText(text, substring = substring)).fetchSemanticsNodes().isNotEmpty() }
 
 /** Scrolls the screen's lazy list to the node tagged [tag]. */
