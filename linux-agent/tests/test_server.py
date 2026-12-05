@@ -1,10 +1,14 @@
 """The agent's HTTP API: Tailscale owner check, CSRF header, pairing, signatures and the endpoints."""
 import secrets
+import shutil
+import subprocess
 import time
 import unittest
 from unittest import mock
 
-from helpers import OWNER, ROOT, Running, calls, server
+from helpers import HOME, OWNER, ROOT, Running, calls, server
+
+import stats
 
 SECRET = "ab" * 32
 
@@ -149,6 +153,43 @@ class AgentTest(unittest.TestCase):
         f = next(f for f in body["folders"] if f["name"] == "myproject")
         self.assertEqual("down", f["health"])
         self.assertFalse(f["autostart"])
+
+    def test_linked_worktree_siblings_are_not_listed_but_submodules_and_plain_folders_are(self):
+        made = [ROOT / n for n in ("wtparent", "wtparent-feature", "wt-relative", "wt-bare", "sub-style", "plain")]
+        self.addCleanup(lambda: [shutil.rmtree(d, ignore_errors=True) for d in made])
+        git = ["git", "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "init.defaultBranch=main"]
+        subprocess.run([*git, "init", "-q", str(made[0])], check=True)
+        subprocess.run([*git, "-C", str(made[0]), "commit", "-q", "--allow-empty", "-m", "x"], check=True)
+        subprocess.run([*git, "-C", str(made[0]), "worktree", "add", "-q", str(made[1])], check=True)
+        for d in made[2:]:
+            d.mkdir()
+        (made[2] / ".git").write_text("gitdir: ../wtparent/.git/worktrees/wt-relative\n")  # relative gitdir
+        (made[3] / ".git").write_text("gitdir: /srv/git/myproject.git/worktrees/wt-bare\n")  # bare repo's worktree
+        (made[4] / ".git").write_text("gitdir: ../wtparent/.git/modules/sub-style\n")  # a submodule checkout
+
+        code, body = self.agent.signed("GET", "/api/v1/folders", secret=SECRET)
+        self.assertEqual(200, code)
+        names = {f["name"] for f in body["folders"]}
+        self.assertLessEqual({"wtparent", "sub-style", "plain", "myproject"}, names)
+        self.assertFalse(names & {"wtparent-feature", "wt-relative", "wt-bare"}, names)
+        code, body = self.agent.signed("POST", "/api/v1/action", {"folder": "wtparent-feature", "action": "start"},
+                                       secret=SECRET)
+        self.assertEqual((400, "unknown_folder"), (code, body["code"]))
+
+        # The repository it belongs to still reports it (with its size) among its worktrees.
+        trees = stats.folder_disk(made[0], home=HOME)["worktrees"]
+        self.assertEqual(["~/repos/wtparent-feature"], [t["path"] for t in trees])
+
+    def test_a_linked_worktree_marked_to_start_at_boot_stays_listed(self):
+        wt = ROOT / "wt-autostart"
+        wt.mkdir()
+        self.addCleanup(shutil.rmtree, wt, ignore_errors=True)
+        (wt / ".git").write_text("gitdir: ../myproject/.git/worktrees/wt-autostart\n")
+        self.assertNotIn("wt-autostart", server.folders())
+        server.AUTOSTART_FILE.parent.mkdir(parents=True, exist_ok=True)
+        server.AUTOSTART_FILE.write_text(f"{wt.resolve()}\n")
+        self.addCleanup(server.AUTOSTART_FILE.unlink, missing_ok=True)
+        self.assertIn("wt-autostart", server.folders())  # boot starts it, so the app shows it and can turn it off
 
     def test_action_runs_claude_rc_on_a_listed_folder_only(self):
         code, body = self.agent.signed("POST", "/api/v1/action", {"folder": "myproject", "action": "start"}, secret=SECRET)
