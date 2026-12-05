@@ -1,0 +1,395 @@
+package com.lilayam.dellservertools.desktop.claude
+
+import com.lilayam.dellservertools.core.claude.CachedChat
+import com.lilayam.dellservertools.core.claude.ChatCache
+import com.lilayam.dellservertools.core.claude.ChatEvent
+import com.lilayam.dellservertools.core.claude.ChatFile
+import com.lilayam.dellservertools.core.claude.ChatItem
+import com.lilayam.dellservertools.core.claude.ChatSync
+import com.lilayam.dellservertools.core.claude.ChatSyncState
+import com.lilayam.dellservertools.core.claude.ChatTarget
+import com.lilayam.dellservertools.core.claude.ChatUploader
+import com.lilayam.dellservertools.core.claude.ClaudeApiException
+import com.lilayam.dellservertools.core.claude.ClaudeChatInfo
+import com.lilayam.dellservertools.core.claude.ClaudeHostClient
+import com.lilayam.dellservertools.core.claude.ClaudeSession
+import com.lilayam.dellservertools.core.claude.chatApi
+import com.lilayam.dellservertools.core.claude.target
+import java.io.File
+import java.io.FileInputStream
+import java.io.IOException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+/** A file being attached to the next message. */
+data class Attachment(val key: String, val name: String, val size: Long, val sent: Long = 0, val file: ChatFile? = null, val error: String? = null) {
+    val done: Boolean get() = file != null
+}
+
+/** One step of "Bringing Claude up". */
+data class ConnectStep(val label: String, val done: Boolean, val failed: Boolean = false)
+
+data class ClaudeChatUiState(
+    val folder: String = "",
+    val host: String = "",
+    val connecting: Boolean = false,
+    val steps: List<ConnectStep> = emptyList(),
+    val error: String? = null,
+    val chat: ClaudeChatInfo? = null,
+    val sync: ChatSyncState = ChatSyncState(),
+    val attachments: List<Attachment> = emptyList(),
+    /** Files being downloaded, by file id, with the bytes so far. */
+    val downloads: Map<String, Long> = emptyMap(),
+    /** Agent 1.4.0+: several sessions per folder, the sessions list shows. */
+    val hasSessions: Boolean = false,
+    /** "New session" was clicked in a chat with messages: asking before a new session starts. */
+    val confirmNew: Boolean = false,
+    val canMoveToRemoteControl: Boolean = false,
+    val canReact: Boolean = false,
+    val confirmMove: Boolean = false,
+    val canRename: Boolean = false,
+    val confirmRename: Boolean = false,
+    /** This chat's conversation moved to Remote Control: the screen goes back to the PC. */
+    val movedToRemoteControl: Boolean = false,
+    /** Opening this conversation failed because Remote Control uses it: offering to move it into the app. */
+    val takeOverOffer: String? = null,
+    val message: String? = null,
+)
+
+/** This computer's copy of each chat (history survives restarts and lost connections); no secrets in it. */
+class FileChatCache(private val dir: File) : ChatCache {
+    private fun file(key: String) = File(dir, key.replace(Regex("[^A-Za-z0-9._-]"), "_") + ".json")
+
+    override fun load(key: String): CachedChat? = runCatching { CachedChat.fromJson(file(key).readText()) }.getOrNull()
+
+    override fun save(key: String, chat: CachedChat) {
+        runCatching {
+            dir.mkdirs()
+            val f = file(key)
+            val tmp = File(f.path + ".tmp")
+            tmp.writeText(chat.toJson())
+            Files.move(tmp.toPath(), f.toPath(), StandardCopyOption.REPLACE_EXISTING)
+        }
+    }
+}
+
+/**
+ * In-app chat with Claude Code in one folder of a Linux PC (linux-agent/API.md, "In-app chats"), typed. A port of the
+ * Android `ClaudeChatViewModel` without speak mode, and without the permission-mode picker: the Claude app owns
+ * permission mode, model and effort, so this app never sets them.
+ */
+class ClaudeChatController(
+    private val scope: CoroutineScope,
+    /** Where chat histories and downloaded files go (the app-data folder). */
+    private val dataDir: File,
+) {
+    private val _state = MutableStateFlow(ClaudeChatUiState())
+    val state: StateFlow<ClaudeChatUiState> = _state.asStateFlow()
+
+    @Volatile
+    private var client: ClaudeHostClient? = null
+    private var sync: ChatSync? = null
+    private var syncJob: Job? = null
+    private val cache = FileChatCache(File(dataDir, "claude-chats"))
+    private val uploads = java.util.concurrent.ConcurrentHashMap<String, Job>()
+
+    val sessions = ClaudeSessionList(scope) { client }
+
+    /** Opens [target] in [folder] (by default the chat used last). */
+    fun open(client: ClaudeHostClient, folder: String, target: ChatTarget = ChatTarget.Last) {
+        close()
+        this.client = client
+        _state.value = ClaudeChatUiState(folder = folder, host = client.baseUrl.substringAfter("://").substringBeforeLast(":"),
+            connecting = true, steps = listOf(ConnectStep("Agent reached over Tailscale", false)))
+        scope.launch(Dispatchers.IO) {
+            val result = runCatching {
+                val info = client.info()
+                _state.update {
+                    it.copy(hasSessions = info.hasSessions, canMoveToRemoteControl = info.hasMoveToRemoteControl,
+                        canRename = info.hasRenameSession, canReact = info.hasReactions)
+                }
+                step(0, "Agent reached over Tailscale")
+                addStep("Starting Claude in ~/repos/$folder")
+                client.startChat(folder, target)
+            }
+            if (client !== this@ClaudeChatController.client) return@launch
+            result.onSuccess { chat ->
+                step(1, "Claude is up in ~/repos/$folder")
+                attach(client, chat)
+            }.onFailure { e ->
+                val rcHasIt = e is ClaudeApiException && e.code == "remote_control_session" && target is ChatTarget.Session
+                _state.update { s ->
+                    s.copy(connecting = false, error = ClaudeErrors.describe(e),
+                        takeOverOffer = if (rcHasIt) (target as ChatTarget.Session).session else null,
+                        steps = s.steps.mapIndexed { i, st -> if (i == s.steps.lastIndex && !st.done) st.copy(failed = true) else st })
+                }
+            }
+        }
+    }
+
+    private fun step(i: Int, label: String) = _state.update { s ->
+        s.copy(steps = s.steps.mapIndexed { j, st -> if (j == i) ConnectStep(label, true) else st })
+    }
+
+    private fun addStep(label: String) = _state.update { it.copy(steps = it.steps + ConnectStep(label, false)) }
+
+    private fun attach(client: ClaudeHostClient, chat: ClaudeChatInfo) {
+        val key = "${client.baseUrl.substringAfter("://")}-${chat.id}"
+        val s = ChatSync(client.chatApi(), chat.id, cache, key)
+        sync = s
+        _state.update { it.copy(connecting = false, error = null, chat = chat, sync = s.state.value) }
+        syncJob = scope.launch {
+            s.state.collect { st -> _state.update { it.copy(sync = st, chat = st.chat ?: it.chat) } }
+        }
+        s.start(scope)
+    }
+
+    /** Asks first when this chat has messages (it stays saved, reachable from the sessions list). */
+    fun newChat() {
+        val hasMessages = _state.value.sync.events.any { it is ChatEvent.User } || _state.value.sync.outgoing.isNotEmpty()
+        if (hasMessages) _state.update { it.copy(confirmNew = true) } else startNewChat()
+    }
+
+    fun cancelNewChat() = _state.update { it.copy(confirmNew = false) }
+
+    fun startNewChat() {
+        val c = client ?: return
+        sessions.hide()
+        open(c, _state.value.folder, ChatTarget.New)
+    }
+
+    fun showSessions() = sessions.show(_state.value.folder)
+
+    /** Switches to another session; the one left keeps going on the PC. */
+    fun openSession(s: ClaudeSession) {
+        val c = client ?: return
+        sessions.hide()
+        open(c, _state.value.folder, s.target())
+    }
+
+    fun askMoveToRemoteControl() = _state.update { it.copy(confirmMove = true) }
+
+    fun cancelMoveToRemoteControl() = _state.update { it.copy(confirmMove = false) }
+
+    /** Moves this chat's conversation to Remote Control (the chat stops; Sessions moves it back). */
+    fun moveToRemoteControl() {
+        val chat = _state.value.chat ?: return
+        val session = chat.session ?: return
+        _state.update { it.copy(confirmMove = false) }
+        moveToRemoteControl(ClaudeSession(session, chat.title, chat.updated, false, chat.id, chat.running, chat.busy))
+    }
+
+    fun moveToRemoteControl(s: ClaudeSession) {
+        sessions.moveToRemoteControl(_state.value.folder, s, onFailed = { msg -> _state.update { it.copy(message = msg) } }) {
+            if (s.chat != null && s.chat == _state.value.chat?.id) {
+                sessions.hide()
+                _state.update { it.copy(movedToRemoteControl = true) }
+            }
+        }
+    }
+
+    fun askRename() = _state.update { it.copy(confirmRename = true) }
+
+    fun cancelRename() = _state.update { it.copy(confirmRename = false) }
+
+    fun rename(title: String) {
+        val chat = _state.value.chat ?: return
+        val session = chat.session ?: return
+        _state.update { it.copy(confirmRename = false) }
+        rename(ClaudeSession(session, chat.title, chat.updated, false, chat.id, chat.running, chat.busy), title)
+    }
+
+    fun rename(s: ClaudeSession, title: String) {
+        sessions.rename(_state.value.folder, s, title, onFailed = { msg -> _state.update { it.copy(message = msg) } }) { t ->
+            _state.update { st ->
+                if (st.chat?.session == s.session) st.copy(chat = st.chat.copy(title = t), message = "Renamed to “$t”.") else st
+            }
+        }
+    }
+
+    /** Moves Remote Control's conversation into the app (Remote Control stops). */
+    fun takeOver() {
+        val c = client ?: return
+        open(c, _state.value.folder, ChatTarget.TakeOver(_state.value.takeOverOffer))
+    }
+
+    fun retryConnect() {
+        val c = client ?: return
+        open(c, _state.value.folder)
+    }
+
+    // ------------------------------------------------------------------ typing
+
+    fun send(text: String) {
+        val s = sync ?: return
+        val atts = _state.value.attachments
+        if (atts.any { !it.done && it.error == null }) {
+            _state.update { it.copy(message = "Wait for the files to finish uploading.") }
+            return
+        }
+        val files = atts.mapNotNull { it.file }
+        if (text.isBlank() && files.isEmpty()) return
+        s.enqueue(text.trim(), voice = false, files = files)
+        _state.update { it.copy(attachments = emptyList()) }
+    }
+
+    fun retry(id: String) = sync?.retry(id)
+
+    fun discard(id: String) = sync?.discard(id)
+
+    fun interrupt() {
+        val c = client ?: return
+        val chat = sync?.chatId ?: return
+        scope.launch(Dispatchers.IO) {
+            runCatching { c.interrupt(chat) }
+                .onFailure { e -> _state.update { it.copy(message = "Couldn't stop Claude: ${ClaudeErrors.describe(e)}") } }
+        }
+    }
+
+    /** Answers Claude's question to use a tool (allow once / deny). */
+    fun answer(id: String, allow: Boolean) {
+        val c = client ?: return
+        val chat = sync?.chatId ?: return
+        scope.launch(Dispatchers.IO) {
+            runCatching { c.answerPermission(chat, id, allow) }.onFailure { e ->
+                val msg = if (e is ClaudeApiException && e.code == "already_answered") "That question was already answered."
+                else "Couldn't answer: ${ClaudeErrors.describe(e)}"
+                _state.update { it.copy(message = msg) }
+            }
+        }
+    }
+
+    /** Reacts to Claude's [reply] with [emoji]; the reply's own emoji again removes it. */
+    fun react(reply: ChatItem.Reply, emoji: String) {
+        val c = client ?: return
+        val chat = sync?.chatId ?: return
+        val seq = reply.seq ?: return
+        if (!_state.value.canReact) return
+        val next = if (reply.reaction == emoji) null else emoji
+        scope.launch(Dispatchers.IO) {
+            runCatching { c.react(chat, seq, next) }
+                .onFailure { e -> _state.update { it.copy(message = "Couldn't react: ${ClaudeErrors.describe(e)}") } }
+        }
+    }
+
+    // ------------------------------------------------------------------ attachments
+
+    /** Uploads [file] in chunks (resuming after a dropped connection) to attach it to the next message. */
+    fun attach(file: File) {
+        val c = client ?: return
+        val chat = sync?.chatId ?: return
+        val name = file.name
+        val size = file.length()
+        val key = ChatSync.newId()
+        _state.update { it.copy(attachments = it.attachments + Attachment(key, name, size)) }
+        uploads[key] = scope.launch(Dispatchers.IO) {
+            val result = runCatching {
+                val uploader = ChatUploader({ ch, id, n, off, tot, b, len -> c.uploadChunk(ch, id, n, off, tot, b, len) })
+                uploader.upload(chat, name, size, { offset ->
+                    FileInputStream(file).also { input ->
+                        var skipped = 0L
+                        while (skipped < offset) {
+                            val n = input.skip(offset - skipped)
+                            if (n <= 0) break
+                            skipped += n
+                        }
+                    }
+                }, uploadId = key, progress = { sent ->
+                    _state.update { s -> s.copy(attachments = s.attachments.map { if (it.key == key) it.copy(sent = sent) else it }) }
+                })
+            }
+            result.onSuccess { f ->
+                _state.update { s -> s.copy(attachments = s.attachments.map { if (it.key == key) it.copy(file = f, sent = f.size, size = f.size) else it }) }
+            }.onFailure { e ->
+                _state.update { s -> s.copy(attachments = s.attachments.map { if (it.key == key) it.copy(error = ClaudeErrors.describe(e)) else it }) }
+            }
+            uploads.remove(key)
+        }
+    }
+
+    fun removeAttachment(key: String) {
+        uploads.remove(key)?.cancel()
+        _state.update { s -> s.copy(attachments = s.attachments.filterNot { it.key == key }) }
+    }
+
+    /** Downloads a chat file into `claude-files/` (resuming a partial one), then hands it to [then]. */
+    fun download(file: ChatFile, then: (File) -> Unit) {
+        val c = client ?: return
+        val chat = sync?.chatId ?: return
+        if (file.fileId in _state.value.downloads) return
+        val dest = ChatFiles.destination(File(dataDir, "claude-files"), file)
+        if (dest.length() == file.size && file.size > 0) {
+            then(dest)
+            return
+        }
+        _state.update { it.copy(downloads = it.downloads + (file.fileId to 0L)) }
+        scope.launch(Dispatchers.IO) {
+            val result = runCatching {
+                dest.parentFile.mkdirs()
+                val part = File(dest.parentFile, dest.name + ".part")
+                var tries = 0
+                while (part.length() < file.size || file.size == 0L) {
+                    try {
+                        java.io.FileOutputStream(part, true).use { out -> c.download(chat, file.fileId, out, part.length()) }
+                        if (file.size == 0L) break
+                    } catch (e: IOException) {
+                        if (e is ClaudeApiException && e.httpStatus in 400..499 && e.httpStatus != 416) throw e
+                        if (++tries > 5) throw e
+                        delay(1_000L * tries)
+                    }
+                    _state.update { it.copy(downloads = it.downloads + (file.fileId to part.length())) }
+                }
+                Files.move(part.toPath(), dest.toPath(), StandardCopyOption.REPLACE_EXISTING)
+                dest
+            }
+            _state.update { it.copy(downloads = it.downloads - file.fileId) }
+            result.onSuccess(then).onFailure { e ->
+                _state.update { it.copy(message = "Couldn't download ${file.name}: ${ClaudeErrors.describe(e)}") }
+            }
+        }
+    }
+
+    fun clearMessage() = _state.update { it.copy(message = null) }
+
+    fun close() {
+        sync?.stop()
+        sync = null
+        syncJob?.cancel()
+        syncJob = null
+        uploads.values.forEach { it.cancel() }
+        uploads.clear()
+    }
+}
+
+/** Where a downloaded chat file goes, and whether it is safe to hand straight to its default app. */
+object ChatFiles {
+    /**
+     * `base/<fileId>/<name>`, both cleaned so a name from the PC (`..\..\x.exe`, `C:`, control characters) can never
+     * leave [base] or make an odd Windows file name.
+     */
+    fun destination(base: File, file: ChatFile): File {
+        val id = file.fileId.replace(Regex("[^A-Za-z0-9._-]"), "_").trim('.').ifBlank { "file" }
+        val name = file.name.substringAfterLast('/').substringAfterLast('\\')
+            .replace(Regex("[\\x00-\\x1f<>:\"|?*]"), "_").trim(' ', '.').ifBlank { "file" }.take(150)
+        val dest = File(File(base, id), name)
+        require(dest.canonicalPath.startsWith(base.canonicalPath + File.separator)) { "bad file name" }
+        return dest
+    }
+
+    /** Types opened directly; anything else (scripts, executables, HTML) only has its folder shown. */
+    private val OPENABLE = setOf(
+        "png", "jpg", "jpeg", "gif", "webp", "bmp", "pdf", "txt", "md", "log", "csv", "json",
+        "mp3", "wav", "ogg", "m4a", "flac", "mp4", "webm", "mov", "mkv",
+    )
+
+    fun safeToOpen(file: File): Boolean = file.extension.lowercase() in OPENABLE
+}

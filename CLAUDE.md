@@ -9,6 +9,7 @@ A monorepo, one folder per component, each with its own release stream:
 - `android/`: an Android app (Kotlin, Jetpack Compose, package `com.lilayam.dellservertools`) for managing a Dell iDRAC6, the Proxmox VE host on it, and Claude Code Remote Control on Linux PCs. Everything runs on the phone; there is no backend.
 - `linux-agent/`: the claude-rc agent the app talks to on Linux PCs (bash + Python stdlib). It has its own `CLAUDE.md`; `linux-agent/API.md` is the contract with `core/claude/`.
 - `pve-runners/`: the Proxmox GitHub runners service (Go, its own module; run `go test ./...` from that folder). It has its own `CLAUDE.md` with its rules (public-repo privacy scan, private repos only, runners off the LAN). The app's GitHub runners screens talk to its web API.
+- `windows/`: a Windows desktop app (Kotlin, Compose Desktop; own `CLAUDE.md`) mirroring the Android app. It compiles `android/.../core/` as a shared source root, so core changes affect both builds; run `./gradlew test` from that folder. Releases use tag prefix `windows-v*` with `--latest=false`.
 - `pc-console/`: a separate Windows PowerShell launcher for Dell's legacy Java iDRAC6 console, unrelated to the Gradle build.
 
 ## Public repository: no personal data
