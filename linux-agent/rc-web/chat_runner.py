@@ -44,6 +44,8 @@ from datetime import datetime
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import claude_env  # noqa: E402  (next to this file; -I keeps the script dir off sys.path)
 
 
 def code_version(root=HERE.parent):
@@ -131,11 +133,11 @@ def silent_reactions_line(pending, snippets):
 
 
 def clean_env():
-    env = {**os.environ, "PATH": f"{Path.home()}/.local/bin:/usr/local/bin:/usr/bin:/bin"}
-    for k in list(env):  # don't leak a parent Claude session's settings into this one
-        if k.startswith(("CLAUDE", "ANTHROPIC")) and k not in ("CLAUDE_BIN",):
+    # No API key, base URL or model override (they'd win over the user's login: see claude_env.py)...
+    env = claude_env.scrubbed({**os.environ, "PATH": f"{Path.home()}/.local/bin:/usr/local/bin:/usr/bin:/bin"})
+    for k in list(env):  # ...nor a parent Claude session's or the agent's own settings (CLAUDE_BIN, CLAUDE_RC_*)
+        if k.startswith("CLAUDE"):
             env.pop(k)
-    env.pop("CLAUDE_BIN", None)
     # A permission question waits for the phone, which can take a while; don't let Claude give up on it.
     env["MCP_TOOL_TIMEOUT"] = str(24 * 3600 * 1000)
     # system/session_state_changed "idle": the fallback that ends turns a Claude Code without user_message_uuids

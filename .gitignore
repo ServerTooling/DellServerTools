@@ -25,3 +25,8 @@ __pycache__/
 
 # Git worktrees (see CLAUDE.md)
 .claude/worktrees/
+
+# Windows desktop app (windows/)
+windows/.gradle/
+windows/.kotlin/
+windows/build/
