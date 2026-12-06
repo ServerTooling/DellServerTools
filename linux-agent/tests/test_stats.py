@@ -179,6 +179,23 @@ class DiskTest(unittest.TestCase):
         sizes.get(folders)
         self.assertEqual(4, len(calls))            # stale: measured again
 
+    def test_a_worktree_deleted_since_the_measurement_is_left_out(self):
+        trees = [{"path": ".claude/worktrees/kept", "branch": "a", "sizeBytes": 10, "prunable": False},
+                 {"path": ".claude/worktrees/deleted", "branch": "b", "sizeBytes": 20, "prunable": False},
+                 {"path": str(self.root / "outside"), "branch": "c", "sizeBytes": 30, "prunable": False},
+                 {"path": ".claude/worktrees/prunable", "branch": "d", "sizeBytes": 0, "prunable": True}]
+        dirs = [self.repo / ".claude/worktrees/kept", self.repo / ".claude/worktrees/deleted", self.root / "outside"]
+        for d in dirs:
+            d.mkdir(parents=True)
+        sizes = stats.DiskSizes(measure=lambda p: {"sizeBytes": 100, "worktreesBytes": 60, "worktrees": trees},
+                                clock=lambda: 1000.0, background=False)
+        self.assertEqual(trees, sizes.get({"myproject": self.repo})["myproject"]["worktrees"])
+        dirs[1].rmdir()
+        dirs[2].rmdir()
+        got = sizes.get({"myproject": self.repo})["myproject"]  # still the cached measurement
+        self.assertEqual(["a", "d"], [w["branch"] for w in got["worktrees"]])
+        self.assertEqual((50, 10), (got["sizeBytes"], got["worktreesBytes"]))
+
 
 if __name__ == "__main__":
     unittest.main()

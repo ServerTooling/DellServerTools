@@ -208,6 +208,7 @@ Agent 1.1.0+; an older agent answers 404, so a client should hide its host-healt
   worktrees outside it (nothing counted twice). `worktrees` are the repository's linked git worktrees (not the
   folder itself): `path` relative to the folder when inside it (e.g. Claude's `.claude/worktrees/…`), else
   `~/…`; `branch` is `null` when detached; `prunable` means git lists it but its directory is gone (size 0).
+  A worktree deleted since the measurement is left out at once, sizes included.
 
 ### `GET /api/v1/usage` (additive)
 

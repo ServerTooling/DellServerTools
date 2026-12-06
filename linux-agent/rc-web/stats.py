@@ -244,6 +244,18 @@ def folder_disk(path, home=None, run=subprocess.run):
     return {"sizeBytes": size, "worktreesBytes": sum(t["sizeBytes"] for t in trees), "worktrees": trees}
 
 
+def without_deleted(disk, path):
+    """A measured `folder_disk` without the worktrees deleted since: the measurement can be old (it is only
+    renewed when someone asks), and a deleted worktree would still ask to be cleaned up."""
+    def there(t):  # a prunable one had no folder when measured either; git still lists it
+        return t["prunable"] or os.path.lexists(os.path.join(path, os.path.expanduser(t["path"])))
+
+    trees = [t for t in disk["worktrees"] if there(t)]
+    gone = sum(t["sizeBytes"] for t in disk["worktrees"]) - sum(t["sizeBytes"] for t in trees)
+    return {**disk, "sizeBytes": max(0, disk["sizeBytes"] - gone),
+            "worktreesBytes": max(0, disk["worktreesBytes"] - gone), "worktrees": trees}
+
+
 class DiskSizes:
     """Folder sizes, measured in a background thread at most every DISK_TTL seconds, so a stats call
     never waits for a walk of the disk. Until the first walk finishes a folder has no entry."""
@@ -266,7 +278,8 @@ class DiskSizes:
             else:
                 self._refresh(dict(folders))
         with self._lock:
-            return {n: v for n, v in self._sizes.items() if n in folders}
+            sizes = {n: v for n, v in self._sizes.items() if n in folders}
+        return {n: without_deleted(v, folders[n]) for n, v in sizes.items()}
 
     def _refresh(self, folders):
         sizes = {}
