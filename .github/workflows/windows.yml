@@ -1,7 +1,8 @@
 name: windows
 
 # Tests for the Windows desktop app. They run headless on Linux (Compose UI tests, the shared core tests and the
-# in-process fakes), so no Windows runner is needed here; packaging is in windows-release.yml.
+# in-process fakes); GitHub's Windows runners have no GPU and draw some screens far too slowly for UI tests.
+# windows-release.yml runs the same tests on Linux before it packages the MSI on Windows.
 on:
   pull_request:
     paths:
@@ -33,3 +34,4 @@ jobs:
           distribution: temurin
           java-version: "17"
       - run: ./gradlew test --no-daemon
+
