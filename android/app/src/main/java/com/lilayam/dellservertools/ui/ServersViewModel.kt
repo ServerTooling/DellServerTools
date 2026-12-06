@@ -64,6 +64,9 @@ sealed interface Screen {
     /** The assistant's memory on a Linux PC (agent feature `memory`). */
     data class Memory(val profileId: String, val open: String? = null) : Screen
 
+    /** The phone's own reminders (not tied to any device). */
+    data object Reminders : Screen
+
     /** Search over a Linux PC's conversations and memory notes (agent feature `search`). */
     data class Search(val profileId: String) : Screen
     /** Text shared to the app, to be saved as a memory; no profile yet, the screen picks the PC. */
