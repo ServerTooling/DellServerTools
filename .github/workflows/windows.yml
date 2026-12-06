@@ -1,0 +1,35 @@
+name: windows
+
+# Tests for the Windows desktop app. They run headless on Linux (Compose UI tests, the shared core tests and the
+# in-process fakes), so no Windows runner is needed here; packaging is in windows-release.yml.
+on:
+  pull_request:
+    paths:
+      - "windows/**"
+      # The app compiles android/.../core as a shared source root and reuses its fakes.
+      - "android/app/src/main/java/com/lilayam/dellservertools/core/**"
+      - "android/app/src/test/java/com/lilayam/dellservertools/core/**"
+      - "android/app/src/test/java/com/lilayam/dellservertools/integration/**"
+      - "android/app/src/sharedTest/java/com/lilayam/dellservertools/testing/**"
+      - ".github/workflows/windows.yml"
+  push:
+    branches: [main]
+    paths:
+      - "windows/**"
+      - "android/app/src/main/java/com/lilayam/dellservertools/core/**"
+      - ".github/workflows/windows.yml"
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: windows
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - run: ./gradlew test --no-daemon

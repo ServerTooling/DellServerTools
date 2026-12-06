@@ -1,0 +1,51 @@
+# Dell Server Tools for Windows
+
+A Windows desktop app (Kotlin + Compose Multiplatform for Desktop) that mirrors the Android app in `../android/`:
+manage a Dell iDRAC6 and the Proxmox VE host on it from a PC. Everything runs locally, there is no backend.
+
+Status: foundation. See "Parity" for what exists and what is still to port.
+
+## Build and run
+
+Needs JDK 17. `./gradlew` bootstraps Gradle 8.10.2.
+
+```bash
+./gradlew run            # start the app
+./gradlew test           # unit + integration + Compose UI tests (headless, runs on Linux/macOS/Windows)
+./gradlew packageMsi     # Windows installer: build/compose/binaries/main/msi/
+./gradlew packageExe     # Windows .exe installer
+```
+
+`packageMsi`/`packageExe` must run on Windows (jpackage needs the WiX Toolset 3.x on the PATH, which a
+`windows-latest` runner has); they cannot be cross-built on Linux. `./gradlew packageDeb` works on Linux as a
+packaging smoke test.
+
+## How the shared code works
+
+`../android/app/src/main/java/com/lilayam/dellservertools/core/` is platform-independent (the only "Android"
+thing it uses is `org.json`, which is a normal dependency here). `build.gradle.kts` compiles that directory
+into this module as an extra source root, so there is one copy and the Android build is untouched.
+`core/update/` is excluded (the Android updater reads `releases/latest`).
+
+The Android app's own `core/` unit tests, the Proxmox/iDRAC/SSH integration tests and their fakes
+(`FakeProxmox`, `FakeIdracWeb`, an in-process iDRAC6-style SSHD) are copied into `build/shared-android-tests`
+by the `syncSharedTests` task and run by `./gradlew test` too.
+
+## Data and secrets
+
+Files live in `%APPDATA%\DellServerTools\` (`profiles.json`, `trust.json` with pinned TLS/SSH fingerprints,
+`secrets.json`). Passwords and API token secrets are protected with Windows DPAPI (`CryptProtectData`, via
+`jna-platform`): only the same Windows user can decrypt them. On non-Windows development hosts a clearly weaker
+AES key file is used instead (`FileKeyProtector`, documented TODO). Secrets are never logged.
+
+The iDRAC6's legacy SSH algorithms are enabled for iDRAC profiles only (`SshShellSession(legacyAlgorithms = ...)`).
+
+## Parity with the Android app
+
+See the checklist in `CLAUDE.md`. Done: server profiles, SSH terminal with quick commands (racadm power
+actions ask first), iDRAC screen preview, Proxmox login with certificate pinning, node/guest list and
+start/shutdown/reboot/stop. Also: in-app updater (own `windows-v*` releases only). Not yet: the rest of the Proxmox screens, Claude host /
+Control Deck, GitHub runners.
+
+For the graphical iDRAC console (the legacy Java viewer) on Windows use `../pc-console/`, which is a
+separate PowerShell launcher.
