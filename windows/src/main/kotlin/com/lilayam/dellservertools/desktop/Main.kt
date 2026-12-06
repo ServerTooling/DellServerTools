@@ -54,6 +54,11 @@ fun main() = application {
         runnerAlerts.start()
         onDispose { runnerAlerts.stop() }
     }
+    // Reminders: tray notifications while the app runs; ones missed while it was closed are announced at this start.
+    DisposableEffect(Unit) {
+        services.reminders.start(scope, notify = { a -> tray.sendNotification(Notification(a.title, a.text, Notification.Type.Info)) })
+        onDispose { services.reminders.stop() }
+    }
     var window by remember { mutableStateOf<ComposeWindow?>(null) }
     val windowState = rememberWindowState()
     val showWindow = {
