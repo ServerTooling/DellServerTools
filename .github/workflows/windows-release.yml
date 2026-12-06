@@ -42,7 +42,10 @@ jobs:
         run: |
           base=$(tr -d ' \r\n' < VERSION | cut -d. -f1-2)
           echo "APP_VERSION_NAME=${base}.${GITHUB_RUN_NUMBER}" >> "$GITHUB_ENV"
+      # Tests gate the MSI. The Gradle test task and each test have their own time limits, so a hang fails fast
+      # instead of running to the job timeout.
       - run: ./gradlew test --no-daemon
+        timeout-minutes: 22
       - run: ./gradlew packageMsi --no-daemon
       - name: Publish
         run: |
