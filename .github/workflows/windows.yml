@@ -1,7 +1,8 @@
 name: windows
 
-# Tests for the Windows desktop app: headless on Linux (fast) and on a Windows runner (what the release job runs, so
-# a Windows-only failure shows on the PR, not after the merge). Packaging is in windows-release.yml.
+# Tests for the Windows desktop app. They run headless on Linux (Compose UI tests, the shared core tests and the
+# in-process fakes); GitHub's Windows runners have no GPU and draw some screens far too slowly for UI tests.
+# windows-release.yml runs the same tests on Linux before it packages the MSI on Windows.
 on:
   pull_request:
     paths:
@@ -34,17 +35,3 @@ jobs:
           java-version: "17"
       - run: ./gradlew test --no-daemon
 
-  test-windows:
-    runs-on: windows-latest
-    timeout-minutes: 25
-    defaults:
-      run:
-        shell: bash
-        working-directory: windows
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: "17"
-      - run: ./gradlew test --no-daemon

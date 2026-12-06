@@ -21,7 +21,25 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # Tests gate the MSI. They run on Linux, like the PR check (windows.yml): they are headless Compose and JVM tests
+  # that don't depend on the OS, and on GitHub's Windows runners (no GPU) some screens take minutes per frame to draw.
+  test:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: windows
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - run: ./gradlew test --no-daemon
+
   release:
+    needs: test
     # A manual run from another branch must not publish.
     if: github.ref == 'refs/heads/main'
     runs-on: windows-latest
@@ -42,10 +60,6 @@ jobs:
         run: |
           base=$(tr -d ' \r\n' < VERSION | cut -d. -f1-2)
           echo "APP_VERSION_NAME=${base}.${GITHUB_RUN_NUMBER}" >> "$GITHUB_ENV"
-      # Tests gate the MSI. The Gradle test task and each test have their own time limits, so a hang fails fast
-      # instead of running to the job timeout.
-      - run: ./gradlew test --no-daemon
-        timeout-minutes: 22
       - run: ./gradlew packageMsi --no-daemon
       - name: Publish
         run: |
