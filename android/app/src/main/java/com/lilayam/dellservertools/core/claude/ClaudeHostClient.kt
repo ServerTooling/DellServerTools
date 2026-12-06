@@ -82,6 +82,8 @@ data class ClaudeHostInfo(
     /** The PC adds frames/16 kHz audio (ffmpeg) and a transcript (whisper) to audio and video attachments. */
     val ffmpeg: Boolean = false,
     val whisper: Boolean = false,
+    /** An Anthropic API key is set in the agent's environment (never used: claude starts without it); warn about it. */
+    val apiKeyPresent: Boolean = false,
 ) {
     val hasChat: Boolean get() = "chat" in features
 
@@ -97,6 +99,9 @@ data class ClaudeHostInfo(
 
     /** Claude's messages take emoji reactions (agent 1.6.3+, `chat/react`). */
     val hasReactions: Boolean get() = "reactions" in features
+
+    /** `GET sessions/state`: which live sessions need you (feature `session_state`). */
+    val hasSessionState: Boolean get() = "session_state" in features
 }
 
 data class ClaudeFolders(val folders: List<ClaudeFolder>, val defaults: ClaudeDefaults, val user: String?)
@@ -164,6 +169,9 @@ class ClaudeHostClient(
     } catch (e: ClaudeApiException) {
         if (e.httpStatus == 404) null else throw e
     }
+
+    /** Which live Claude Code sessions on the PC need you; only when [ClaudeHostInfo.hasSessionState]. */
+    fun sessionsState(): List<LiveSession> = LiveSessionJson.list(JSONObject(request("GET", "/api/v1/sessions/state")))
 
     fun update(): ClaudeUpdateResult = ClaudeHostJson.updateResult(JSONObject(request("POST", "/api/v1/update", JSONObject())))
 
@@ -432,6 +440,7 @@ object ClaudeHostJson {
         features = o.optJSONArray("features")?.let { a -> (0 until a.length()).map { a.optString(it) }.toSet() } ?: emptySet(),
         ffmpeg = o.optJSONObject("capabilities")?.optBoolean("ffmpeg") == true,
         whisper = o.optJSONObject("capabilities")?.optBoolean("whisper") == true,
+        apiKeyPresent = o.optBoolean("apiKeyPresent"),
     )
 
     fun folders(o: JSONObject): ClaudeFolders {
