@@ -39,6 +39,7 @@ import chat  # noqa: E402
 import chat_runner  # noqa: E402
 import claude_env  # noqa: E402
 import devices  # noqa: E402
+import memory  # noqa: E402
 import session_watch  # noqa: E402
 import stats  # noqa: E402
 import usage  # noqa: E402
@@ -218,7 +219,7 @@ def agent_info(user=None):
     return {"agentVersion": agent_update.installed_version(), "apiVersion": API_VERSION,
             "hostname": socket.gethostname(), "defaults": claude_defaults(), "user": user,
             "features": ["chat", "permission_mode", "sessions", "move_to_remote_control", "rename_session",
-                         "reactions", "auto_compact"],
+                         "reactions", "auto_compact", "memory"],
             "capabilities": chat_runner.capabilities(),
             # An API key in the agent's environment: Claude children never see it (claude_env.py), but the app warns.
             "apiKeyPresent": claude_env.api_key_present()}
@@ -604,6 +605,7 @@ class PairLimiter:
 
 
 MAX_BODY = 4096
+MEMORY_MAX_BODY = 4 * memory.BODY_MAX  # JSON escaping can inflate a body
 
 # X-App-Version: informational, so unsigned (API.md); anything else is ignored, never logged.
 APP_VERSION = re.compile(r"^[0-9A-Za-z][0-9A-Za-z.+_-]{0,39}$")
@@ -721,7 +723,12 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(200, chat.events((q.get("chat") or [None])[0], after, wait, seen))
             if url.path == "/api/v1/file":
                 return self._file((q.get("chat") or [None])[0], (q.get("file") or [None])[0])
+            if url.path == "/api/v1/memory":
+                name = (q.get("name") or [None])[0]
+                return self._json(200, memory.read(name) if name is not None else memory.list_memories())
         except chat.ChatError as e:
+            return self._json(e.status, {"error": str(e), "code": e.code})
+        except memory.MemoryFailure as e:
             return self._json(e.status, {"error": str(e), "code": e.code})
         if self.path == "/api/v1/info":
             return self._json(200, {**agent_info(user), "appVersions": dict(self.server.app_versions)})
@@ -741,7 +748,7 @@ class Handler(BaseHTTPRequestHandler):
         if self.headers.get("X-Requested-With") != "claude-rc-web":
             return self._json(400, {"error": "missing header", "code": "missing_header"})
         upload = urllib.parse.urlsplit(self.path).path == "/api/v1/upload"
-        body = self._body(chat.MAX_CHUNK if upload else MAX_BODY)
+        body = self._body(chat.MAX_CHUNK if upload else MEMORY_MAX_BODY if self._is_memory() else MAX_BODY)
         if body is None:
             return self._json(413, {"error": "request too large", "code": "too_large"})
         if self.path == "/api/v1/pair":
@@ -755,6 +762,8 @@ class Handler(BaseHTTPRequestHandler):
         req = self._parse(body)
         if req is None:
             return self._json(400, {"error": "bad request", "code": "bad_request"})
+        if self._is_memory():
+            return self._memory_write(req, edit=False)
         if self.path == "/api/v1/action":
             return self._json(*run_action(req))
         if self.path == "/api/v1/create":
@@ -775,6 +784,46 @@ class Handler(BaseHTTPRequestHandler):
         except chat.ChatError as e:
             return self._json(e.status, {"error": str(e), "code": e.code, **_extra(e)})
         return self._json(404, {"error": "not found", "code": "not_found"})
+
+    # Memory (API.md "Memory"): PUT edits and DELETE removes, both signed and CSRF-checked like POST.
+    def _is_memory(self):
+        return urllib.parse.urlsplit(self.path).path == "/api/v1/memory"
+
+    def _memory_write(self, req, edit):
+        try:
+            args = (req.get("name"), req.get("description"), req.get("type"), req.get("body", ""))
+            return self._json(200 if edit else 201, memory.edit(*args) if edit else memory.add(*args))
+        except memory.MemoryFailure as e:
+            return self._json(e.status, {"error": str(e), "code": e.code})
+
+    def _memory_mutation(self, method):
+        if not self._authorized():
+            return self._json(403, {"error": "forbidden", "code": "forbidden"})
+        if self.headers.get("X-Requested-With") != "claude-rc-web":
+            return self._json(400, {"error": "missing header", "code": "missing_header"})
+        if not self._is_memory():
+            return self._json(404, {"error": "not found", "code": "not_found"})
+        body = self._body(MEMORY_MAX_BODY)
+        if body is None:
+            return self._json(413, {"error": "request too large", "code": "too_large"})
+        if self._signed(method, body) is None:
+            return
+        if method == "PUT":
+            req = self._parse(body)
+            if req is None:
+                return self._json(400, {"error": "bad request", "code": "bad_request"})
+            return self._memory_write(req, edit=True)
+        name = (urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query).get("name") or [None])[0]
+        try:
+            return self._json(200, memory.delete(name))
+        except memory.MemoryFailure as e:
+            return self._json(e.status, {"error": str(e), "code": e.code})
+
+    def do_PUT(self):
+        self._memory_mutation("PUT")
+
+    def do_DELETE(self):
+        self._memory_mutation("DELETE")
 
     def _upload(self, body):
         q = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
