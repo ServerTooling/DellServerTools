@@ -1,3 +1,4 @@
+import java.time.Duration
 import org.jetbrains.compose.desktop.application.dsl.TargetFormat
 
 plugins {
@@ -110,9 +111,13 @@ tasks.test {
     useJUnitPlatform()
     // Compose UI tests leak state between classes; give each its own JVM, like the Android build.
     forkEvery = 1
-    maxParallelForks = (Runtime.getRuntime().availableProcessors() / 3).coerceIn(1, 6)
+    maxParallelForks = (Runtime.getRuntime().availableProcessors() / 3).coerceIn(2, 6)
+    // Hard stop for the whole run (the CI job has its own limit above this): a hang must end as a failure, not a
+    // cancelled job. Each test also has a 3 minute limit (src/test/resources/junit-platform.properties).
+    timeout.set(Duration.ofMinutes(18))
+    // Log every test's start and end so a hang in CI names the test that was running.
     testLogging {
-        events("failed")
+        events("started", "passed", "failed", "skipped")
         exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
     }
     systemProperty("java.awt.headless", "true")
