@@ -94,7 +94,19 @@ CONNECTIONS_JSON = """{
 }
 """
 
-HOME_PROMPT = " This is the user's Home assistant chat. Safety rule, always in force: " + SAFETY_RULE
+# Here and not in CLAUDE.md: that file is the user's once written, and this must match what runs.py reads.
+DESIGN_RULE = ("When the user wants something built in one of their projects ({roots}/<project>), don't build it: talk the "
+               "design through, then write it to docs/specs/YYYY-MM-DD-<topic>-design.md in that project (today's date; "
+               "topic: lowercase words joined by dashes), in plain Markdown with a # title and ## sections such as Goal, "
+               "Behaviour, Out of scope and Tests, and nothing hidden in comments. Then tell the user to read and approve "
+               "it under Builds in the app. Only the user approves a spec or starts a build, by tapping there: never "
+               "call the agent's API or start one yourself.")
+
+
+def home_prompt():
+    roots = ", ".join(r for r in (os.environ.get("RC_WEB_ROOTS") or "~/repos").split(":") if r)
+    return (" This is the user's Home assistant chat. Safety rule, always in force: " + SAFETY_RULE + " "
+            + DESIGN_RULE.format(roots=roots))
 
 QUICK_PROMPT = """You answer one-off questions for the user of the DellServerTools app. Be brief and direct. You have
 no tools in this chat: answer from what you know and from the memory index below. If it takes looking something up or

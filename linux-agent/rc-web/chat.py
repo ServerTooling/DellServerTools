@@ -43,6 +43,7 @@ IN_APP_FILE = CONFIG_DIR / "in-app"
 ARCHIVED_FILE = CONFIG_DIR / "archived-sessions"
 
 CHAT_ID = re.compile(r"[0-9a-f]{16}")
+RUNS_FOLDER = ".runs"  # the hidden chats builds run in (runs.py): not listed, and no chat call reaches them
 SESSION_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 MAX_SESSIONS = 200
 FILE_ID = re.compile(r"[0-9a-f]{32}")
@@ -292,7 +293,8 @@ def chat_summary(d, meta, ping=True, hidden=None):
 
 def list_chats(folder=None, ping=True):
     hidden = archived_sessions()
-    chats = [chat_summary(d, m, ping, hidden) for d, m in all_chats() if folder is None or m.get("folder") == folder]
+    chats = [chat_summary(d, m, ping, hidden) for d, m in all_chats()
+             if m.get("folder") != RUNS_FOLDER and (folder is None or m.get("folder") == folder)]
     return sorted(chats, key=lambda c: c["updated"], reverse=True)
 
 
@@ -637,8 +639,8 @@ def refresh_runner(d, env=None, watch=True):
     env = env or _env
     with _chat_lock(d):
         info = runner_info(d)
-        if info is None or info.get("version") == AGENT_VERSION:
-            return True
+        if info is None or info.get("version") == AGENT_VERSION or read_meta(d).get("folder") == RUNS_FOLDER:
+            return True  # a build keeps its runner to the end: runs.py stops it when it is over
         if env is None or not runner_idle(d, info):
             if watch:
                 _watch(d)

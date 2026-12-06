@@ -33,10 +33,12 @@ it has `spare_background_tasks`, and drops queued messages with `cancel_queued`.
 The MCP servers of a further --mcp-config file (the Home assistant's) are "pending" in system/init; an mcp_status
 control_request then says "connected" when their command exists (or they have a url), else "failed" with an error that
 quotes the whole entry, as a careless server would.
+A build's brief (runs.py) is built: see build() for the words in the spec that make it go wrong.
 Every argv and stdin message goes to FAKE_CLAUDE_LOG (JSON lines, with the time), when set.
 """
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -251,6 +253,49 @@ def background_job(sid, voice, task, handback):
             say_state("idle", sid)
 
 
+def build(text, sid, mcp_config):
+    """Plays a build: writes the plan the brief names, ticks and commits it step by step. A `FAKE:` word in the spec
+    changes that: noplan, half (stops after the first step), error (an error result), crash, hang (until interrupted or
+    killed), permission (asks for `npm test` first), background (the last step is done by a background task)."""
+    fake = set(re.findall(r"FAKE:(\w+)", text))
+    git = lambda *a: subprocess.run(["git", "-c", "user.name=Test", "-c", "user.email=test@example.com", *a], check=True,
+                                    capture_output=True)
+    plan = re.search(r"Write the plan to `([^`]+)`", text).group(1)
+
+    def tick(n):
+        os.makedirs(os.path.dirname(plan), exist_ok=True)
+        with open(plan, "w") as f:
+            f.write("# Plan\n\n" + "".join(f"- [{'x' if i < n else ' '}] Step {i + 1}\n" for i in range(3)))
+        git("add", "-A")
+        git("commit", "-qm", f"Step {n}")
+
+    if "noplan" in fake:
+        return result(sid, True, "Done.")
+    tick(0)
+    tool_use("Write", {"file_path": plan}, sid)
+    if "permission" in fake:
+        answer = json.loads(Mcp(mcp_config).tool("approve", {"tool_name": "Bash", "input": {"command": "npm test"},
+                                                              "tool_use_id": "toolu_b"}))
+        reply_text("Tests: " + answer["behavior"], sid)
+    tick(1)
+    if "crash" in fake:
+        os._exit(3)
+    if "hang" in fake:
+        interrupt.wait(60)
+    if "error" in fake:
+        return result(sid, False, "usage limit reached")
+    if "half" in fake:
+        reply_text("I can't go on: the spec needs a database.", sid)
+        return result(sid, True, "stopped")
+    if "background" in fake:
+        start_background(sid, False)
+        threading.Timer(0.5, tick, (3,)).start()
+        return result(sid, True, "waiting")
+    tick(3)
+    reply_text("Built it. All checks pass.", sid)
+    result(sid, True, "Built it.")
+
+
 pending_input = lambda: False  # main() points this at its input queue
 
 
@@ -345,6 +390,9 @@ def main():
         text, images = user_text(msg["message"]["content"])
         if text.startswith("/compact"):
             compact(sid)
+            continue
+        if text.startswith("Build the approved spec "):
+            build(text, sid, mcp_config)
             continue
         voice = text.startswith("[Voice mode")
         said = text.split("\n\n", 1)[1] if "\n\n" in text else text

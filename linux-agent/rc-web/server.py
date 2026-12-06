@@ -42,6 +42,7 @@ import chat_runner  # noqa: E402
 import claude_env  # noqa: E402
 import devices  # noqa: E402
 import memory  # noqa: E402
+import runs  # noqa: E402
 import session_watch  # noqa: E402
 import stats  # noqa: E402
 import usage  # noqa: E402
@@ -221,7 +222,7 @@ def agent_info(user=None):
     return {"agentVersion": agent_update.installed_version(), "apiVersion": API_VERSION,
             "hostname": socket.gethostname(), "defaults": claude_defaults(), "user": user,
             "features": ["chat", "permission_mode", "sessions", "move_to_remote_control", "rename_session",
-                         "reactions", "auto_compact", "memory", "session_state", "assistant", "quick_question"],
+                         "reactions", "auto_compact", "memory", "session_state", "assistant", "quick_question", "runs"],
             "capabilities": chat_runner.capabilities(),
             # An API key in the agent's environment: Claude children never see it (claude_env.py), but the app warns.
             "apiKeyPresent": claude_env.api_key_present()}
@@ -494,13 +495,52 @@ def sessions_state():
     """GET sessions/state: which live Claude Code sessions on this PC need you (session_watch.py). Paths stay
     here: each entry names the listed folder its working directory is in (or is), else null."""
     fs = folders()
-    out = []
+    out, builds = RUNS.alerts()
     for s in session_watch.watch():
+        if s["sessionId"] in builds:
+            continue  # a build's own Claude: its entry says what the build needs
         cwd = Path(s.pop("cwd"))
         s["folder"] = next((n for n, p in fs.items() if cwd == p or p in cwd.parents), None)
         s["name"] = s["name"] or s["folder"] or assistant.display_name(cwd) or cwd.name
         out.append(s)
+    out.sort(key=lambda s: (s["state"] != "needs_you", s["waitingSince"] or 0))
     return 200, {"sessions": out}
+
+
+def runs_get(path, q):
+    """GET specs and runs (runs.py)."""
+    if path == "/api/v1/specs":
+        if "folder" in q or "spec" in q:
+            return 200, {"spec": RUNS.spec(folders(), (q.get("folder") or [None])[0], (q.get("spec") or [None])[0])}
+        return 200, {"specs": RUNS.specs(folders())}
+    if path == "/api/v1/runs":
+        return 200, RUNS.list()
+    after = _int(q, "after", 0)
+    if after is None:
+        return 400, {"error": "after is a number", "code": "bad_request"}
+    return 200, RUNS.detail(path[len("/api/v1/runs/"):], after)
+
+
+def runs_post(path, req):
+    """POST specs/approve, runs and runs/<id>/<action>: only ever from a paired device's signed request."""
+    if path == "/api/v1/specs/approve":
+        return 200, {"spec": RUNS.approve(folders(), req)}
+    if path == "/api/v1/runs":
+        return 201, RUNS.start(folders(), req)
+    run_id, _, action = path[len("/api/v1/runs/"):].partition("/")
+    if action == "stop":
+        return 200, RUNS.stop(run_id)
+    if action == "dismiss":
+        return 200, RUNS.dismiss(run_id)
+    if action == "permission":
+        return 200, RUNS.answer(run_id, req)
+    if action == "permission_mode":
+        return 200, RUNS.set_mode(run_id, req)
+    return 404, {"error": "not found", "code": "not_found"}
+
+
+def _is_runs(path):
+    return path in ("/api/v1/specs", "/api/v1/specs/approve", "/api/v1/runs") or path.startswith("/api/v1/runs/")
 
 
 def session_to_remote_control(req):
@@ -573,6 +613,8 @@ def chat_post(path, req):
     if sub == "start":
         return chat_start(req)
     cid = req.get("chat")
+    if chat.folder_chat_dir(chat.RUNS_FOLDER, cid):  # a build: runs/<id>/… is the only way in
+        return 404, {"error": "unknown chat", "code": "unknown_chat"}
     if sub == "send":
         return 200, chat.send(cid, req, ENV)
     if sub == "interrupt":
@@ -743,6 +785,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(*sessions_state())
             if url.path == "/api/v1/assistant":
                 return self._json(*assistant_state())
+            if _is_runs(url.path):
+                return self._json(*runs_get(url.path, q))
             if url.path == "/api/v1/chats":
                 folder = (q.get("folder") or [None])[0]
                 return self._json(200, {"chats": chat.list_chats(folder)})
@@ -811,6 +855,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(*session_rename(req))
             if self.path == "/api/v1/sessions/remote_control":
                 return self._json(*session_to_remote_control(req))
+            if _is_runs(self.path):
+                return self._json(*runs_post(self.path, req))
             if self.path.startswith("/api/v1/chat/"):
                 return self._json(*chat_post(self.path, req))
         except chat.ChatError as e:
@@ -934,6 +980,7 @@ GH_PATTERNS = [
 # Non-interactive git over SSH: never prompt (no terminal behind this page).
 GIT_ENV = {**ENV, "GIT_TERMINAL_PROMPT": "0",
            "GIT_SSH_COMMAND": "ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new"}
+RUNS = runs.Runs(ENV, GIT_ENV)
 
 
 def parse_github(text):
@@ -965,6 +1012,10 @@ def main():
         print(f"claude-rc agent: Home assistant: {problem}", file=sys.stderr, flush=True)
     # Chats left on the previous version's code by an update move to this code now, or once Claude is done.
     threading.Thread(target=chat.refresh_all, args=(ENV,), daemon=True).start()
+    try:
+        RUNS.recover()  # before any request, so it can't meet a build being started
+    except Exception as e:  # a broken run history must not keep the agent down
+        print(f"claude-rc agent: builds: {type(e).__name__}", file=sys.stderr, flush=True)
     srv.serve_forever()
 
 

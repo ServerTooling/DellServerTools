@@ -157,6 +157,7 @@ folder next to Remote Control, the sessions list and archive (`GET sessions`, `c
 Claude's messages (`chat/react`); without it a client hides them. `auto_compact`: long chats are compacted by
 themselves and log `compact` events (see the chat events). `session_state`: `GET sessions/state` (which live
 sessions need you); a client polls it only when the feature is listed.
+`runs`: specs and builds (see "Specs and runs"); without it a client hides them.
 `capabilities`: what the PC adds to audio/video attachments (`ffmpeg`: frames and 16 kHz audio; `whisper`:
 a transcript, when `whisper-cli`/`whisper-cpp` and `WHISPER_MODEL` exist).
 
@@ -420,6 +421,9 @@ something, or its last message ended in a question), `input` (waiting, no more d
 `input`). `question`: the pending tool (`Bash: npm test`) or the question's text, one line, at most 600
 characters, else `null`. `waitingSince`: epoch seconds, else `null`. `folder`: the listed folder the session's
 working directory is in, or `null`. Needs-you sessions come first, longest-waiting first; at most 100 entries.
+With feature `runs`, builds are listed too, with `run` (the run's id) and `folder` null: `working`; `needs_you` while a
+permission question waits (`permission`) or after the build failed, timed out or was cut off (`input`, until dismissed);
+`idle` for a day once done. Their answer is given in the run, not in the Claude app.
 
 ### `POST /api/v1/sessions/archive` (1.4.0+)
 
@@ -663,3 +667,63 @@ edited file is used from the next message sent while the chat is idle.
   the last time Claude started in a Home chat; `checked` (epoch seconds) is when that was last read, or null.
 - Every `error` is one of the agent's own fixed sentences. Commands, args, env, headers, URLs, tokens and the servers'
   own messages are never returned or logged.
+
+## Specs and runs (feature `runs`)
+
+A spec is `docs/specs/YYYY-MM-DD-<topic>-design.md` in a listed folder (lowercase topic, UTF-8, at most 128 KB, the newest
+50 per folder; the Home assistant writes them there). The user reads one in the app, approves its exact text, and starts
+a build with a tap. A build is one Claude working in its own git worktree, `<project>/.claude/worktrees/run-…`, on a new
+branch `claude-run/…` from the checkout's current commit. It commits there and never pushes, merges or opens a pull
+request; the agent never deletes the worktree or the branch. Additive: no `API_VERSION` bump.
+
+Folders and specs are given by name, never as a path, and no symlink below the folder is followed. Approving and starting
+work only with a paired device's signature, as every call here; Claude has no tool for either. Errors: **400**
+`unknown_folder`, `bad_spec`, `bad_request`; **404** `unknown_spec`, `unknown_run`; **503** `store_failed`.
+
+### `GET /api/v1/specs[?folder=myproject&spec=<name>]`
+
+`{"specs": [{"folder": "myproject", "spec": "2026-01-31-dark-mode-design.md", "title": "Dark mode", "hash": "<sha256>",
+"state": "new", "problem": null, "lastRun": {"id": "<id>", "status": "done"}}]}`, newest first; with `folder` and `spec`,
+`{"spec": {…, "text": "# Dark mode…"}}`. `state`: `new`, `approved`, or `changed` (edited after it was approved: it must be
+approved again). `problem`: why it can't be approved (characters that don't show on screen, not UTF-8, empty), or null.
+A client must show `text` as it is, not rendered: Markdown would hide comments and link targets.
+
+### `POST /api/v1/specs/approve`
+
+`{"folder": "myproject", "spec": "<name>", "hash": "<the hash of the text shown>"}`. **200** `{"spec": {…}}`; **409**
+`spec_changed` when the file says something else by now, `spec_unreadable` when it has a `problem`.
+
+### `POST /api/v1/runs`
+
+`{"folder": "myproject", "spec": "<name>"}` and nothing else. **201** `{"run": {…}}`; **409** `not_approved`,
+`spec_changed`, `not_trusted`, `not_git`, `no_commits`, or `busy` (one build at a time). The build gets the approved text
+itself, so a later edit of the file doesn't reach it.
+
+### `GET /api/v1/runs`, `GET /api/v1/runs/<id>[?after=<seq>]`
+
+`{"runs": […]}`, newest first (the last 50), and `{"run": {…}, "events": [{"seq": 7, "t": 1764950000.1, "type": "tool",
+"text": "Bash: npm test"}], "more": false}` with the events after `after` (at most 500 a page and 1000 a run, the newest).
+
+```json
+{"id": "<16 hex>", "folder": "myproject", "spec": "<name>", "title": "Dark mode", "status": "running", "group": "active",
+ "error": null, "summary": "Claude's last message", "branch": "claude-run/…", "worktree": ".claude/worktrees/run-…",
+ "commits": null, "created": 1764950000.0, "ended": null, "done": 3, "total": 8,
+ "tokens": {"input": 10, "output": 900, "cacheRead": 50000, "cacheWrite": 4000},
+ "asks": [{"id": "<16 hex>", "tool": "Bash", "summary": "Bash: npm test", "detail": "{…}", "t": 1764950000.0}],
+ "steps": [{"text": "Write the failing test", "done": true}], "permissionMode": "acceptEdits"}
+```
+
+- `status`: `running`, `done` (Claude finished and every checkbox of its plan is ticked), `failed`, `timed_out` (12 h, or
+  `RC_RUN_TIMEOUT` seconds, at most a day), `interrupted` (cut off by a reboot or a kill) or `stopped` (by the user). An
+  agent restart alone doesn't end a build: it runs in its own systemd scope, and the agent follows it again.
+- `group`: `active`, `attention` (failed, timed out or interrupted, until dismissed) or `history`.
+- `done`/`total` and `steps` (at most 200) are the checkboxes in the plan file Claude keeps in the worktree.
+- `steps` and `permissionMode` (while running) only in the single run. Event `type`s: `assistant`, `tool`, `permission`,
+  `permission_answer`, `mode`, `error`; skip others.
+
+### `POST /api/v1/runs/<id>/stop`, `/dismiss`, `/permission`, `/permission_mode`
+
+`stop` ends Claude. `dismiss` moves an ended run from `attention` to `history`. `permission` (`{"id": "<ask id>", "allow":
+true}`) and `permission_mode` (`{"mode": "auto"}`) work as `chat/permission` and `chat/permission_mode`, with the same four
+modes; a build starts in `acceptEdits`. The first three answer **200** `{"run": {…}}`; **409** `already_answered`,
+`not_running`, `busy` (dismissing a running one). A build's chat can't be reached through `chat/…`.

@@ -47,6 +47,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import assistant  # noqa: E402  (next to this file; -I keeps the script dir off sys.path)
 import claude_env  # noqa: E402
+import runs  # noqa: E402
 
 
 def code_version(root=HERE.parent):
@@ -340,6 +341,7 @@ class Ask:
 
 class Runner:
     home_mcp = None
+    build = None
 
     def __init__(self, chat_dir):
         self.dir = Path(chat_dir)
@@ -381,6 +383,8 @@ class Runner:
         self.quick = self.meta.get("folder") == assistant.QUICK_FOLDER
         self.home_mcp = assistant.HomeConnections(self.dir) if self.meta.get("folder") == assistant.HOME_FOLDER else None
         self.mcp_requests = set()
+        # A build (runs.py): its own brief and rules, and a running token count.
+        self.build = runs.TokenCount(self.dir) if self.meta.get("folder") == runs.chat.RUNS_FOLDER else None
 
     def load_history(self):
         """A chat on a conversation that began elsewhere shows it from the start, and one that comes back from Remote
@@ -426,11 +430,15 @@ class Runner:
              "--include-partial-messages", "--permission-mode", self.mode()]
         if self.quick:
             a += assistant.quick_argv(self.dir)
+        elif self.build:
+            a += runs.claude_args(self.mcp_config())
         else:
-            a += self.home_mcp.argv(self.mcp_config(), clean_env()) if self.home_mcp else ["--mcp-config", self.mcp_config()]
+            a += self.home_mcp.argv(self.mcp_config(), clean_env()) if self.home_mcp else \
+                ["--mcp-config", self.mcp_config(), "--disallowedTools"]
+            a += runs.guard()  # more values for --disallowedTools, which Home's arguments end with too
             a += ["--permission-prompt-tool", "mcp__claude_rc__approve",
                   "--allowedTools", "mcp__claude_rc__share_file",
-                  "--append-system-prompt", SYSTEM_PROMPT + (assistant.HOME_PROMPT if self.home_mcp else "")]
+                  "--append-system-prompt", SYSTEM_PROMPT + (assistant.home_prompt() if self.home_mcp else "")]
         sid = self.meta["sessionId"]
         a += ["--resume", sid] if self.meta.get("started") else ["--session-id", sid]
         return a
@@ -472,6 +480,8 @@ class Runner:
 
     def on_claude(self, msg):
         t = msg.get("type")
+        if self.build:
+            self.build.see(msg)
         if t == "system" and msg.get("subtype") == "init":
             with self.lock:
                 if not self.meta.get("started"):
@@ -639,7 +649,7 @@ class Runner:
     def compact_due(self):
         """Past the threshold, grown since the last compaction, and nothing going on that a compaction would hold
         up or (by restarting Claude, should it come to that) kill. Call with self.lock held."""
-        return (COMPACT_TOKENS > 0 and self.context > COMPACT_TOKENS
+        return (COMPACT_TOKENS > 0 and not self.build and self.context > COMPACT_TOKENS
                 and self.context - self.compact_floor >= COMPACT_TOKENS // 2
                 and self.compacting is None and not self.stopping and not self.restart_for_mode
                 and self.pending == 0 and not self.queue and not self.asks and not self.background
@@ -898,6 +908,8 @@ class Runner:
                 self.log.append("turn_end", ok=False, interrupted=False, error="Couldn't hand the message to Claude.")
 
     def build_content(self, text, voice, files, note=""):
+        if self.build:
+            return [{"type": "text", "text": text}]
         lines = [VOICE_LINE if voice else TYPED_LINE, "", *([note, ""] if note else []), text]
         blocks = []
         notes = []
