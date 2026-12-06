@@ -89,10 +89,13 @@ class NeedsYouPoller(
         }
     }
 
-    /** The PC's Control Deck shows [sessions]: what it shows counts as seen, and its finished sessions as read. */
+    /**
+     * The PC's Control Deck had [shown] on screen (see [SessionAlerts.seenOnDeck]): those waits count as seen, and its
+     * finished sessions as read. Merged into what the polls recorded: waits it didn't show are still announced.
+     */
     @Synchronized
-    fun seen(profileId: String, sessions: List<LiveSession>) {
-        memory[profileId] = SessionAlerts.decide(memory[profileId] ?: AlertMemory(), sessions).memory
+    fun seen(profileId: String, shown: List<LiveSession>) {
+        memory[profileId] = (memory[profileId] ?: AlertMemory()).seen(shown)
         batch = batch.without(profileId)
     }
 

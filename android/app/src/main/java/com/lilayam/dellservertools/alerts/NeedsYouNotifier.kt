@@ -48,27 +48,43 @@ class NeedsYouNotifier(
     }
 
     /**
-     * One PC's poll. [foreground]: its Control Deck is on screen, so the user already sees what needs them: nothing is
-     * posted for it, what it shows counts as seen, and its part of the "Finished" batch is cleared.
+     * One PC's background poll: posts its new waits and finished sessions, takes down answered alerts.
+     *
+     * The background worker and the Control Deck each make their own notifier, so every read-modify-write of the
+     * stored memory and batch holds the one process-wide [LOCK]: neither can overwrite what the other just recorded.
      */
-    @Synchronized
-    fun process(profile: ServerProfile, host: String, sessions: List<LiveSession>, folders: List<ClaudeFolder>, foreground: Boolean) {
+    fun process(profile: ServerProfile, host: String, sessions: List<LiveSession>, folders: List<ClaudeFolder>) = synchronized(LOCK) {
         val d = SessionAlerts.decide(memory(profile.id), sessions)
-        prefs.edit().putString(memoryKey(profile.id), d.memory.toJson().toString()).apply()
+        saveMemory(profile.id, d.memory)
         d.clear.forEach { nm.cancel(SessionAlerts.key(profile.id, it), ID_NEEDS_YOU) }
-
-        val before = finished()
-        var batch = before.prune(nowSeconds())
-        if (foreground) {
-            batch = batch.without(profile.id)
-        } else {
-            d.notify.forEach { post(profile, host, it, SessionAlerts.link(it, folders)) }
-            if (d.finished.isNotEmpty()) {
-                batch = batch.add(d.finished.map { FinishedItem(profile.id, host, it.sessionId, it.name, nowSeconds()) })
-            }
+        d.notify.forEach { post(profile, host, it, SessionAlerts.link(it, folders)) }
+        updateFinished { batch ->
+            if (d.finished.isEmpty()) batch
+            else batch.add(d.finished.map { FinishedItem(profile.id, host, it.sessionId, it.name, nowSeconds()) })
         }
+    }
+
+    /**
+     * The PC's Control Deck had [shown] on screen (see [SessionAlerts.seenOnDeck]): those waits count as seen and their
+     * notifications go, and the PC's part of the "Finished" batch is read. Merged into what the background poll
+     * recorded, never replacing it.
+     */
+    fun seen(profileId: String, shown: List<LiveSession>) = synchronized(LOCK) {
+        saveMemory(profileId, memory(profileId).seen(shown))
+        shown.filter { it.needsYou }.forEach { nm.cancel(SessionAlerts.key(profileId, it.sessionId), ID_NEEDS_YOU) }
+        updateFinished { it.without(profileId) }
+    }
+
+    private fun saveMemory(profileId: String, m: AlertMemory) {
+        // commit, not apply: a worker process killed right after must not lose what was already alerted.
+        prefs.edit().putString(memoryKey(profileId), m.toJson().toString()).commit()
+    }
+
+    private fun updateFinished(change: (FinishedBatch) -> FinishedBatch) {
+        val before = finished()
+        val batch = change(before.prune(nowSeconds()))
         if (batch != before) {
-            prefs.edit().putString(KEY_FINISHED, batch.toJson().toString()).apply()
+            prefs.edit().putString(KEY_FINISHED, batch.toJson().toString()).commit()
             if (batch.isEmpty) nm.cancel(TAG_FINISHED, ID_FINISHED) else postFinished(batch)
         }
     }
@@ -146,6 +162,8 @@ class NeedsYouNotifier(
         const val ID_NEEDS_YOU = 1
         const val ID_FINISHED = 2
         private const val PREFS = "claude_alerts"
+        /** Serializes every notifier instance's read-modify-write of [PREFS] (the worker's and the deck's). */
+        private val LOCK = Any()
         private const val KEY_FINISHED = "finished"
         private fun memoryKey(profileId: String) = "memory:$profileId"
 
@@ -159,7 +177,7 @@ class NeedsYouNotifier(
             val sessions = client.sessionsState()
             val folders = if (sessions.any { it.needsYou }) runCatching { client.folders().folders }.getOrDefault(emptyList())
             else emptyList()
-            notifier.process(profile, info.hostname.ifBlank { profile.displayName }, sessions, folders, foreground = false)
+            notifier.process(profile, info.hostname.ifBlank { profile.displayName }, sessions, folders)
         }
     }
 }

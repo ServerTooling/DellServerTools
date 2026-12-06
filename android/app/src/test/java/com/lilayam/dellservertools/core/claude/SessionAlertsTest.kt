@@ -4,6 +4,7 @@ import org.json.JSONObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
@@ -44,7 +45,44 @@ class SessionAlertsTest {
         assertNull(list[2].reason)
         // An unknown state is never an alert.
         assertEquals(LiveState.IDLE, list[3].state)
-        assertTrue(LiveSessionJson.list(JSONObject("{}")).isEmpty())
+        assertTrue(LiveSessionJson.list(JSONObject("""{"sessions": []}""")).isEmpty())
+    }
+
+    @Test
+    fun `an answer without a sessions list is a failed check, not nobody waiting`() {
+        assertThrows(IllegalStateException::class.java) { LiveSessionJson.list(JSONObject("{}")) }
+        assertThrows(IllegalStateException::class.java) { LiveSessionJson.list(JSONObject("""{"error": "internal"}""")) }
+    }
+
+    @Test
+    fun `what the deck saw is merged in, keeping other waits and what is busy`() {
+        val polled = SessionAlerts.decide(AlertMemory(), listOf(waiting("a"), waiting("b"), working("c"))).memory
+        val after = polled.seen(listOf(waiting("a", "Bash: ls", since = 1_700_000_900.0), working("d")))
+        // a's new wait is seen; b (not shown) keeps its alert; c stays busy so its finishing is still noticed.
+        assertEquals(waiting("a", "Bash: ls", since = 1_700_000_900.0).waitKey, after.alerted["a"])
+        assertEquals(polled.alerted["b"], after.alerted["b"])
+        assertEquals(setOf("a", "b"), after.alerted.keys)
+        assertEquals(polled.busy, after.busy)
+        assertTrue(after.primed)
+        val next = SessionAlerts.decide(after, listOf(waiting("a", "Bash: ls", since = 1_700_000_900.0), waiting("b"), idle("c")))
+        assertTrue(next.notify.isEmpty())
+        assertEquals(listOf("c"), next.finished.map { it.sessionId })
+    }
+
+    @Test
+    fun `the deck counts as seen only a fresh, successfully read list while it is on screen`() {
+        val list = listOf(waiting("a"), working("b"))
+        val fresh = LiveSessionsState(supported = true, sessions = list, known = true, generation = 4)
+        assertEquals(listOf("a"), SessionAlerts.seenOnDeck(fresh, openedAt = 3, onScreen = true)?.map { it.sessionId })
+        // Found when the deck opened (an earlier visit's list, or another PC's): never on screen this time.
+        assertNull(SessionAlerts.seenOnDeck(fresh, openedAt = 4, onScreen = true))
+        // Minimized, hidden or in the background.
+        assertNull(SessionAlerts.seenOnDeck(fresh, openedAt = 3, onScreen = false))
+        // No check succeeded yet: unknown is not "nothing waits".
+        assertNull(SessionAlerts.seenOnDeck(LiveSessionsState(supported = true, generation = 9), openedAt = 3, onScreen = true))
+        assertNull(SessionAlerts.seenOnDeck(LiveSessionsState(), openedAt = -1, onScreen = true))
+        // Nothing waiting is still a fresh look (it clears the PC's "Finished" batch).
+        assertEquals(emptyList<LiveSession>(), SessionAlerts.seenOnDeck(fresh.copy(sessions = listOf(working("b"))), 3, true))
     }
 
     @Test

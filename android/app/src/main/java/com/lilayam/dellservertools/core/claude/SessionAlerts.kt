@@ -70,8 +70,12 @@ object LiveSessionJson {
         )
     }
 
+    /**
+     * Throws when the answer has no `sessions` list: a garbled answer is a failed check, never "nobody waits", which
+     * would take down alerts that are still real.
+     */
     fun list(o: JSONObject): List<LiveSession> {
-        val a = o.optJSONArray("sessions") ?: return emptyList()
+        val a = o.optJSONArray("sessions") ?: throw IllegalStateException("sessions/state answer without a sessions list")
         return (0 until a.length()).mapNotNull { a.optJSONObject(it) }.map(::session).filter { it.sessionId.isNotEmpty() }
     }
 }
@@ -85,6 +89,13 @@ data class AlertMemory(
     /** False until the first poll: with nothing known before it, nothing can have finished. */
     val primed: Boolean = false,
 ) {
+    /**
+     * The Control Deck had [shown] on screen: those waits count as alerted. A merge, never a replacement: the deck's
+     * view must not drop waits it didn't show or the background poll's record of what is busy.
+     */
+    fun seen(shown: List<LiveSession>): AlertMemory =
+        copy(alerted = alerted + shown.filter { it.needsYou }.associate { it.sessionId to it.waitKey })
+
     fun toJson(): JSONObject = JSONObject()
         .put("alerted", JSONObject(alerted))
         .put("busy", JSONArray(busy.toList()))
@@ -180,6 +191,15 @@ object SessionAlerts {
         return AlertDecision(AlertMemory(waiting, busy, primed = true), notify, clear, finished)
     }
 
+    /**
+     * The waits the Control Deck may count as seen now, or null for none: only a list read successfully ([known])
+     * after the deck opened ([openedAt], the [LiveSessionsState.generation] then; a list kept from an earlier visit was
+     * never on screen this time), and only while the deck is really on screen ([onScreen]: not minimized, hidden or
+     * in the background).
+     */
+    fun seenOnDeck(live: LiveSessionsState, openedAt: Long, onScreen: Boolean): List<LiveSession>? =
+        if (onScreen && live.supported && live.known && live.generation > openedAt) live.needsYou else null
+
     /** Stable notification key for a session's alert on one PC. */
     fun key(hostId: String, sessionId: String) = "$hostId/$sessionId"
 
@@ -214,6 +234,10 @@ data class LiveSessionsState(
     /** The agent advertises `session_state`; without it the panel stays hidden. */
     val supported: Boolean = false,
     val sessions: List<LiveSession> = emptyList(),
+    /** [sessions] were read from the agent; false while no check has succeeded yet (shown as unknown, not as empty). */
+    val known: Boolean = false,
+    /** Grows with every successful read and never goes back, so a screen can tell a fresh list from one it found. */
+    val generation: Long = 0,
 ) {
     val needsYou: List<LiveSession> get() = sessions.filter { it.needsYou }
 }
@@ -222,23 +246,30 @@ data class LiveSessionsState(
 class LiveSessionsWatch(private val scope: CoroutineScope, private val client: () -> ClaudeHostClient?) {
     private val _state = MutableStateFlow(LiveSessionsState())
     val state: StateFlow<LiveSessionsState> = _state.asStateFlow()
+    private var generation = 0L
 
-    /** Reads `sessions/state` when [info] says the agent has it. Best effort: a failed read keeps what is shown. */
+    /**
+     * Reads `sessions/state` when [info] says the agent has it. A failed read keeps the last known list; with none yet
+     * the panel shows the state as unknown ([LiveSessionsState.known] false), never as "nobody waits".
+     */
     fun refresh(info: ClaudeHostInfo?) {
         if (info?.hasSessionState != true) {
-            _state.value = LiveSessionsState()
+            clear()
             return
         }
         val c = client() ?: return
         scope.launch(Dispatchers.IO) {
             val result = runCatching { c.sessionsState() }
             if (c !== client()) return@launch
-            result.onSuccess { _state.value = LiveSessionsState(true, it) }
-                .onFailure { if (!_state.value.supported) _state.value = LiveSessionsState(true) }
+            synchronized(this@LiveSessionsWatch) {
+                result.onSuccess { _state.value = LiveSessionsState(true, it, known = true, generation = ++generation) }
+                    .onFailure { if (!_state.value.supported) _state.value = LiveSessionsState(true, generation = generation) }
+            }
         }
     }
 
+    @Synchronized
     fun clear() {
-        _state.value = LiveSessionsState()
+        _state.value = LiveSessionsState(generation = generation)
     }
 }

@@ -94,6 +94,10 @@ class FakeClaudeHost : Closeable {
     /** What `GET sessions/state` answers (needs-you first, as the agent sorts them). */
     val liveSessions = CopyOnWriteArrayList<Live>()
 
+    /** When set, `sessions/state` answers this status and raw body instead (a failing or garbled check). */
+    @Volatile
+    var liveStateAnswer: Pair<Int, String>? = null
+
     /** How many times `sessions/state` was read. */
     @Volatile
     var liveReads = 0
@@ -191,7 +195,9 @@ class FakeClaudeHost : Closeable {
             path == "/api/v1/mode" && r.method == "POST" && hasChat -> setMode(req)
             path == "/api/v1/sessions/state" && r.method == "GET" && hasSessionState -> {
                 liveReads++
-                json(200, liveJson())
+                liveStateAnswer?.let { (code, body) ->
+                    MockResponse().setResponseCode(code).setHeader("Content-Type", "application/json").setBody(body)
+                } ?: json(200, liveJson())
             }
             hasChat && (path.startsWith("/api/v1/chat") || path.startsWith("/api/v1/upload") ||
                 path.startsWith("/api/v1/sessions") ||

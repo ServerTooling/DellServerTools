@@ -33,6 +33,9 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.currentStateAsState
 import com.lilayam.dellservertools.alerts.NeedsYouNotifier
 import com.lilayam.dellservertools.alerts.NeedsYouWorker
 import com.lilayam.dellservertools.core.ServerProfile
@@ -48,24 +51,40 @@ import com.lilayam.dellservertools.ui.theme.Button
  * The Control Deck's top: the API-key warning and the "Needs you" panel. Kept apart from ClaudeHostScreen so the deck's
  * other sections change independently.
  */
-fun LazyListScope.claudeAlertItems(apiKeyPresent: Boolean, live: LiveSessionsState, folders: List<ClaudeFolder>) {
+fun LazyListScope.claudeAlertItems(
+    apiKeyPresent: Boolean,
+    live: LiveSessionsState,
+    folders: List<ClaudeFolder>,
+    profileId: String? = null,
+    /** What may count as seen now ([ClaudeAlertEffects]); null: nothing. */
+    toMark: List<LiveSession>? = null,
+) {
     if (apiKeyPresent) item(key = "api-key-warning") { ApiKeyBanner() }
-    if (live.supported) item(key = "needs-you") { NeedsYouPanel(live.needsYou, folders) }
+    if (live.supported) item(key = "needs-you") {
+        NeedsYouPanel(live, folders)
+        // Marked from inside the panel's item: a lazy list only composes it while it is on screen.
+        if (profileId != null && toMark != null) {
+            val context = LocalContext.current
+            LaunchedEffect(profileId, live.generation) {
+                NeedsYouNotifier(context.applicationContext).seen(profileId, toMark)
+            }
+        }
+    }
 }
 
-/** Keeps the background poll scheduled and counts what the deck shows as seen, so it isn't notified again. */
+/**
+ * Keeps the background poll scheduled, and returns the waits the deck may count as seen
+ * ([SessionAlerts.seenOnDeck]): only a list read after this deck opened, while the app is in the foreground.
+ */
 @Composable
-fun ClaudeAlertEffects(profile: ServerProfile, host: String?, live: LiveSessionsState) {
+fun ClaudeAlertEffects(profile: ServerProfile, live: LiveSessionsState, current: () -> LiveSessionsState): List<LiveSession>? {
     val context = LocalContext.current
     LaunchedEffect(live.supported) {
         if (live.supported) NeedsYouWorker.schedule(context)
     }
-    LaunchedEffect(live) {
-        if (live.supported) {
-            NeedsYouNotifier(context.applicationContext).process(profile, host?.ifBlank { null } ?: profile.displayName,
-                live.sessions, emptyList(), foreground = true)
-        }
-    }
+    val openedAt = remember(profile.id) { current().generation }
+    val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
+    return SessionAlerts.seenOnDeck(live, openedAt, lifecycle.isAtLeast(Lifecycle.State.STARTED))
 }
 
 @Composable
@@ -92,7 +111,8 @@ private fun ApiKeyBanner() {
 }
 
 @Composable
-private fun NeedsYouPanel(sessions: List<LiveSession>, folders: List<ClaudeFolder>) {
+private fun NeedsYouPanel(live: LiveSessionsState, folders: List<ClaudeFolder>) {
+    val sessions = live.needsYou
     val c = Blueprint.colors
     val shape = RoundedCornerShape(4.dp)
     val uri = LocalUriHandler.current
@@ -110,7 +130,10 @@ private fun NeedsYouPanel(sessions: List<LiveSession>, folders: List<ClaudeFolde
             color = if (sessions.isEmpty()) c.muted else c.warnText, fontFamily = BlueprintFonts.mono, fontSize = 12.sp,
             fontWeight = FontWeight.SemiBold, letterSpacing = 2.sp,
         )
-        if (sessions.isEmpty()) {
+        if (!live.known) {
+            Text("Couldn't check the sessions on this PC yet.", color = c.muted, fontSize = 13.sp,
+                modifier = Modifier.padding(top = 4.dp).testTag("needs-you-unknown"))
+        } else if (sessions.isEmpty()) {
             Text("No session is waiting for you.", color = c.muted, fontSize = 13.sp,
                 modifier = Modifier.padding(top = 4.dp).testTag("needs-you-none"))
         }

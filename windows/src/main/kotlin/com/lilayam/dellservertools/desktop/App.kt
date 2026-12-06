@@ -38,6 +38,8 @@ fun App(
     updates: com.lilayam.dellservertools.desktop.update.UpdateController? = null,
     /** The tray's Claude alerts; a click on one without a Remote Control link opens its PC's Control Deck. */
     alerts: com.lilayam.dellservertools.desktop.claude.NeedsYouPoller? = null,
+    /** The window is on screen (not minimized or hidden); a deck nobody sees doesn't silence the tray. */
+    windowShown: Boolean = true,
     onExit: () -> Unit = {},
 ) {
     var screen by remember { mutableStateOf<Screen>(Screen.Profiles) }
@@ -84,6 +86,7 @@ fun App(
                 }
                 is Screen.ClaudeHost -> services.profile(s.profileId)?.let { p ->
                     ClaudeHostScreen(services, p, back, onEdit = { screen = Screen.LinuxPcEdit(p.id) }, alerts = alerts,
+                        windowShown = windowShown,
                         onChat = { folder, target -> screen = Screen.ClaudeChat(p.id, folder, target) })
                 } ?: back()
                 is Screen.ClaudeChat -> services.profile(s.profileId)?.let { p ->

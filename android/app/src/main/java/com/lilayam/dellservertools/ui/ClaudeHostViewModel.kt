@@ -71,6 +71,8 @@ class ClaudeHostViewModel : ViewModel() {
         // Coming back to the same PC keeps what's shown, unless it failed (e.g. it was just paired again).
         if (this.client?.baseUrl == client.baseUrl && _state.value.info != null && _state.value.error == null) {
             this.client = client
+            // The kept list is from the last visit: read it again so the deck shows (and marks seen) what is now.
+            live.refresh(_state.value.info)
             return
         }
         this.client = client

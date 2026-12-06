@@ -58,7 +58,9 @@ import com.lilayam.dellservertools.core.claude.ClaudeMode
 import com.lilayam.dellservertools.core.claude.ClaudeSessionStats
 import com.lilayam.dellservertools.core.claude.ClaudeStats
 import com.lilayam.dellservertools.core.claude.ClaudeStatsFormat
+import com.lilayam.dellservertools.core.claude.LiveSession
 import com.lilayam.dellservertools.core.claude.Pressure
+import com.lilayam.dellservertools.core.claude.SessionAlerts
 import com.lilayam.dellservertools.core.claude.target
 import com.lilayam.dellservertools.desktop.ExternalLinks
 import com.lilayam.dellservertools.desktop.Services
@@ -95,6 +97,8 @@ fun ClaudeHostScreen(
     onEdit: () -> Unit,
     onChat: (folder: String, target: ChatTarget) -> Unit,
     alerts: NeedsYouPoller? = null,
+    /** The app's window is on screen (not minimized or hidden): only then does what the deck shows count as seen. */
+    windowShown: Boolean = true,
 ) {
     val scope = rememberControllerScope()
     val controller = remember(profile.id) { ClaudeHostController(scope) }
@@ -117,9 +121,11 @@ fun ClaudeHostScreen(
         return
     }
     val live by controller.live.state.collectAsState()
-    // What the deck shows counts as seen: the tray doesn't announce it again.
-    androidx.compose.runtime.LaunchedEffect(live) { if (live.supported) alerts?.seen(profile.id, live.sessions) }
-    ClaudeHostContent(profile, controller, onBack, onEdit, onChat)
+    // What the deck really had on screen counts as seen: the tray doesn't announce it again. A minimized window
+    // keeps refreshing, but nobody sees it, so the tray must still announce.
+    val openedAt = remember(controller) { controller.live.state.value.generation }
+    val toMark = if (alerts == null) null else SessionAlerts.seenOnDeck(live, openedAt, windowShown)
+    ClaudeHostContent(profile, controller, onBack, onEdit, onChat, toMark) { alerts?.seen(profile.id, it) }
 }
 
 @Composable
@@ -129,6 +135,8 @@ internal fun ClaudeHostContent(
     onBack: () -> Unit,
     onEdit: () -> Unit,
     onChat: (folder: String, target: ChatTarget) -> Unit,
+    toMark: List<LiveSession>? = null,
+    onSeen: (List<LiveSession>) -> Unit = {},
 ) {
     val state by controller.state.collectAsState()
     val sessions by controller.sessions.state.collectAsState()
@@ -149,7 +157,7 @@ internal fun ClaudeHostContent(
             verticalArrangement = Arrangement.spacedBy(12.dp),
             modifier = Modifier.weight(1f).testTag("claude-folders"),
         ) {
-            claudeAlertItems(state.info?.apiKeyPresent == true, live, state.folders)
+            claudeAlertItems(state.info?.apiKeyPresent == true, live, state.folders, toMark = toMark, onSeen = onSeen)
             item { HostHeader(profile, state, controller) }
             state.stats?.let { s -> item { HostHealth(s) } }
             state.error?.let { err ->

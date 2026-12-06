@@ -13,7 +13,9 @@ import androidx.compose.ui.awt.ComposeWindow
 import androidx.compose.ui.window.Notification
 import androidx.compose.ui.window.Tray
 import androidx.compose.ui.window.Window
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.window.rememberTrayState
+import androidx.compose.ui.window.rememberWindowState
 import com.lilayam.dellservertools.desktop.claude.DesktopAlert
 import com.lilayam.dellservertools.desktop.claude.NeedsYouPoller
 import com.lilayam.dellservertools.desktop.update.UpdateController
@@ -43,7 +45,11 @@ fun main() = application {
         onDispose { alerts.stop() }
     }
     var window by remember { mutableStateOf<ComposeWindow?>(null) }
-    val showWindow = { window?.apply { isVisible = true; toFront(); requestFocus() } }
+    val windowState = rememberWindowState()
+    val showWindow = {
+        windowState.isMinimized = false
+        window?.apply { isVisible = true; toFront(); requestFocus() }
+    }
     if (SystemTray.isSupported()) {
         Tray(
             icon = TrayDot,
@@ -58,9 +64,12 @@ fun main() = application {
             },
         )
     }
-    Window(onCloseRequest = ::exitApplication, title = "Dell Server Tools") {
+    Window(onCloseRequest = ::exitApplication, state = windowState, title = "Dell Server Tools") {
         window = this.window
         val windowScope = rememberControllerScope()
-        App(services, remember { UpdateController(windowScope) }, onExit = ::exitApplication, alerts = alerts)
+        // Minimized, or behind another app's window: the deck keeps refreshing, but the tray must still announce.
+        val shown = !windowState.isMinimized && LocalWindowInfo.current.isWindowFocused
+        App(services, remember { UpdateController(windowScope) }, onExit = ::exitApplication, alerts = alerts,
+            windowShown = shown)
     }
 }

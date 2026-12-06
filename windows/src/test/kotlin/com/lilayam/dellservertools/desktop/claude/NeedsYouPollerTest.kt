@@ -4,6 +4,9 @@ import com.lilayam.dellservertools.core.ServerProfile
 import com.lilayam.dellservertools.core.ServerType
 import com.lilayam.dellservertools.core.claude.ClaudeHostClient
 import com.lilayam.dellservertools.core.claude.ClaudeSigner
+import com.lilayam.dellservertools.core.claude.LiveSession
+import com.lilayam.dellservertools.core.claude.LiveState
+import com.lilayam.dellservertools.core.claude.NeedsYouReason
 import com.lilayam.dellservertools.testing.FakeClaudeHost
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlinx.coroutines.CoroutineScope
@@ -94,6 +97,40 @@ class NeedsYouPollerTest {
         poller.seen("pc1", client.sessionsState())
         poller.pollOnce()
         assertTrue(shown.isEmpty())
+    }
+
+    @Test
+    fun `the deck marks only what it showed, keeping the other waits and the work in progress`() {
+        agent.liveSessions += FakeClaudeHost.Live("s1", "myproject", "Fix the login bug", "needs_you", "input", null, 1.0)
+        agent.liveSessions += FakeClaudeHost.Live("w1", "myproject", "Write the docs", "working")
+        poller.pollOnce()
+        assertEquals(listOf("Fix the login bug needs you"), shown.map { it.title })
+        // The deck had only s2's new wait on screen (its list was read before s1 waited, say).
+        poller.seen("pc1", listOf(LiveSession("s2", "myproject", "Other", LiveState.NEEDS_YOU, NeedsYouReason.INPUT, waitingSince = 2.0)))
+        agent.liveSessions += FakeClaudeHost.Live("s2", "myproject", "Other", "needs_you", "input", null, 2.0)
+        agent.liveSessions.removeIf { it.sessionId == "w1" }
+        agent.liveSessions += FakeClaudeHost.Live("w1", "myproject", "Write the docs", "idle")
+        poller.pollOnce()
+        // s1 isn't announced twice, s2 not at all; w1 finishing still is.
+        assertEquals(listOf("Fix the login bug needs you", "Write the docs finished"), shown.map { it.title })
+    }
+
+    @Test
+    fun `a failed check keeps what was known about that PC`() {
+        agent.liveSessions += FakeClaudeHost.Live("s1", "myproject", "Fix the login bug", "needs_you", "input", null, 1.0)
+        agent.liveSessions += FakeClaudeHost.Live("w1", "myproject", "Write the docs", "working")
+        poller.pollOnce()
+        assertEquals(1, shown.size)
+        agent.liveStateAnswer = 200 to """{"error": "internal"}"""
+        poller.pollOnce()
+        agent.liveStateAnswer = 500 to """{"error": "internal", "code": "internal"}"""
+        poller.pollOnce()
+        agent.liveStateAnswer = null
+        agent.liveSessions.removeIf { it.sessionId == "w1" }
+        agent.liveSessions += FakeClaudeHost.Live("w1", "myproject", "Write the docs", "idle")
+        poller.pollOnce()
+        // The same wait isn't announced again after the garbled answer, and the finished work is still noticed.
+        assertEquals(listOf("Fix the login bug needs you", "Write the docs finished"), shown.map { it.title })
     }
 
     @Test

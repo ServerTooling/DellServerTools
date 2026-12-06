@@ -11,6 +11,11 @@ import com.lilayam.dellservertools.core.ServerProfile
 import com.lilayam.dellservertools.core.ServerType
 import com.lilayam.dellservertools.core.claude.ClaudeHostClient
 import com.lilayam.dellservertools.core.claude.ClaudeSigner
+import com.lilayam.dellservertools.core.claude.FinishedBatch
+import com.lilayam.dellservertools.core.claude.LiveSession
+import com.lilayam.dellservertools.core.claude.LiveState
+import com.lilayam.dellservertools.core.claude.NeedsYouReason
+import java.util.concurrent.CyclicBarrier
 import com.lilayam.dellservertools.testing.FakeClaudeHost
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -117,7 +122,7 @@ class NeedsYouNotifierTest {
         assertEquals("Fix the tests (mypc), Write the docs (mypc)", both.extras.getCharSequence("android.text").toString())
 
         // Opening that PC's Control Deck clears the batch.
-        notifier.process(profile, "mypc", client.sessionsState(), emptyList(), foreground = true)
+        notifier.seen(profile.id, client.sessionsState())
         assertTrue(posted().isEmpty())
         assertTrue(notifier.finished().isEmpty)
     }
@@ -125,10 +130,86 @@ class NeedsYouNotifierTest {
     @Test
     fun whatTheDeckShowedIsNotNotifiedLater() {
         agent.liveSessions += FakeClaudeHost.Live("s1", "myproject", "Fix the login bug", "needs_you", "input", null, 1_700_000_100.0)
-        notifier.process(profile, "mypc", client.sessionsState(), emptyList(), foreground = true)
+        notifier.seen(profile.id, client.sessionsState())
         assertTrue(posted().isEmpty())
         poll()
         assertTrue(posted().isEmpty())
+    }
+
+    @Test
+    fun aFailedCheckKeepsTheAlertsItKnew() {
+        agent.liveSessions += FakeClaudeHost.Live("s1", "myproject", "Fix the login bug", "needs_you", "input", null, 1_700_000_100.0)
+        agent.liveSessions += FakeClaudeHost.Live("w1", "myproject", "Write the docs", "working")
+        poll()
+        assertEquals(1, posted().size)
+        val before = notifier.memory(profile.id)
+
+        // A garbled answer and an error: neither is "nobody waits".
+        agent.liveStateAnswer = 200 to """{"error": "internal"}"""
+        assertTrue(runCatching { poll() }.isFailure)
+        agent.liveStateAnswer = 500 to """{"error": "internal", "code": "internal"}"""
+        assertTrue(runCatching { poll() }.isFailure)
+        assertEquals(1, posted().size)
+        assertEquals(before, notifier.memory(profile.id))
+
+        // Back: the same wait isn't posted again, and the work that finished meanwhile is still noticed.
+        agent.liveStateAnswer = null
+        agent.liveSessions.removeIf { it.sessionId == "w1" }
+        agent.liveSessions += FakeClaudeHost.Live("w1", "myproject", "Write the docs", "idle")
+        poll()
+        assertEquals(listOf(NeedsYouNotifier.CHANNEL_NEEDS_YOU, NeedsYouNotifier.CHANNEL_FINISHED).sorted(),
+            posted().map { it.channelId }.sorted())
+    }
+
+    @Test
+    fun theDeckMarksOnlyWhatItShowedAndKeepsThePollsRecord() {
+        agent.liveSessions += FakeClaudeHost.Live("s1", "myproject", "Fix the login bug", "needs_you", "input", null, 1_700_000_100.0)
+        agent.liveSessions += FakeClaudeHost.Live("w1", "myproject", "Write the docs", "working")
+        poll()
+        assertEquals(1, posted().size)
+        // The deck showed only a new wait in s2 (a list read before s1 waited, say).
+        val s2 = LiveSession("s2", "myproject", "Other", LiveState.NEEDS_YOU, NeedsYouReason.INPUT, waitingSince = 1_700_000_200.0)
+        notifier.seen(profile.id, listOf(s2))
+        // s1's alert, which the deck never showed, stays up and isn't posted twice; s2 isn't posted at all; w1
+        // finishing is still noticed.
+        agent.liveSessions += FakeClaudeHost.Live("s2", "myproject", "Other", "needs_you", "input", null, 1_700_000_200.0)
+        agent.liveSessions.removeIf { it.sessionId == "w1" }
+        agent.liveSessions += FakeClaudeHost.Live("w1", "myproject", "Write the docs", "idle")
+        poll()
+        assertEquals(listOf(NeedsYouNotifier.CHANNEL_NEEDS_YOU, NeedsYouNotifier.CHANNEL_FINISHED).sorted(),
+            posted().map { it.channelId }.sorted())
+        assertEquals(setOf("s1", "s2"), notifier.memory(profile.id).alerted.keys)
+    }
+
+    @Test
+    fun theWorkerAndTheDeckNeverOverwriteEachOthersRecord() {
+        // The worker and the deck each make their own notifier; their updates of the shared record run at once.
+        val profiles = (1..FinishedBatch.MAX_ITEMS).map { profile.copy(id = "pc$it") }
+        val working = listOf(LiveSession("w", "myproject", "Write the docs", LiveState.WORKING))
+        val idle = listOf(LiveSession("w", "myproject", "Write the docs", LiveState.IDLE))
+        repeat(20) { round ->
+            profiles.forEach { NeedsYouNotifier(app) { now }.process(it, "mypc", working, emptyList()) }
+            val seenIds = profiles.indices.map { "s$round-$it" }
+            val start = CyclicBarrier(profiles.size * 2)
+            val threads = profiles.flatMapIndexed { i, p ->
+                listOf(
+                    // A background poll of each PC: its session finished.
+                    Thread { start.await(); NeedsYouNotifier(app) { now }.process(p, "mypc", idle, emptyList()) },
+                    // The deck on PC 1 marking what it showed, at the same moment.
+                    Thread {
+                        start.await()
+                        NeedsYouNotifier(app) { now }.seen("pc-deck", listOf(LiveSession(seenIds[i], null, "x",
+                            LiveState.NEEDS_YOU, waitingSince = 1.0)))
+                    },
+                )
+            }
+            threads.forEach { it.start() }
+            threads.forEach { it.join() }
+            assertEquals("round $round", profiles.size, notifier.finished().items.size)
+            assertTrue("round $round", notifier.memory("pc-deck").alerted.keys.containsAll(seenIds))
+            // Read: the next round starts from an empty batch.
+            profiles.forEach { notifier.seen(it.id, emptyList()) }
+        }
     }
 
     @Test

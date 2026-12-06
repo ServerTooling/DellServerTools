@@ -30,8 +30,13 @@ class ClaudeAlertsUiTest {
 
     private fun ComposeUiTest.absent(tag: String) = onAllNodes(hasTestTag(tag)).fetchSemanticsNodes().isEmpty()
 
-    private fun ComposeUiTest.pair(s: Services, agent: FakeClaudeHost, alerts: NeedsYouPoller? = null) {
-        setContent { App(s, alerts = alerts) }
+    private fun ComposeUiTest.pair(
+        s: Services,
+        agent: FakeClaudeHost,
+        alerts: NeedsYouPoller? = null,
+        windowShown: androidx.compose.runtime.State<Boolean> = androidx.compose.runtime.mutableStateOf(true),
+    ) {
+        setContent { App(s, alerts = alerts, windowShown = windowShown.value) }
         onNodeWithTag("addLinuxPc").performClick()
         onNodeWithTag("field:name").performTextInput("Workstation")
         onNodeWithTag("field:host").performTextInput("127.0.0.1")
@@ -101,6 +106,72 @@ class ClaudeAlertsUiTest {
                 runOnIdle { assertTrue(!alerts.openLast { false }) }
                 shows("claude-folders")
                 shows("needs-you-t1")
+            }
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `a minimized window's deck doesn't silence the tray, a shown one does`() = runComposeUiTest {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            FakeClaudeHost().use { agent ->
+                agent.hasSessionState = true
+                val s = Services.open(Files.createTempDirectory("dst-ui").toFile())
+                val shownAlerts = java.util.concurrent.CopyOnWriteArrayList<DesktopAlert>()
+                val alerts = NeedsYouPoller(scope, hosts = { NeedsYouPoller.pairedHosts(s) }, notify = { shownAlerts += it })
+                val windowShown = androidx.compose.runtime.mutableStateOf(false)
+                agent.liveSessions += FakeClaudeHost.Live("s1", "myproject", "Fix the login bug", "needs_you", "input", null, 1.0)
+                pair(s, agent, alerts, windowShown)
+                // Minimized: the deck loaded the wait, but nobody saw it, so the tray announces it.
+                shows("needs-you-s1")
+                waitForIdle()
+                alerts.pollOnce()
+                assertEquals(listOf("Fix the login bug needs you"), shownAlerts.map { it.title })
+
+                // Restored: a new wait the deck shows counts as seen.
+                agent.liveSessions += FakeClaudeHost.Live("s2", "myproject", "Other", "needs_you", "input", null, 2.0)
+                windowShown.value = true
+                onNodeWithTag("claude-refresh").performClick()
+                shows("needs-you-s2")
+                waitForIdle()
+                alerts.pollOnce()
+                assertEquals(listOf("Fix the login bug needs you"), shownAlerts.map { it.title })
+            }
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `opening the deck while the check fails keeps the tray's record`() = runComposeUiTest {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            FakeClaudeHost().use { agent ->
+                agent.hasSessionState = true
+                val s = Services.open(Files.createTempDirectory("dst-ui").toFile())
+                val shownAlerts = java.util.concurrent.CopyOnWriteArrayList<DesktopAlert>()
+                val alerts = NeedsYouPoller(scope, hosts = { NeedsYouPoller.pairedHosts(s) }, notify = { shownAlerts += it })
+                pair(s, agent, alerts)
+                onNodeWithTag("back").performClick()
+                shows("addLinuxPc")
+                agent.liveSessions += FakeClaudeHost.Live("t1", null, "scratch", "needs_you", "question", "Which branch?", null)
+                alerts.pollOnce()
+                assertEquals(1, shownAlerts.size)
+
+                // The deck opens while sessions/state fails: unknown, not "nobody waits".
+                agent.liveStateAnswer = 500 to """{"error": "internal", "code": "internal"}"""
+                runOnIdle { alerts.openLast { false } }
+                shows("needs-you-unknown")
+                waitForIdle()
+                assertTrue(absent("needs-you-none"))
+                agent.liveStateAnswer = null
+                onNodeWithTag("back").performClick()
+                shows("addLinuxPc")
+                alerts.pollOnce()
+                // The tray still knew about t1: not announced twice.
+                assertEquals(1, shownAlerts.size)
             }
         } finally {
             scope.cancel()

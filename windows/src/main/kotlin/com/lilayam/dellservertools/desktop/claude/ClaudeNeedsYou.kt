@@ -12,6 +12,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
@@ -31,9 +32,16 @@ fun LazyListScope.claudeAlertItems(
     live: LiveSessionsState,
     folders: List<ClaudeFolder>,
     open: (String) -> Unit = { ExternalLinks.open(it) },
+    /** What may count as seen now ([SessionAlerts.seenOnDeck]); null: nothing. */
+    toMark: List<LiveSession>? = null,
+    onSeen: (List<LiveSession>) -> Unit = {},
 ) {
     if (apiKeyPresent) item(key = "api-key-warning") { ApiKeyBanner() }
-    if (live.supported) item(key = "needs-you") { NeedsYouPanel(live.needsYou, folders, open) }
+    if (live.supported) item(key = "needs-you") {
+        NeedsYouPanel(live, folders, open)
+        // Marked from inside the panel's item: a lazy list only composes it while it is on screen.
+        if (toMark != null) LaunchedEffect(live.generation) { onSeen(toMark) }
+    }
 }
 
 @Composable
@@ -56,7 +64,8 @@ private fun ApiKeyBanner() {
 }
 
 @Composable
-private fun NeedsYouPanel(sessions: List<LiveSession>, folders: List<ClaudeFolder>, open: (String) -> Unit) {
+private fun NeedsYouPanel(live: LiveSessionsState, folders: List<ClaudeFolder>, open: (String) -> Unit) {
+    val sessions = live.needsYou
     val now = System.currentTimeMillis() / 1000
     Card(
         Modifier.fillMaxWidth()
@@ -66,7 +75,10 @@ private fun NeedsYouPanel(sessions: List<LiveSession>, folders: List<ClaudeFolde
         Column(Modifier.padding(16.dp)) {
             Text(if (sessions.isEmpty()) "NEEDS YOU" else "NEEDS YOU [${sessions.size}]", style = MaterialTheme.typography.labelLarge,
                 color = if (sessions.isEmpty()) Color.Unspecified else DeckColors.warn)
-            if (sessions.isEmpty()) {
+            if (!live.known) {
+                Text("Couldn't check the sessions on this PC yet.", fontSize = 13.sp,
+                    modifier = Modifier.padding(top = 4.dp).testTag("needs-you-unknown"))
+            } else if (sessions.isEmpty()) {
                 Text("No session is waiting for you.", fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp).testTag("needs-you-none"))
             }
             sessions.forEach { s ->
