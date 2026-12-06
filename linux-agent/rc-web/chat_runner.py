@@ -45,7 +45,8 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-import claude_env  # noqa: E402  (next to this file; -I keeps the script dir off sys.path)
+import assistant  # noqa: E402  (next to this file; -I keeps the script dir off sys.path)
+import claude_env  # noqa: E402
 
 
 def code_version(root=HERE.parent):
@@ -65,6 +66,7 @@ MAX_INLINE_IMAGE = 3_750_000          # the API's per-image limit, before base64
 INLINE_IMAGE_TYPES = {"image/png", "image/jpeg", "image/gif", "image/webp"}
 PARTIAL_EVERY = 0.15
 PREPROCESS_TIMEOUT = 600
+CONNECT_TRIES = int(os.environ.get("CHAT_CONNECT_TRIES", "60"))  # seconds the Home chat's MCP servers may take
 
 # Compact once the conversation Claude reads each turn is past this many tokens (0: never), after the chat has been
 # quiet for COMPACT_IDLE_SECONDS, so a quick follow-up doesn't wait behind the summary. After a compaction (or a
@@ -337,6 +339,8 @@ class Ask:
 
 
 class Runner:
+    home = None
+
     def __init__(self, chat_dir):
         self.dir = Path(chat_dir)
         self.meta_path = self.dir / "meta.json"
@@ -373,6 +377,10 @@ class Runner:
         self.compact_floor = 0      # context right after the last compaction (or failed try): it must grow first
         self.measure_floor = False  # the next turn's context is that floor
         self.compact_timer = None
+        # The Home assistant (its own MCP connections) and quick questions (no tools) start Claude differently.
+        self.quick = self.meta.get("folder") == assistant.QUICK_FOLDER
+        self.home = assistant.HomeConnections(self.dir) if self.meta.get("folder") == assistant.HOME_FOLDER else None
+        self.mcp_requests = set()
 
     def load_history(self):
         """A chat on a conversation that began elsewhere shows it from the start, and one that comes back from Remote
@@ -415,10 +423,14 @@ class Runner:
 
     def argv(self):
         a = [claude_bin(), "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
-             "--include-partial-messages", "--mcp-config", self.mcp_config(),
-             "--permission-prompt-tool", "mcp__claude_rc__approve",
-             "--allowedTools", "mcp__claude_rc__share_file",
-             "--append-system-prompt", SYSTEM_PROMPT, "--permission-mode", self.mode()]
+             "--include-partial-messages", "--permission-mode", self.mode()]
+        if self.quick:
+            a += assistant.quick_argv(self.dir)
+        else:
+            a += self.home.argv(self.mcp_config(), clean_env()) if self.home else ["--mcp-config", self.mcp_config()]
+            a += ["--permission-prompt-tool", "mcp__claude_rc__approve",
+                  "--allowedTools", "mcp__claude_rc__share_file",
+                  "--append-system-prompt", SYSTEM_PROMPT + (assistant.HOME_PROMPT if self.home else "")]
         sid = self.meta["sessionId"]
         a += ["--resume", sid] if self.meta.get("started") else ["--session-id", sid]
         return a
@@ -427,7 +439,8 @@ class Runner:
         with self.lock:
             if self.proc and self.proc.poll() is None:
                 return
-            err = open(self.dir / "claude.stderr", "wb")
+            # Home: Claude's and its MCP servers' stderr can quote connections.json, so it isn't kept.
+            err = open(os.devnull if self.home else self.dir / "claude.stderr", "wb")
             self.proc = subprocess.Popen(self.argv(), cwd=self.folder, env=clean_env(), stdin=subprocess.PIPE,
                                          stdout=subprocess.PIPE, stderr=err, start_new_session=True)
             err.close()
@@ -466,6 +479,11 @@ class Runner:
                     self.save_meta()
                 asked = self.mode()
             self.apply_mode(msg.get("permissionMode"), requested=asked)
+            if self.home and self.home.servers and "mcp_servers" in msg:
+                starting = self.home.starting()
+                self.home.report(msg["mcp_servers"])
+                if starting:  # the first init of this Claude: ask for errors, and for servers still connecting
+                    threading.Thread(target=self.watch_connections, args=(self.proc,), daemon=True).start()
             return
         if t == "system" and msg.get("subtype") == "status" and msg.get("permissionMode"):
             self.apply_mode(msg["permissionMode"])  # changed by us, or by Claude (leaving plan mode)
@@ -676,8 +694,40 @@ class Runner:
             self.compact_floor, self.measure_floor = self.context, False  # retry only after it grows again
         self.log.append("compact", state="failed", before=compacted["before"], error=error)
 
+    def watch_connections(self, proc):
+        """Asks Claude how its MCP servers did until none is still connecting (a control request: no tokens)."""
+        for _ in range(CONNECT_TRIES):
+            with self.lock:
+                if proc is None or self.proc is not proc or proc.poll() is not None:
+                    return
+                rid = uuid.uuid4().hex
+                self.mcp_requests.add(rid)
+            if not self.write_claude({"type": "control_request", "request_id": rid,
+                                      "request": {"subtype": "mcp_status"}}):
+                return
+            time.sleep(1)
+            if not self.home.starting():
+                return
+        self.home.give_up("It took too long to start.")
+
+    def refresh_connections(self):
+        """connections.json changed while Claude is up: end an idle Claude, so this message starts one with the new
+        connections (same conversation). With anything going on, it waits for a later message."""
+        with self.lock:
+            proc = self.proc
+            if not (self.home and proc and proc.poll() is None and self.home.changed()) or self.inflight \
+                    or self.asks or self.background or self.turn_context or self.partial["text"]:
+                return
+            self.proc = None
+        terminate(proc)
+
     def on_control_response(self, r):
         with self.lock:
+            if r.get("request_id") in self.mcp_requests:
+                self.mcp_requests.discard(r["request_id"])
+                if r.get("subtype") == "success":
+                    self.home.report((r.get("response") or {}).get("mcpServers"))
+                return
             mode = self.mode_requests.pop(r.get("request_id"), None)
         if mode is None:
             return
@@ -728,6 +778,9 @@ class Runner:
             if self.proc is not proc:
                 return
             self.proc = None
+            if self.home:
+                self.home.cleanup()
+                self.home.give_up("Claude stopped before it had started.")
             pending, interrupted = self.pending - len(self.queue), self.interrupted
             self.pending = len(self.queue)  # not handed to Claude yet: the next Claude gets them
             self.inflight = []
@@ -744,7 +797,7 @@ class Runner:
                 self.end_turns(pending, ok=False, interrupted=True)
             else:
                 try:
-                    tail = (self.dir / "claude.stderr").read_text(errors="replace").strip()[-400:]
+                    tail = "" if self.home else (self.dir / "claude.stderr").read_text(errors="replace").strip()[-400:]
                 except OSError:
                     tail = ""
                 self.end_turns(pending, ok=False, interrupted=False,
@@ -831,6 +884,7 @@ class Runner:
                     self.queue_cv.wait()
                 text, voice, files, note = self.queue.pop(0)
             content = self.build_content(text, voice, files, note)
+            self.refresh_connections()
             self.ensure_claude()
             mid = str(uuid.uuid4())  # Claude lists it in user_message_uuids of the result that answers it
             with self.lock:
@@ -956,6 +1010,8 @@ class Runner:
             if not src.is_absolute():
                 src = self.folder / src
             src = src.resolve()
+            if self.home and self.home.hidden(src):
+                return {"ok": False, "error": "that file holds secrets and can't be shared"}
             if not src.is_file():
                 return {"ok": False, "error": f"not a file: {src}"}
             size = src.stat().st_size
@@ -1034,6 +1090,8 @@ class Runner:
         if proc:
             terminate(proc)
             proc.wait()
+        if self.home:
+            self.home.cleanup()
         self.log.append("status", state=reason)
         self.sock_path.unlink(missing_ok=True)
         os._exit(0)

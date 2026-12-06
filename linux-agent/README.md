@@ -51,6 +51,11 @@ that began elsewhere shows its earlier turns from Claude Code's own record.
 Renaming a session in the app writes the name into Claude's transcript the way `/rename` does, so
 `claude --resume` and Remote Control show the same name.
 
+The **Home assistant** is an in-app chat in `~/assistant` (the agent makes it; `RC_ASSISTANT_DIR` moves it) that isn't
+tied to a project. Edit its `CLAUDE.md` to change how it behaves, and put its MCP servers in `connections.json` there
+(Claude Code's `mcpServers` format, mode 0600): no other MCP configuration is used, and the app only sees each
+server's name and whether it started. Claude runs only once you write to it.
+
 ## Updates
 
 `claude-rc update` (or **Update** in the app) installs the newest `linux-agent-v*` release from GitHub after checking

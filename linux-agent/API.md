@@ -146,7 +146,7 @@ below); Remote Control sessions keep whatever the Claude app sets.
 {"agentVersion": "1.4.0", "apiVersion": 1, "hostname": "mypc",
  "defaults": {"model": "Claude's default", "effort": "default"}, "user": "Me",
  "features": ["chat", "permission_mode", "sessions", "move_to_remote_control", "rename_session",
-  "reactions", "auto_compact", "memory", "session_state"], "capabilities": {"ffmpeg": true, "whisper": false},
+  "reactions", "auto_compact", "memory", "session_state", "assistant", "quick_question"], "capabilities": {"ffmpeg": true, "whisper": false},
  "appVersions": {"Pixel-8": "1.4.2"}}
 ```
 
@@ -628,3 +628,38 @@ The same body replaces an existing memory wholesale: **200** `{"memory": …}`, 
 The agent serves no HTML and has no unsigned endpoints: anything outside `/api/v1/` is **404**
 `not_found` (after the Tailscale owner check). The old browser page (`/`, `/api/folders`,
 `/api/action`, `/api/create`) was removed once the app covered every action.
+
+## Home assistant (features `assistant`, `quick_question`)
+
+Two reserved folders for in-app chats, next to the project folders. Their names start with a dot, so no project
+folder can have them, and `GET /api/v1/folders` doesn't list them. They work with `chat/start`, every other `chat/…`
+call, `upload`, `file`, `sessions`, `sessions/rename` and `sessions/archive`; `action`, `mode` and
+`sessions/remote_control` answer `unknown_folder`. They don't count towards the 4 running chats. A client shows Home
+only with `assistant` in `features`, and quick questions only with `quick_question`. Additive: no `API_VERSION` bump.
+
+- **`.assistant`** (Home) runs in `~/assistant` (`RC_ASSISTANT_DIR`), which the agent makes when it starts: `CLAUDE.md`
+  (persona, memory, the safety rule) and `connections.json`, written only when missing. `chat/start` without a target
+  opens the chat used last, across agent restarts. Claude starts with the first message, so an idle Home costs
+  nothing. The agent's own folder needs no trust question; a folder that was already there with other files does:
+  **409** `assistant_unavailable`.
+- **`.quick`** is the quick-question lane: every `chat/start` without `chat` is a new conversation given only the
+  question and the memory index (names and descriptions), with no tools, MCP servers or project files. The newest 20
+  are kept. `session` and `takeOver` are refused (**400**); **429** `too_many_chats` while 3 are being answered.
+
+Home's MCP servers come only from `connections.json` (Claude Code's `mcpServers` format, `--strict-mcp-config`, kept at
+mode 0600). An entry Claude Code would refuse is left out and reported; a missing or malformed file loads none. An
+edited file is used from the next message sent while the chat is idle.
+
+### `GET /api/v1/assistant`
+
+```json
+{"folder": ".assistant", "quickFolder": ".quick", "error": null, "connectionsError": null, "checked": 1764950000,
+ "connections": [{"name": "calendar", "state": "started", "error": null},
+                 {"name": "notes", "state": "failed", "error": "Its command wasn't found on this PC."}]}
+```
+
+- `error`: why Home can't be opened, or null. `connectionsError`: what is wrong with `connections.json`, or null.
+- `state`: `not_started` (Claude hasn't started Home since the file changed), `starting`, `started` or `failed`, as of
+  the last time Claude started in a Home chat; `checked` (epoch seconds) is when that was last read, or null.
+- Every `error` is one of the agent's own fixed sentences. Commands, args, env, headers, URLs, tokens and the servers'
+  own messages are never returned or logged.

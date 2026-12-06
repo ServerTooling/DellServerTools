@@ -30,10 +30,14 @@ FAKE_CLAUDE_NO_UUIDS: left out, as older versions do), and with CLAUDE_CODE_EMIT
 system/session_state_changed "running" and "idle" (idle only once nothing is queued and no background task runs).
 An interrupt control_request stops the turn (FAKE_CLAUDE_IGNORE_INTERRUPT: it doesn't), kills background tasks unless
 it has `spare_background_tasks`, and drops queued messages with `cancel_queued`.
+The MCP servers of a further --mcp-config file (the Home assistant's) are "pending" in system/init; an mcp_status
+control_request then says "connected" when their command exists (or they have a url), else "failed" with an error that
+quotes the whole entry, as a careless server would.
 Every argv and stdin message goes to FAKE_CLAUDE_LOG (JSON lines, with the time), when set.
 """
 import json
 import os
+import shutil
 import subprocess
 import sys
 import threading
@@ -60,6 +64,27 @@ def emit(obj):
 def arg(name):
     a = sys.argv
     return a[a.index(name) + 1] if name in a else None
+
+
+def other_servers():
+    """{name: config} of the --mcp-config values after the first, read at start as Claude Code does."""
+    a = sys.argv
+    if "--mcp-config" not in a:
+        return {}
+    out = {}
+    for v in a[a.index("--mcp-config") + 2:]:
+        if v.startswith("--"):
+            break
+        with open(v) as f:
+            out.update(json.load(f)["mcpServers"])
+    return out
+
+
+def mcp_status(servers):
+    ok = {n: "url" in c or bool(shutil.which(c["command"])) for n, c in servers.items()}
+    return [{"name": n, "status": "connected", "config": c} if ok[n] else
+            {"name": n, "status": "failed", "config": c, "error": f"spawn {c['command']} ENOENT {json.dumps(c)}"}
+            for n, c in servers.items()]
 
 
 class Mcp:
@@ -234,6 +259,7 @@ turn_lock = threading.Lock()
 
 def main():
     log("argv", sys.argv[1:])
+    others = other_servers()
     sid = arg("--session-id") or arg("--resume") or str(uuid.uuid4())
     # Like Claude Code: Auto may not be available for the account (then it starts in default), and an older
     # Claude Code can't change the mode while it runs.
@@ -263,6 +289,11 @@ def main():
                     if msg["request"].get("cancel_queued"):
                         with cv:
                             queue[:] = [m for m in queue if m is None]
+                if sub == "mcp_status":
+                    emit({"type": "control_response", "response": {
+                        "subtype": "success", "request_id": msg.get("request_id"),
+                        "response": {"mcpServers": mcp_status(others)}}})
+                    continue
                 if sub == "set_permission_mode":
                     if os.environ.get("FAKE_CLAUDE_NO_MODE_CONTROL"):
                         emit({"type": "control_response", "response": {
@@ -308,7 +339,7 @@ def main():
             taken.append(msg["uuid"])
         if first:
             emit({"type": "system", "subtype": "init", "session_id": sid, "cwd": os.getcwd(), "tools": [],
-                  "permissionMode": mode})
+                  "permissionMode": mode, "mcp_servers": [{"name": n, "status": "pending"} for n in others]})
             first = False
         interrupt.clear()
         text, images = user_text(msg["message"]["content"])
