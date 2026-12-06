@@ -30,7 +30,7 @@ data class DesktopAlert(
     /** The Remote Control link a click opens, or null to open the PC's Control Deck. */
     val link: String? = null,
 ) {
-    enum class Kind { NEEDS_YOU, FINISHED }
+    enum class Kind { NEEDS_YOU, FINISHED, RUNNER_FAILURE, REMINDER }
 }
 
 /**

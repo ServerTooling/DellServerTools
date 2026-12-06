@@ -20,6 +20,12 @@ class Services(
     private val _profiles = MutableStateFlow(profileStore.load())
     val profiles: StateFlow<List<ServerProfile>> = _profiles.asStateFlow()
 
+    /** Which Proxmox hosts the runner-failure alerts watch (a file next to the profiles; memory only without a data folder). */
+    val runnerWatch: com.lilayam.dellservertools.desktop.runners.RunnerWatchStore by lazy {
+        com.lilayam.dellservertools.desktop.runners.RunnerWatchStore(
+            dataDir?.let { com.lilayam.dellservertools.core.JsonFileStore(java.io.File(it, "runner-alerts.json")) })
+    }
+
     fun profile(id: String): ServerProfile? = _profiles.value.firstOrNull { it.id == id }
 
     /** Adds or replaces [profile]. The password (or Proxmox API token secret) is kept only when the profile remembers it. */

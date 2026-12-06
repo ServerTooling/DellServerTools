@@ -44,6 +44,16 @@ fun main() = application {
         alerts.start()
         onDispose { alerts.stop() }
     }
+    // Runner failures (a runner or the runners service newly failing) the same way, for Proxmox hosts with pve-runners.
+    val runnerAlerts = remember {
+        com.lilayam.dellservertools.desktop.runners.RunnerFailurePoller(scope, services.runnerWatch,
+            hosts = { com.lilayam.dellservertools.desktop.runners.RunnerFailurePoller.hosts(services, services.runnerWatch) },
+            notify = { a -> tray.sendNotification(Notification(a.title, a.text, Notification.Type.Error)) })
+    }
+    DisposableEffect(runnerAlerts) {
+        runnerAlerts.start()
+        onDispose { runnerAlerts.stop() }
+    }
     var window by remember { mutableStateOf<ComposeWindow?>(null) }
     val windowState = rememberWindowState()
     val showWindow = {
