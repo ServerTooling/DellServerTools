@@ -28,7 +28,8 @@ sealed interface Screen {
     /** Add (null) or edit a Linux PC running the claude-rc agent, pairing it. */
     data class LinuxPcEdit(val profileId: String?) : Screen
     data class ClaudeHost(val profileId: String) : Screen
-    data class Memory(val profileId: String) : Screen
+    data class Memory(val profileId: String, val open: String? = null) : Screen
+    data class Search(val profileId: String) : Screen
     data class ClaudeChat(val profileId: String, val folder: String, val target: com.lilayam.dellservertools.core.claude.ChatTarget) : Screen
 }
 
@@ -89,10 +90,16 @@ fun App(
                     ClaudeHostScreen(services, p, back, onEdit = { screen = Screen.LinuxPcEdit(p.id) }, alerts = alerts,
                         windowShown = windowShown,
                         onMemory = { screen = Screen.Memory(p.id) },
+                        onSearch = { screen = Screen.Search(p.id) },
                         onChat = { folder, target -> screen = Screen.ClaudeChat(p.id, folder, target) })
                 } ?: back()
                 is Screen.Memory -> services.profile(s.profileId)?.let { p ->
-                    com.lilayam.dellservertools.desktop.claude.MemoryScreen(services, p, onBack = { screen = Screen.ClaudeHost(p.id) })
+                    com.lilayam.dellservertools.desktop.claude.MemoryScreen(services, p, onBack = { screen = Screen.ClaudeHost(p.id) }, openNote = s.open)
+                } ?: back()
+                is Screen.Search -> services.profile(s.profileId)?.let { p ->
+                    com.lilayam.dellservertools.desktop.claude.SearchScreen(services, p, onBack = { screen = Screen.ClaudeHost(p.id) },
+                        onOpenChat = { folder, session -> screen = Screen.ClaudeChat(p.id, folder, com.lilayam.dellservertools.core.claude.ChatTarget.Session(session)) },
+                        onOpenNote = { name -> screen = Screen.Memory(p.id, name) })
                 } ?: back()
                 is Screen.ClaudeChat -> services.profile(s.profileId)?.let { p ->
                     ClaudeChatScreen(services, p, s.folder, s.target, onBack = { screen = Screen.ClaudeHost(p.id) },
