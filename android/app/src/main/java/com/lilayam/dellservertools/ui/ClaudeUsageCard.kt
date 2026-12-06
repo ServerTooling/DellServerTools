@@ -10,7 +10,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -39,7 +39,8 @@ import com.lilayam.dellservertools.ui.theme.Tone
 @Composable
 fun UsageCard(usage: ClaudeUsage) {
     val c = Blueprint.colors
-    var bySession by remember { mutableStateOf(false) }
+    // Saveable: a lazy list drops an item's plain remember state when it scrolls out of view.
+    var bySession by rememberSaveable { mutableStateOf(false) }
     Card(Modifier.fillMaxWidth().testTag("usage-card")) {
         Column(Modifier.padding(16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {

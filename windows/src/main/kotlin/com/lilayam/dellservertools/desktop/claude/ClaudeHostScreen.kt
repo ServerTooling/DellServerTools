@@ -141,14 +141,16 @@ internal fun ClaudeHostContent(
     toMark: List<LiveSession>? = null,
     onSeen: (List<LiveSession>) -> Unit = {},
 ) {
-    val state by controller.state.collectAsState()
+    // Plain values, not `by`: the list below must not see a newer state halfway through laying itself out. In Compose
+    // Desktop's UI tests the state is written from background threads, which made the list ask for an item that was gone.
+    val state = controller.state.collectAsState().value
     val memoryScope = rememberControllerScope()
     val memory = remember(profile.id) { MemoryController(memoryScope) }
     val capture by memory.state.collectAsState()
     var remembering by remember { mutableStateOf(false) }
     var savedNote by remember { mutableStateOf<String?>(null) }
     val sessions by controller.sessions.state.collectAsState()
-    val live by controller.live.state.collectAsState()
+    val live = controller.live.state.collectAsState().value
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             OutlinedButton(onClick = onBack, modifier = Modifier.testTag("back")) { Text("Back") }
@@ -161,17 +163,19 @@ internal fun ClaudeHostContent(
         }
         if (state.loading) LinearProgressIndicator(Modifier.fillMaxWidth())
         LazyColumn(
-            contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(start = 16.dp, top = 4.dp, end = 16.dp, bottom = 16.dp), // top: + the empty first item's spacing
             verticalArrangement = Arrangement.spacedBy(12.dp),
             modifier = Modifier.weight(1f).testTag("claude-folders"),
         ) {
+            // Keys keep each item's remembered state (the usage card's Folders/Sessions toggle) when banners come and go above it;
+            // "deck/" can not clash with a folder name.
             claudeAlertItems(state.info?.apiKeyPresent == true, live, state.folders, toMark = toMark, onSeen = onSeen)
-            item { HostHeader(profile, state, controller) }
-            state.stats?.let { s -> item { HostHealth(s) } }
-            state.usage?.let { u -> item { UsageCard(u) } }
-            if (state.info?.hasMemory == true) item { MemoryCard(savedNote, onOpen = onMemory, onRemember = { remembering = true }) }
+            item(key = "deck/header-${profile.id}") { HostHeader(profile, state, controller) }
+            state.stats?.let { s -> item(key = "deck/health-${profile.id}") { HostHealth(s) } }
+            state.usage?.let { u -> item(key = "deck/usage-${profile.id}") { UsageCard(u) } }
+            if (state.info?.hasMemory == true) item(key = "deck/memory-${profile.id}") { MemoryCard(savedNote, onOpen = onMemory, onRemember = { remembering = true }) }
             state.error?.let { err ->
-                item {
+                item(key = "deck/error") {
                     Card(Modifier.fillMaxWidth()) {
                         Column(Modifier.padding(16.dp)) {
                             Text(err, color = MaterialTheme.colorScheme.error, fontFamily = FontFamily.Monospace, fontSize = 13.sp,
@@ -183,11 +187,11 @@ internal fun ClaudeHostContent(
                     }
                 }
             }
-            if (state.info != null) item { NewNode(state, controller) }
+            if (state.info != null) item(key = "deck/new-node-${profile.id}") { NewNode(state, controller) }
             if (state.info != null && state.folders.isEmpty() && state.error == null) {
-                item { Text("No folders in ~/repos yet. Clone one above.", fontFamily = FontFamily.Monospace) }
+                item(key = "deck/no-folders") { Text("No folders in ~/repos yet. Clone one above.", fontFamily = FontFamily.Monospace) }
             }
-            if (state.folders.isNotEmpty()) item { Text("FOLDERS [${state.folders.size}]", style = MaterialTheme.typography.labelLarge) }
+            if (state.folders.isNotEmpty()) item(key = "deck/folders-label") { Text("FOLDERS [${state.folders.size}]", style = MaterialTheme.typography.labelLarge) }
             items(state.folders, key = { it.name }) { f ->
                 FolderCard(
                     f, f.name in state.busy, state.output[f.name], state.stats?.session(f.name), state.stats?.disk(f.name), controller,
@@ -198,7 +202,7 @@ internal fun ClaudeHostContent(
                     onChat = { target -> onChat(f.name, target) },
                 )
             }
-            item {
+            item(key = "deck/footer") {
                 Text("TAILNET ONLY · OWNER-LOCKED · PAIRED", fontFamily = FontFamily.Monospace, fontSize = 10.sp, letterSpacing = 3.sp,
                     color = DeckColors.off, modifier = Modifier.padding(top = 8.dp))
             }

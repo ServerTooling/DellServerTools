@@ -12,6 +12,7 @@ import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.runComposeUiTest
 import com.lilayam.dellservertools.desktop.App
 import com.lilayam.dellservertools.desktop.Services
+import com.lilayam.dellservertools.desktop.node.pollUntil
 import com.lilayam.dellservertools.testing.FakeClaudeHost
 import java.nio.file.Files
 import kotlinx.coroutines.CoroutineScope
@@ -25,8 +26,7 @@ import kotlin.test.assertTrue
 /** The Control Deck's API-key warning and "Needs you" panel, and a tray click opening the deck, against FakeClaudeHost. */
 @OptIn(ExperimentalTestApi::class)
 class ClaudeAlertsUiTest {
-    private fun ComposeUiTest.shows(tag: String) =
-        waitUntil(timeoutMillis = 10_000) { runCatching { onNodeWithTag(tag).assertIsDisplayed() }.isSuccess }
+    private fun ComposeUiTest.shows(tag: String) = pollUntil("tag $tag to show") { onNodeWithTag(tag).assertIsDisplayed(); true }
 
     private fun ComposeUiTest.absent(tag: String) = onAllNodes(hasTestTag(tag)).fetchSemanticsNodes().isEmpty()
 
@@ -72,6 +72,21 @@ class ClaudeAlertsUiTest {
             agent.liveSessions.clear()
             onNodeWithTag("claude-refresh").performClick()
             shows("needs-you-none")
+        }
+    }
+
+    @Test
+    fun `an alert arriving above the open deck shows without scrolling`() = runComposeUiTest {
+        FakeClaudeHost().use { agent ->
+            val s = Services.open(Files.createTempDirectory("dst-ui").toFile())
+            pair(s, agent)
+            shows("claude-agent-version")
+            agent.hasSessionState = true
+            onNodeWithTag("claude-refresh").performClick()
+            shows("needs-you-none")
+            agent.apiKeyPresent = true
+            onNodeWithTag("claude-refresh").performClick()
+            shows("claude-api-key-warning")
         }
     }
 

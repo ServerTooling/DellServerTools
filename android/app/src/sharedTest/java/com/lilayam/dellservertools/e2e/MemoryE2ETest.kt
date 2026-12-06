@@ -114,6 +114,24 @@ class MemoryE2ETest : E2ETest() {
     }
 
     @Test
+    fun usageCardKeepsItsSessionsToggleWhenABannerAppearsAboveIt() {
+        pair()
+        openDeck()
+        showInDeck("usage-card")
+        compose.onNodeWithText("Sessions").performSemanticsAction(SemanticsActions.OnClick)
+        compose.onNodeWithTag("usage-who-1").assertTextContains("fedc9876", substring = true)
+
+        // The API-key warning is inserted above the card on refresh, shifting its position in the list.
+        agent.apiKeyPresent = true
+        press("claude-refresh")
+        waitUntil {
+            runCatching { compose.onNodeWithTag("claude-folders").performScrollToNode(hasTestTag("claude-api-key-warning")) }.isSuccess
+        }
+        showInDeck("usage-card")
+        compose.onNodeWithTag("usage-who-1").assertTextContains("fedc9876", substring = true)
+    }
+
+    @Test
     fun anOlderAgentShowsNoGaugesAndNoMemory() {
         agent.hasUsage = false
         agent.hasMemory = false

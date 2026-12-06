@@ -27,6 +27,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -259,7 +260,8 @@ internal fun MemoryCard(note: String?, onOpen: () -> Unit, onRemember: () -> Uni
  */
 @Composable
 internal fun UsageCard(usage: ClaudeUsage) {
-    var bySession by remember { mutableStateOf(false) }
+    // Saveable: a lazy list drops an item's plain remember state when it scrolls out of view.
+    var bySession by rememberSaveable { mutableStateOf(false) }
     Card(Modifier.fillMaxWidth().testTag("usage-card")) {
         Column(Modifier.padding(16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {

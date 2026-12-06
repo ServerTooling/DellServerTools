@@ -14,6 +14,7 @@ import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.runComposeUiTest
 import com.lilayam.dellservertools.desktop.App
 import com.lilayam.dellservertools.desktop.Services
+import com.lilayam.dellservertools.desktop.node.pollUntil
 import com.lilayam.dellservertools.testing.FakeClaudeHost
 import java.nio.file.Files
 import kotlin.test.Test
@@ -25,18 +26,18 @@ import kotlin.test.assertTrue
 @OptIn(ExperimentalTestApi::class)
 class MemoryUiTest {
     private fun ComposeUiTest.shows(tag: String) =
-        waitUntil(timeoutMillis = 10_000) { runCatching { onNodeWithTag(tag).assertIsDisplayed() }.isSuccess }
+        pollUntil { onNodeWithTag(tag).assertIsDisplayed(); true }
 
     private fun ComposeUiTest.has(tag: String) = onAllNodesWithTagCount(tag) > 0
 
     private fun ComposeUiTest.onAllNodesWithTagCount(tag: String) = onAllNodes(hasTestTag(tag)).fetchSemanticsNodes().size
 
-    private fun ComposeUiTest.scrollDeckTo(tag: String) = waitUntil(timeoutMillis = 10_000) {
-        runCatching { onNodeWithTag("claude-folders").performScrollToNode(hasTestTag(tag)) }.isSuccess
+    private fun ComposeUiTest.scrollDeckTo(tag: String) = pollUntil {
+        onNodeWithTag("claude-folders").performScrollToNode(hasTestTag(tag)); true
     }
 
-    private fun ComposeUiTest.scrollListTo(tag: String) = waitUntil(timeoutMillis = 10_000) {
-        runCatching { onNodeWithTag("memory-list").performScrollToNode(hasTestTag(tag)) }.isSuccess
+    private fun ComposeUiTest.scrollListTo(tag: String) = pollUntil {
+        onNodeWithTag("memory-list").performScrollToNode(hasTestTag(tag)); true
     }
 
     private fun ComposeUiTest.pair(agent: FakeClaudeHost) {
@@ -49,6 +50,25 @@ class MemoryUiTest {
         onNodeWithTag("field:pairCode").performTextInput("123456")
         onNodeWithTag("savePc").performClick()
         shows("claude-folders")
+    }
+
+    @Test
+    fun `the usage card keeps its Sessions toggle when a banner appears above it`() = runComposeUiTest {
+        FakeClaudeHost().use { agent ->
+            agent.hasUsage = true
+            pair(agent)
+            scrollDeckTo("usage-card")
+            shows("usage-by-session")
+            onNodeWithTag("usage-by-session").performClick()
+            onNodeWithTag("usage-who-1").assertTextContains("fedc9876", substring = true)
+
+            // The API-key warning is inserted above the card on refresh, shifting its position in the list.
+            agent.apiKeyPresent = true
+            onNodeWithTag("claude-refresh").performClick()
+            scrollDeckTo("claude-api-key-warning")
+            scrollDeckTo("usage-card")
+            onNodeWithTag("usage-who-1").assertTextContains("fedc9876", substring = true)
+        }
     }
 
     @Test
@@ -94,7 +114,7 @@ class MemoryUiTest {
             shows("memory-row-deploy-notes")
 
             onNodeWithTag("memory-search").performTextInput("green")
-            waitUntil(timeoutMillis = 10_000) { !has("memory-row-deploy-notes") }
+            pollUntil { !has("memory-row-deploy-notes") }
             onNodeWithTag("memory-search").performTextReplacement("zzz")
             shows("memory-no-match")
             onNodeWithTag("memory-search").performTextReplacement("")
@@ -107,7 +127,7 @@ class MemoryUiTest {
             onNodeWithTag("memory-field-description").performTextReplacement("Prefers green tea and oolong")
             onNodeWithTag("memory-field-body").performTextReplacement("Hot.")
             onNodeWithTag("memory-save").performClick()
-            waitUntil(timeoutMillis = 10_000) { agent.memory.entries.getValue("tea-preference").body == "Hot." }
+            pollUntil { agent.memory.entries.getValue("tea-preference").body == "Hot." }
             shows("memory-detail-description")
             onNodeWithTag("memory-detail-description").assertTextEquals("Prefers green tea and oolong")
 
@@ -123,7 +143,7 @@ class MemoryUiTest {
             onNodeWithTag("memory-field-description").performTextInput("Dislikes coffee")
             onNodeWithTag("memory-type-feedback").performClick()
             onNodeWithTag("memory-save").performClick()
-            waitUntil(timeoutMillis = 10_000) { agent.memory.entries.containsKey("coffee") }
+            pollUntil { agent.memory.entries.containsKey("coffee") }
             assertEquals("feedback", agent.memory.entries.getValue("coffee").type)
 
             // A name that is taken: 409, and the form stays.
@@ -132,8 +152,8 @@ class MemoryUiTest {
             onNodeWithTag("memory-field-name").performTextInput("coffee")
             onNodeWithTag("memory-field-description").performTextInput("Again")
             onNodeWithTag("memory-save").performClick()
-            waitUntil(timeoutMillis = 10_000) {
-                runCatching { onNodeWithTag("memory-error").assertTextContains("already exists", substring = true) }.isSuccess
+            pollUntil {
+                onNodeWithTag("memory-error").assertTextContains("already exists", substring = true); true
             }
             onNodeWithTag("memory-cancel").performClick()
 
@@ -145,7 +165,7 @@ class MemoryUiTest {
             assertTrue(agent.memory.entries.containsKey("coffee"))
             onNodeWithTag("memory-delete").performClick()
             onNodeWithTag("memory-delete-confirm").performClick()
-            waitUntil(timeoutMillis = 10_000) { !agent.memory.entries.containsKey("coffee") }
+            pollUntil { !agent.memory.entries.containsKey("coffee") }
             shows("memory-row-tea-preference")
         }
     }
@@ -160,7 +180,7 @@ class MemoryUiTest {
             shows("memory-capture-text")
             onNodeWithTag("memory-capture-text").performTextInput("Buy oat milk")
             onNodeWithTag("memory-capture-save").performClick()
-            waitUntil(timeoutMillis = 10_000) { agent.memory.entries.containsKey("buy-oat-milk") }
+            pollUntil { agent.memory.entries.containsKey("buy-oat-milk") }
             assertEquals("Buy oat milk", agent.memory.entries.getValue("buy-oat-milk").body)
             scrollDeckTo("memory-saved-note")
             onNodeWithTag("memory-saved-note").assertTextEquals("Saved as buy-oat-milk.")

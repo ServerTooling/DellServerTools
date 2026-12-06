@@ -63,8 +63,9 @@ class GuestsUiTest {
 
     private fun ComposeUiTest.awaitText(text: String) = until(text) { onNodeWithText(text, substring = true).assertExists(); true }
 
+    /** Waits for [tag] to be enabled too: the buttons are off while the previous action's task runs. */
     private fun ComposeUiTest.tap(tag: String) {
-        await(tag)
+        until("$tag to be enabled") { onNodeWithTag(tag).assertIsEnabled(); true }
         runCatching { onNodeWithTag(tag).performScrollTo() }
         onNodeWithTag(tag).performClick()
     }
@@ -97,14 +98,15 @@ class GuestsUiTest {
         assertNull(pve.lastCall("POST", "/nodes/pve/qemu/100/status/shutdown"))
         tap("confirm-go")
         until("condition") { pve.lastCall("POST", "/nodes/pve/qemu/100/status/shutdown") != null }
-        tap("guest-action-stop")
-        awaitText("Unsaved data in the guest is lost.")
-        tap("confirm-go")
-        until("condition") { pve.lastCall("POST", "/nodes/pve/qemu/100/status/stop") != null }
         tap("guest-action-reset")
         awaitText("like pressing its reset button")
         tap("confirm-go")
         until("condition") { pve.lastCall("POST", "/nodes/pve/qemu/100/status/reset") != null }
+        // Last: a stopped VM no longer offers Stop and Reset.
+        tap("guest-action-stop")
+        awaitText("Unsaved data in the guest is lost.")
+        tap("confirm-go")
+        until("condition") { pve.lastCall("POST", "/nodes/pve/qemu/100/status/stop") != null }
     }
 
     @Test

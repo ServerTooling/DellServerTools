@@ -180,26 +180,26 @@ fun ClaudeHostScreen(profile: ServerProfile, vms: AppViewModels) {
             }
             if (state.loading) LinearProgressIndicator(Modifier.fillMaxWidth(), color = Deck.cyan)
             LazyColumn(
-                contentPadding = PaddingValues(16.dp),
+                contentPadding = PaddingValues(start = 16.dp, top = 2.dp, end = 16.dp, bottom = 16.dp), // top: + the empty first item's spacing
                 verticalArrangement = Arrangement.spacedBy(14.dp),
                 modifier = Modifier.weight(1f).testTag("claude-folders"),
             ) {
                 claudeAlertItems(state.info?.apiKeyPresent == true, live, state.folders, profile.id, toMark)
-                item { HostHeader(profile, state, vm) }
+                item(key = "deck/header-${profile.id}") { HostHeader(profile, state, vm) }
                 state.stats?.let { s ->
-                    item { SectionLabel("Host health") }
-                    item { HostHealth(s) }
+                    item(key = "deck/health-label") { SectionLabel("Host health") }
+                    item(key = "deck/health-${profile.id}") { HostHealth(s) }
                 }
                 state.usage?.let { u ->
-                    item { SectionLabel("Claude use") }
-                    item { UsageCard(u) }
+                    item(key = "deck/usage-label") { SectionLabel("Claude use") }
+                    item(key = "deck/usage-${profile.id}") { UsageCard(u) }
                 }
                 if (state.info?.hasMemory == true) {
-                    item { SectionLabel("Memory") }
-                    item { MemoryCard(count = null, onOpen = { vms.servers.navigate(Screen.Memory(profile.id)) }, onRemember = { remembering = true }) }
+                    item(key = "deck/memory-label") { SectionLabel("Memory") }
+                    item(key = "deck/memory-${profile.id}") { MemoryCard(count = null, onOpen = { vms.servers.navigate(Screen.Memory(profile.id)) }, onRemember = { remembering = true }) }
                 }
                 state.error?.let { err ->
-                    item {
+                    item(key = "deck/error") {
                         DeckCard(accent = Deck.down) {
                             Text(err, color = Deck.downText, fontFamily = Deck.mono, fontSize = 13.sp, modifier = Modifier.testTag("claude-error"))
                             if (state.needsPairing) {
@@ -211,12 +211,12 @@ fun ClaudeHostScreen(profile: ServerProfile, vms: AppViewModels) {
                     }
                 }
                 if (state.info != null) {
-                    item { NewNode(state, vm) }
+                    item(key = "deck/new-node-${profile.id}") { NewNode(state, vm) }
                 }
                 if (state.info != null && state.folders.isEmpty() && state.error == null) {
-                    item { Text("No folders in ~/repos yet. Clone one above.", color = Deck.dim, fontFamily = Deck.mono) }
+                    item(key = "deck/no-folders") { Text("No folders in ~/repos yet. Clone one above.", color = Deck.dim, fontFamily = Deck.mono) }
                 }
-                if (state.folders.isNotEmpty()) item { SectionLabel("Folders [${state.folders.size}]") }
+                if (state.folders.isNotEmpty()) item(key = "deck/folders-label") { SectionLabel("Folders [${state.folders.size}]") }
                 items(state.folders, key = { it.name }) { f ->
                     FolderCard(f, f.name in state.busy, state.output[f.name], state.stats?.session(f.name), state.stats?.disk(f.name), vm,
                         hasChat = state.info?.hasChat == true, logShown = f.name in state.logShown,
@@ -224,7 +224,7 @@ fun ClaudeHostScreen(profile: ServerProfile, vms: AppViewModels) {
                         onSessions = { vm.sessions.show(f.name) },
                         onChat = { speak, target -> openChat(f.name, speak, target) })
                 }
-                item {
+                item(key = "deck/footer") {
                     Text(
                         "Tailnet only · owner-locked · paired".uppercase(),
                         color = Deck.dim, fontFamily = Deck.mono, fontSize = 10.sp, letterSpacing = 3.sp,
