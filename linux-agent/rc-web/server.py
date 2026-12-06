@@ -40,6 +40,7 @@ import chat_runner  # noqa: E402
 import claude_env  # noqa: E402
 import devices  # noqa: E402
 import stats  # noqa: E402
+import usage  # noqa: E402
 
 API_VERSION = 1
 CLAUDE_RC = Path(os.environ.get("CLAUDE_RC_SCRIPT") or (HERE.parent / "claude-rc.sh")).resolve()
@@ -223,6 +224,7 @@ def agent_info(user=None):
 
 
 DISK_SIZES = stats.DiskSizes()
+USAGE = usage.UsageScanner()
 
 
 def host_stats():
@@ -713,6 +715,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(*check_update())
         if self.path == "/api/v1/stats":
             return self._json(200, host_stats())
+        if url.path == "/api/v1/usage":
+            return self._json(200, USAGE.snapshot())
         return self._json(404, {"error": "not found", "code": "not_found"})
 
     def do_POST(self):
