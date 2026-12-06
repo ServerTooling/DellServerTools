@@ -65,14 +65,18 @@ private fun updatedText(epoch: Long): String =
 
 /** The assistant's memory on a Linux PC: search, view, edit, add and delete (agent feature `memory`). */
 @Composable
-fun MemoryScreen(profile: ServerProfile, vms: AppViewModels) {
+fun MemoryScreen(profile: ServerProfile, vms: AppViewModels, openNote: String? = null) {
     val vm: MemoryViewModel = viewModel()
     val state by vm.state.collectAsStateWithLifecycle()
     var confirmDelete by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(profile.id, profile.host, profile.port) {
         val client = vms.servers.claudeClient(profile)
-        if (client == null) vms.servers.edit(profile) else vm.open(client)
+        if (client == null) vms.servers.edit(profile) else {
+            vm.open(client)
+            // Coming from a search hit: show that note first (back leads to the list).
+            if (openNote != null) vm.show(openNote)
+        }
     }
     BackHandler(enabled = state.pane != MemoryPane.Browse) { vm.back() }
 

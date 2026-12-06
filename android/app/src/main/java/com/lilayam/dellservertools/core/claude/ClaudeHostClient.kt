@@ -105,6 +105,9 @@ data class ClaudeHostInfo(
 
     /** The agent keeps long-term memory files (`memory`, `/api/v1/memory`). */
     val hasMemory: Boolean get() = "memory" in features
+
+    /** `GET search`: literal text search over conversations and memory notes (feature `search`). */
+    val hasSearch: Boolean get() = "search" in features
 }
 
 data class ClaudeFolders(val folders: List<ClaudeFolder>, val defaults: ClaudeDefaults, val user: String?)
@@ -205,6 +208,10 @@ class ClaudeHostClient(
     fun deleteMemory(name: String) {
         request("DELETE", "/api/v1/memory?name=${enc(name)}")
     }
+
+    /** Searches conversations and notes for [q] (feature `search`); [q] goes through [SearchRules.clean] first. */
+    fun search(q: String): SearchResults =
+        ClaudeSearchJson.results(JSONObject(request("GET", "/api/v1/search?q=${enc(q)}")))
 
     // ------------------------------------------------------------------ in-app chats (API.md, agent 1.2.0+)
 

@@ -62,7 +62,10 @@ sealed interface Screen {
     data class ClaudeHost(val profileId: String) : Screen
 
     /** The assistant's memory on a Linux PC (agent feature `memory`). */
-    data class Memory(val profileId: String) : Screen
+    data class Memory(val profileId: String, val open: String? = null) : Screen
+
+    /** Search over a Linux PC's conversations and memory notes (agent feature `search`). */
+    data class Search(val profileId: String) : Screen
     /** Text shared to the app, to be saved as a memory; no profile yet, the screen picks the PC. */
     data class MemoryShare(val text: String, val subject: String? = null) : Screen
 

@@ -115,6 +115,15 @@ class FakeClaudeHost : Closeable {
     @Volatile
     var hasMemory = false
 
+    /** True plays an agent with `search` in its features; [searchResponder] makes the answer for each query. */
+    @Volatile
+    var hasSearch = false
+
+    @Volatile
+    var searchResponder: (String) -> JSONObject = { JSONObject().put("chats", JSONArray()).put("notes", JSONArray())
+        .put("partial", false).put("reason", JSONObject.NULL).put("scannedFiles", 0) }
+    val searchQueries = java.util.concurrent.CopyOnWriteArrayList<String>()
+
     /** False plays an agent that predates `GET /api/v1/usage` (404). */
     @Volatile
     var hasUsage = false
@@ -206,6 +215,11 @@ class FakeClaudeHost : Closeable {
                     .put("restarting", from != version).put("output", "Updated $from -> $version; the agent restarts in a few seconds."))
             }
             path.substringBefore('?') == "/api/v1/memory" && hasMemory -> memory.handle(r.method.orEmpty(), path, req)
+            path.startsWith("/api/v1/search?q=") && r.method == "GET" && hasSearch -> {
+                val q = java.net.URLDecoder.decode(path.substringAfter("?q="), "UTF-8")
+                searchQueries.add(q)
+                json(200, searchResponder(q))
+            }
             path == "/api/v1/usage" && r.method == "GET" && hasUsage -> memory.usageResponse()
             path == "/api/v1/stats" && r.method == "GET" && hasStats -> json(200, stats())
             path == "/api/v1/mode" && r.method == "POST" && hasChat -> setMode(req)
@@ -450,6 +464,10 @@ class FakeClaudeHost : Closeable {
             if (hasMemory) {
                 val features = optJSONArray("features") ?: JSONArray().also { put("features", it) }
                 features.put("memory")
+            }
+            if (hasSearch) {
+                val features = optJSONArray("features") ?: JSONArray().also { put("features", it) }
+                features.put("search")
             }
         }
 
