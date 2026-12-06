@@ -146,7 +146,7 @@ below); Remote Control sessions keep whatever the Claude app sets.
 {"agentVersion": "1.4.0", "apiVersion": 1, "hostname": "mypc",
  "defaults": {"model": "Claude's default", "effort": "default"}, "user": "Me",
  "features": ["chat", "permission_mode", "sessions", "move_to_remote_control", "rename_session",
-  "reactions", "auto_compact"], "capabilities": {"ffmpeg": true, "whisper": false},
+  "reactions", "auto_compact", "memory", "session_state"], "capabilities": {"ffmpeg": true, "whisper": false},
  "appVersions": {"Pixel-8": "1.4.2"}}
 ```
 
@@ -155,7 +155,8 @@ chat's permission mode picker unless it holds `permission_mode` (1.3.0+). `sessi
 folder next to Remote Control, the sessions list and archive (`GET sessions`, `chat/start` with `chat`, `session` or
 `takeOver`); without it a client shows the older either/or mode switch. `reactions` (1.6.3+): emoji reactions on
 Claude's messages (`chat/react`); without it a client hides them. `auto_compact`: long chats are compacted by
-themselves and log `compact` events (see the chat events).
+themselves and log `compact` events (see the chat events). `session_state`: `GET sessions/state` (which live
+sessions need you); a client polls it only when the feature is listed.
 `capabilities`: what the PC adds to audio/video attachments (`ffmpeg`: frames and 16 kHz audio; `whisper`:
 a transcript, when `whisper-cli`/`whisper-cpp` and `WHISPER_MODEL` exist).
 
@@ -402,7 +403,7 @@ conversation's summary title or first prompt. Chats' `title` follows the same ru
 `chat`: the in-app chat on it, or `null`. Open one with `chat/start` and `session`. `remoteControl` (1.5.0+):
 Remote Control is running on it (it was moved there with `sessions/remote_control`); open it with `takeOver`.
 
-### `GET /api/v1/sessions/state` (additive, no version bump)
+### `GET /api/v1/sessions/state` (additive, no version bump; feature `session_state`)
 
 Which live Claude Code sessions on this PC (Remote Control, terminal; read from `~/.claude` rosters and the tail of
 each transcript) need you. Separate from `GET sessions` above, which lists one folder's conversations.

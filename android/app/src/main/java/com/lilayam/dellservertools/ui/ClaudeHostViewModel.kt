@@ -13,6 +13,7 @@ import com.lilayam.dellservertools.core.claude.ClaudeKey
 import com.lilayam.dellservertools.core.claude.ClaudeMode
 import com.lilayam.dellservertools.core.claude.ClaudeStats
 import com.lilayam.dellservertools.core.claude.ClaudeUpdateCheck
+import com.lilayam.dellservertools.core.claude.LiveSessionsWatch
 import java.net.ConnectException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
@@ -63,14 +64,20 @@ class ClaudeHostViewModel : ViewModel() {
     /** A folder's sessions sheet, opened from its card. */
     val sessions = SessionList(viewModelScope) { client }
 
+    /** The "Needs you" panel: live sessions waiting for an answer (agents with `session_state`). */
+    val live = LiveSessionsWatch(viewModelScope) { client }
+
     fun open(client: ClaudeHostClient) {
         // Coming back to the same PC keeps what's shown, unless it failed (e.g. it was just paired again).
         if (this.client?.baseUrl == client.baseUrl && _state.value.info != null && _state.value.error == null) {
             this.client = client
+            // The kept list is from the last visit: read it again so the deck shows (and marks seen) what is now.
+            live.refresh(_state.value.info)
             return
         }
         this.client = client
         _state.value = ClaudeHostUiState(loading = true)
+        live.clear()
         reload()
     }
 
@@ -91,6 +98,7 @@ class ClaudeHostViewModel : ViewModel() {
                     it.copy(loading = false, error = null, needsPairing = false, info = info, folders = folders.folders,
                         defaults = folders.defaults, chats = chats)
                 }
+                live.refresh(info)
             }.onFailure { e -> fail(e) }
         }
         refreshStats()
@@ -117,6 +125,7 @@ class ClaudeHostViewModel : ViewModel() {
                     val kept = f.folders.map { new -> if (new.name in s.busy) s.folders.firstOrNull { it.name == new.name } ?: new else new }
                     s.copy(error = null, folders = kept, defaults = f.defaults)
                 }
+                live.refresh(_state.value.info)
             }.onFailure { e -> fail(e) }
         }
         refreshStats()
