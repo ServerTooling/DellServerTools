@@ -9,7 +9,7 @@ only; no pip packages, no new dependencies. Unrelated to the Gradle build.
 - `claude-rc.sh` — the CLI (`start|check|stop|attach|log|status|mode|autostart|boot|version|update|rollback|pair|devices`).
   Sessions run in GNU screen inside their own `systemd-run --user --scope`, so they survive the agent restarting.
 - `rc-web/server.py` — HTTP API on 127.0.0.1 (`tailscale serve` shares it). `rc-web/devices.py` — pairing codes,
-  paired devices, HMAC request signatures. `rc-web/agent_update.py` — self-update/rollback. `rc-web/session_watch.py` — which live Claude Code sessions need you (rosters + transcript tails). `rc-web/stats.py` —
+  paired devices, HMAC request signatures. `rc-web/agent_update.py` — self-update/rollback. `rc-web/session_watch.py` — which live Claude Code sessions need you (rosters + transcript tails). `rc-web/search.py` — literal, bounded text search over session transcripts and memory notes (`GET /api/v1/search`; never logs queries, never follows symlinks). `rc-web/stats.py` —
   host health and per-session CPU/memory from /proc and each session's systemd scope cgroup.
 - In-app chats: `rc-web/chat.py` (chats and sessions next to Remote Control, archive, uploads, events for server.py), `rc-web/chat_runner.py` (one
   process per chat owning headless `claude -p` stream-json, `events.jsonl`, unix socket), `rc-web/chat_mcp.py`
