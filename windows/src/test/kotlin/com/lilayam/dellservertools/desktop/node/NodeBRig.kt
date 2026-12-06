@@ -37,14 +37,19 @@ class NodeBRig : AutoCloseable {
 }
 
 /**
- * Polls [check] in real time until it holds, letting the UI settle between tries. ComposeUiTest.waitUntil's own
- * timeout runs on the test clock, so a condition that never holds would hang the test instead of failing it.
+ * Polls [check] in real time until it holds, letting the UI settle between tries. ComposeUiTest.waitUntil never throws
+ * in Compose Desktop 1.7.3 (it builds its timeout message and drops it), so a condition that never holds would hang the
+ * test instead of failing it. A timeout names the first error that wasn't a failed assertion: a crash in the app's
+ * composition surfaces once, inside [check], and the screen stays frozen after it.
  */
 @OptIn(ExperimentalTestApi::class)
 fun ComposeUiTest.pollUntil(what: String = "condition", timeoutMs: Long = 40_000, check: () -> Boolean) {
     val end = System.currentTimeMillis() + timeoutMs
-    while (!runCatching(check).getOrDefault(false)) {
-        if (System.currentTimeMillis() > end) throw AssertionError("Timed out waiting for $what")
+    var crash: Throwable? = null
+    while (!runCatching(check).onFailure { if (it !is AssertionError && crash == null) crash = it }.getOrDefault(false)) {
+        if (System.currentTimeMillis() > end) {
+            throw AssertionError("Timed out waiting for $what" + crash?.let { " after $it" }.orEmpty(), crash)
+        }
         Thread.sleep(20)
         mainClock.advanceTimeByFrame()
         waitForIdle()

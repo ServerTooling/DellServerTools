@@ -1,5 +1,6 @@
 package com.lilayam.dellservertools.e2e
 
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -56,5 +57,11 @@ class ClaudeAlertsCheckFailsE2ETest : E2ETest() {
         agent.liveStateAnswer = null
         compose.onNodeWithTag("claude-refresh").performClick()
         waitForTag("needs-you-s1")
+
+        // A warning that arrives above the panel shows without scrolling: the deck, at its top, stays there.
+        agent.apiKeyPresent = true
+        compose.onNodeWithTag("claude-refresh").performClick()
+        waitForTag("claude-api-key-warning")
+        compose.onNodeWithTag("claude-api-key-warning").assertIsDisplayed()
     }
 }

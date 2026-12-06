@@ -223,11 +223,13 @@ private fun Connecting(state: ClaudeChatUiState, controller: ClaudeChatControlle
 }
 
 @Composable
-private fun ChatPanel(state: ClaudeChatUiState, controller: ClaudeChatController, pickFiles: () -> List<File>, openFile: (File) -> Unit) {
+internal fun ChatPanel(state: ClaudeChatUiState, controller: ClaudeChatController, pickFiles: () -> List<File>, openFile: (File) -> Unit) {
     val view = state.sync.view
     val list = rememberLazyListState()
     LaunchedEffect(view.items.size, view.items.lastOrNull()) {
-        if (view.items.isNotEmpty()) list.scrollToItem(view.items.lastIndex)
+        // Not scrollToItem: that lays the list out on the spot, which crashes Compose ("pending composition has not been
+        // applied") when the effect runs before the frame's changes are all applied, as Compose Desktop's UI tests do.
+        if (view.items.isNotEmpty()) list.requestScrollToItem(view.items.lastIndex)
     }
     Column(Modifier.fillMaxSize()) {
         if (state.sync.reconnecting) {

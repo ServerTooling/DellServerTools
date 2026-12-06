@@ -138,9 +138,11 @@ internal fun ClaudeHostContent(
     toMark: List<LiveSession>? = null,
     onSeen: (List<LiveSession>) -> Unit = {},
 ) {
-    val state by controller.state.collectAsState()
+    // Plain values, not `by`: the list below must not see a newer state halfway through laying itself out. In Compose
+    // Desktop's UI tests the state is written from background threads, which made the list ask for an item that was gone.
+    val state = controller.state.collectAsState().value
     val sessions by controller.sessions.state.collectAsState()
-    val live by controller.live.state.collectAsState()
+    val live = controller.live.state.collectAsState().value
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             OutlinedButton(onClick = onBack, modifier = Modifier.testTag("back")) { Text("Back") }
@@ -153,7 +155,7 @@ internal fun ClaudeHostContent(
         }
         if (state.loading) LinearProgressIndicator(Modifier.fillMaxWidth())
         LazyColumn(
-            contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(start = 16.dp, top = 4.dp, end = 16.dp, bottom = 16.dp), // top: + the empty first item's spacing
             verticalArrangement = Arrangement.spacedBy(12.dp),
             modifier = Modifier.weight(1f).testTag("claude-folders"),
         ) {

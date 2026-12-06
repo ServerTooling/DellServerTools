@@ -13,6 +13,7 @@ import androidx.compose.ui.test.runComposeUiTest
 import com.lilayam.dellservertools.core.ServerType
 import com.lilayam.dellservertools.desktop.App
 import com.lilayam.dellservertools.desktop.Services
+import com.lilayam.dellservertools.desktop.node.pollUntil
 import com.lilayam.dellservertools.desktop.storage.SecretKind
 import com.lilayam.dellservertools.testing.FakeClaudeHost
 import java.nio.file.Files
@@ -24,12 +25,12 @@ import kotlin.test.assertTrue
 /** Pairing, the Control Deck and chat, driven through test tags against FakeClaudeHost. */
 @OptIn(ExperimentalTestApi::class)
 class ClaudeUiTest {
-    private fun ComposeUiTest.shows(tag: String) =
-        waitUntil(timeoutMillis = 10_000) { runCatching { onNodeWithTag(tag).assertIsDisplayed() }.isSuccess }
+    private fun ComposeUiTest.shows(tag: String) = pollUntil("tag $tag to show") { onNodeWithTag(tag).assertIsDisplayed(); true }
 
     /** Scrolls the folder list to [tag] once the agent's folders have arrived. */
-    private fun ComposeUiTest.scrollTo(tag: String) = waitUntil(timeoutMillis = 10_000) {
-        runCatching { onNodeWithTag("claude-folders").performScrollToNode(hasTestTag(tag)) }.isSuccess
+    private fun ComposeUiTest.scrollTo(tag: String) = pollUntil("folder list item $tag") {
+        onNodeWithTag("claude-folders").performScrollToNode(hasTestTag(tag))
+        true
     }
 
     private fun ComposeUiTest.pairThroughUi(s: Services, agent: FakeClaudeHost) {
@@ -57,7 +58,7 @@ class ClaudeUiTest {
             onNodeWithTag("claude-defaults").assertIsDisplayed()
             scrollTo("start-myproject")
             onNodeWithTag("start-myproject").performClick()
-            waitUntil(timeoutMillis = 10_000) { agent.actions.contains("myproject start") }
+            pollUntil("the start") { agent.actions.contains("myproject start") }
             scrollTo("disk-myproject")
             onNodeWithTag("disk-myproject").performClick()
             shows("worktrees-myproject")
@@ -90,14 +91,14 @@ class ClaudeUiTest {
             onNodeWithTag("chat-mode").assertDoesNotExist()
             onNodeWithTag("chat-input").performTextInput("hello from windows")
             onNodeWithTag("chat-send").performClick()
-            waitUntil(timeoutMillis = 10_000) { agent.chat.sent.any { it.text == "hello from windows" } }
+            pollUntil("the message") { agent.chat.sent.any { it.text == "hello from windows" } }
             shows("msg-claude")
 
             onNodeWithTag("chat-input").performTextInput("ask permission")
             onNodeWithTag("chat-send").performClick()
             shows("permission-allow")
             onNodeWithTag("permission-allow").performClick()
-            waitUntil(timeoutMillis = 10_000) { agent.chat.answers.isNotEmpty() }
+            pollUntil("the answer") { agent.chat.answers.isNotEmpty() }
             assertTrue(agent.chat.modes.isEmpty())
 
             onNodeWithTag("chat-sessions").performClick()

@@ -36,8 +36,11 @@ fun LazyListScope.claudeAlertItems(
     toMark: List<LiveSession>? = null,
     onSeen: (List<LiveSession>) -> Unit = {},
 ) {
-    if (apiKeyPresent) item(key = "api-key-warning") { ApiKeyBanner() }
-    if (live.supported) item(key = "needs-you") {
+    // Always first and empty: a lazy list holds on to its first visible item, so without this an alert arriving above
+    // that item would land off screen on a deck that is at its top.
+    item(key = "deck/top") {}
+    if (apiKeyPresent) item(key = "deck/api-key-warning") { ApiKeyBanner() }
+    if (live.supported) item(key = "deck/needs-you") {
         NeedsYouPanel(live, folders, open)
         // Marked from inside the panel's item: a lazy list only composes it while it is on screen.
         if (toMark != null) LaunchedEffect(live.generation) { onSeen(toMark) }

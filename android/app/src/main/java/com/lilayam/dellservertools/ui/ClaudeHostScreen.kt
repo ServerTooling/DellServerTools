@@ -176,7 +176,7 @@ fun ClaudeHostScreen(profile: ServerProfile, vms: AppViewModels) {
             }
             if (state.loading) LinearProgressIndicator(Modifier.fillMaxWidth(), color = Deck.cyan)
             LazyColumn(
-                contentPadding = PaddingValues(16.dp),
+                contentPadding = PaddingValues(start = 16.dp, top = 2.dp, end = 16.dp, bottom = 16.dp), // top: + the empty first item's spacing
                 verticalArrangement = Arrangement.spacedBy(14.dp),
                 modifier = Modifier.weight(1f).testTag("claude-folders"),
             ) {
