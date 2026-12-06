@@ -74,6 +74,9 @@ class ClaudeHostViewModel : ViewModel() {
     /** The Home assistant's connections view. */
     val connections = AssistantConnections(viewModelScope) { client }
 
+    /** The Builds screen: specs to approve, and the builds started from them. */
+    val builds = com.lilayam.dellservertools.core.claude.ClaudeBuilds(viewModelScope)
+
     fun open(client: ClaudeHostClient) {
         // Coming back to the same PC keeps what's shown, unless it failed (e.g. it was just paired again).
         if (this.client?.baseUrl == client.baseUrl && _state.value.info != null && _state.value.error == null) {

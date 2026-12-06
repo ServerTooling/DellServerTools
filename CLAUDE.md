@@ -67,6 +67,8 @@ There is no lint task configured. Every push to `main` that touches `android/` i
   keeps the either/or mode switch. In-app chats have a permission mode picker with only the agent's four modes (Manual `default`, Accept edits, Plan, Auto, as in the Claude app); never offer `bypassPermissions`/`dontAsk` (anything that skips permission checks), a model or an effort control: the Claude app owns those.
 - `core/claude/ClaudeAssistant`: the Home assistant and quick questions (agent features `assistant`, `quick_question`):
   ordinary in-app chats in the agent's reserved folders `.assistant` and `.quick`, plus the read-only connections view.
+  `ClaudeBuilds` (agent feature `runs`) is the Builds screen's shared logic: specs shown as plain text section by section,
+  approved by hash, and built only from the user's tap.
 - `core/idrac/IdracWebClient`: fetches the iDRAC web console preview image. Other iDRAC functions (racadm, power, SOL `console com2`) go over SSH.
 - `ui/theme/`: the one app look ("Blueprint soft", light and dark from the phone setting): `AppTheme`, the `Blueprint` extra colours (states, grid, card), bundled Space Grotesk and IBM Plex Mono (`res/font`, licences in `android/third_party/fonts`), and drop-in `Button`/`OutlinedButton`/`FilledTonalButton`/`Card` that screens import instead of the material3 ones (Material 3 ignores theme shapes for buttons). Take colours from the theme, never hard-coded.
 - `ui/`: Compose screens, with `ViewModel`s (`ServersViewModel`, `ProxmoxViewModel`, `TerminalViewModel`, `IdracScreenViewModel`); `Stores.kt` holds persistence (credentials encrypted with Android Keystore); `App.kt` is the navigation root.

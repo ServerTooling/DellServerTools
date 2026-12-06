@@ -519,7 +519,7 @@ private fun ToolsLine(t: ChatItem.Tools) {
     }
 }
 
-private fun permissionTitle(tool: String) = when (tool) {
+internal fun permissionTitle(tool: String) = when (tool) {
     "Bash" -> "Run a command"
     "Edit", "Write", "MultiEdit", "NotebookEdit" -> "Change a file"
     "WebFetch" -> "Open a web page"

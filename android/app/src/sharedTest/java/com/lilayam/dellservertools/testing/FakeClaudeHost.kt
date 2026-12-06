@@ -89,6 +89,8 @@ class FakeClaudeHost : Closeable {
         val reason: String? = null,
         val question: String? = null,
         val waitingSince: Double? = null,
+        /** The build it is about, when it is one. */
+        val run: String? = null,
     )
 
     /** What `GET sessions/state` answers (needs-you first, as the agent sorts them). */
@@ -105,7 +107,7 @@ class FakeClaudeHost : Closeable {
     private fun liveJson() = JSONObject().put("sessions", JSONArray(liveSessions.map { l ->
         JSONObject().put("sessionId", l.sessionId).put("folder", l.folder ?: JSONObject.NULL).put("name", l.name)
             .put("state", l.state).put("reason", l.reason ?: JSONObject.NULL).put("question", l.question ?: JSONObject.NULL)
-            .put("waitingSince", l.waitingSince ?: JSONObject.NULL)
+            .put("waitingSince", l.waitingSince ?: JSONObject.NULL).apply { l.run?.let { put("run", it) } }
     }))
 
     /** The memory store and usage numbers (see [FakeAgentMemory]). */
@@ -121,6 +123,9 @@ class FakeClaudeHost : Closeable {
 
     /** The Home assistant (see [FakeAgentAssistant]); needs [hasChat] and [hasSessions] too. */
     val assistant = FakeAgentAssistant()
+
+    /** Specs and runs (see [FakeAgentBuilds]). */
+    val builds = FakeAgentBuilds()
 
     private data class Folder(
         var health: String,
@@ -210,6 +215,7 @@ class FakeClaudeHost : Closeable {
             }
             path.substringBefore('?') == "/api/v1/memory" && hasMemory -> memory.handle(r.method.orEmpty(), path, req)
             path == "/api/v1/assistant" && r.method == "GET" && assistant.enabled -> json(200, assistant.status())
+            builds.handles(path) -> builds.handle(r.method.orEmpty(), path, query(path), req).let { (code, body) -> json(code, body) }
             path == "/api/v1/usage" && r.method == "GET" && hasUsage -> memory.usageResponse()
             path == "/api/v1/stats" && r.method == "GET" && hasStats -> json(200, stats())
             path == "/api/v1/mode" && r.method == "POST" && hasChat -> setMode(req)
@@ -464,6 +470,10 @@ class FakeClaudeHost : Closeable {
             if (assistant.enabled) {
                 val features = optJSONArray("features") ?: JSONArray().also { put("features", it) }
                 features.put("assistant").put("quick_question")
+            }
+            if (builds.enabled) {
+                val features = optJSONArray("features") ?: JSONArray().also { put("features", it) }
+                features.put("runs")
             }
         }
 

@@ -29,6 +29,7 @@ sealed interface Screen {
     data class LinuxPcEdit(val profileId: String?) : Screen
     data class ClaudeHost(val profileId: String) : Screen
     data class Memory(val profileId: String) : Screen
+    data class Builds(val profileId: String, val runId: String? = null) : Screen
     data class ClaudeChat(val profileId: String, val folder: String, val target: com.lilayam.dellservertools.core.claude.ChatTarget) : Screen
 }
 
@@ -89,7 +90,11 @@ fun App(
                     ClaudeHostScreen(services, p, back, onEdit = { screen = Screen.LinuxPcEdit(p.id) }, alerts = alerts,
                         windowShown = windowShown,
                         onMemory = { screen = Screen.Memory(p.id) },
+                        onBuilds = { run -> screen = Screen.Builds(p.id, run) },
                         onChat = { folder, target -> screen = Screen.ClaudeChat(p.id, folder, target) })
+                } ?: back()
+                is Screen.Builds -> services.profile(s.profileId)?.let { p ->
+                    com.lilayam.dellservertools.desktop.claude.BuildsScreen(services, p, s.runId, onBack = { screen = Screen.ClaudeHost(p.id) })
                 } ?: back()
                 is Screen.Memory -> services.profile(s.profileId)?.let { p ->
                     com.lilayam.dellservertools.desktop.claude.MemoryScreen(services, p, onBack = { screen = Screen.ClaudeHost(p.id) })

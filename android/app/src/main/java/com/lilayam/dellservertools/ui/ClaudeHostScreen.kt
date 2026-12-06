@@ -184,9 +184,13 @@ fun ClaudeHostScreen(profile: ServerProfile, vms: AppViewModels) {
                 verticalArrangement = Arrangement.spacedBy(14.dp),
                 modifier = Modifier.weight(1f).testTag("claude-folders"),
             ) {
-                claudeAlertItems(state.info?.apiKeyPresent == true, live, state.folders, profile.id, toMark)
+                claudeAlertItems(state.info?.apiKeyPresent == true, live, state.folders, profile.id, toMark,
+                    onRun = { vms.servers.navigate(Screen.Builds(profile.id, it)) })
                 if (state.info?.hasAssistant == true) {
                     item(key = "deck/home-${profile.id}") { HomeCard(state.info?.hasQuickQuestion == true, openChat, vm.connections::show) }
+                }
+                if (state.info?.hasRuns == true) {
+                    item(key = "deck/builds-${profile.id}") { BuildsCard { vms.servers.navigate(Screen.Builds(profile.id)) } }
                 }
                 item(key = "deck/header-${profile.id}") { HostHeader(profile, state, vm) }
                 state.stats?.let { s ->

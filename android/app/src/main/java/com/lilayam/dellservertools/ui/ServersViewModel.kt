@@ -63,6 +63,8 @@ sealed interface Screen {
 
     /** The assistant's memory on a Linux PC (agent feature `memory`). */
     data class Memory(val profileId: String) : Screen
+    /** Specs and builds on a Linux PC (agent feature `runs`), or straight at one build. */
+    data class Builds(val profileId: String, val runId: String? = null) : Screen
     /** Text shared to the app, to be saved as a memory; no profile yet, the screen picks the PC. */
     data class MemoryShare(val text: String, val subject: String? = null) : Screen
 

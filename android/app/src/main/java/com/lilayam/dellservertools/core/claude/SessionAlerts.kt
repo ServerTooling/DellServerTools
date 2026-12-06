@@ -46,6 +46,8 @@ data class LiveSession(
     val question: String? = null,
     /** Epoch seconds the wait began, or null. */
     val waitingSince: Double? = null,
+    /** The build (agent feature `runs`) this is about, answered in the Builds screen; null for a session. */
+    val run: String? = null,
 ) {
     val needsYou: Boolean get() = state == LiveState.NEEDS_YOU
 
@@ -67,6 +69,7 @@ object LiveSessionJson {
             reason = if (state == LiveState.NEEDS_YOU) NeedsYouReason.of(o.optString("reason")) else null,
             question = o.nullableString("question"),
             waitingSince = if (o.has("waitingSince") && !o.isNull("waitingSince")) o.optDouble("waitingSince") else null,
+            run = o.nullableString("run"),
         )
     }
 
@@ -225,7 +228,7 @@ object SessionAlerts {
      * app never answers for the user: replying happens in the Claude app.
      */
     fun link(s: LiveSession, folders: List<ClaudeFolder>): String? =
-        folders.firstOrNull { it.name == s.folder }
+        folders.firstOrNull { s.run == null && it.name == s.folder }
             ?.takeIf { it.health == ClaudeHealth.ONLINE && it.linkOpensSession }
             ?.link
 }
