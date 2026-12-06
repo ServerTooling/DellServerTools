@@ -64,6 +64,9 @@ class MainActivity : ComponentActivity() {
                 val text = intent.getStringExtra(Intent.EXTRA_TEXT)
                 when {
                     stream != null -> servers.importJnlp(stream)
+                    // Shared text that isn't a viewer.jnlp is something to remember.
+                    !text.isNullOrBlank() && !text.contains("<jnlp", ignoreCase = true) ->
+                        servers.shareToMemory(text, intent.getStringExtra(Intent.EXTRA_SUBJECT))
                     !text.isNullOrBlank() -> servers.importJnlpText(text)
                 }
             }

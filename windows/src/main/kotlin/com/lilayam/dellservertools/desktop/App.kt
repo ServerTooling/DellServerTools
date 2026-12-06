@@ -28,6 +28,7 @@ sealed interface Screen {
     /** Add (null) or edit a Linux PC running the claude-rc agent, pairing it. */
     data class LinuxPcEdit(val profileId: String?) : Screen
     data class ClaudeHost(val profileId: String) : Screen
+    data class Memory(val profileId: String) : Screen
     data class ClaudeChat(val profileId: String, val folder: String, val target: com.lilayam.dellservertools.core.claude.ChatTarget) : Screen
 }
 
@@ -87,7 +88,11 @@ fun App(
                 is Screen.ClaudeHost -> services.profile(s.profileId)?.let { p ->
                     ClaudeHostScreen(services, p, back, onEdit = { screen = Screen.LinuxPcEdit(p.id) }, alerts = alerts,
                         windowShown = windowShown,
+                        onMemory = { screen = Screen.Memory(p.id) },
                         onChat = { folder, target -> screen = Screen.ClaudeChat(p.id, folder, target) })
+                } ?: back()
+                is Screen.Memory -> services.profile(s.profileId)?.let { p ->
+                    com.lilayam.dellservertools.desktop.claude.MemoryScreen(services, p, onBack = { screen = Screen.ClaudeHost(p.id) })
                 } ?: back()
                 is Screen.ClaudeChat -> services.profile(s.profileId)?.let { p ->
                     ClaudeChatScreen(services, p, s.folder, s.target, onBack = { screen = Screen.ClaudeHost(p.id) },

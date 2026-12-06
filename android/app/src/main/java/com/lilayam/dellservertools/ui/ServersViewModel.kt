@@ -61,6 +61,11 @@ sealed interface Screen {
     /** A Linux PC's Claude Remote Control folders (the claude-rc agent). */
     data class ClaudeHost(val profileId: String) : Screen
 
+    /** The assistant's memory on a Linux PC (agent feature `memory`). */
+    data class Memory(val profileId: String) : Screen
+    /** Text shared to the app, to be saved as a memory; no profile yet, the screen picks the PC. */
+    data class MemoryShare(val text: String, val subject: String? = null) : Screen
+
     /** In-app chat with Claude in a folder of a Linux PC; [speak] opens speak mode, [new] a new conversation. */
     data class ClaudeChat(val profileId: String, val folder: String, val speak: Boolean = false,
                           val target: ChatTarget = ChatTarget.Last) : Screen
@@ -335,6 +340,16 @@ class ServersViewModel(application: Application) : AndroidViewModel(application)
                 )
             }
             .onFailure { e -> showMessage(e.message ?: "Not a valid viewer.jnlp file") }
+    }
+
+    /** Text shared to the app (not a viewer.jnlp): offered as a memory on a paired Linux PC. */
+    fun shareToMemory(text: String, subject: String?) {
+        if (_state.value.profiles.none { it.type == ServerType.LINUX_CLAUDE && claudeClient(it) != null }) {
+            showMessage("Pair a Linux PC first; memory is saved on it.")
+            return
+        }
+        _state.update { it.copy(backStack = listOf(Screen.Home)) }
+        navigate(Screen.MemoryShare(text, subject))
     }
 
     fun showMessage(message: String) = _state.update { it.copy(message = message) }

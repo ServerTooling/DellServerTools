@@ -12,6 +12,7 @@ import com.lilayam.dellservertools.core.claude.ClaudeHostInfo
 import com.lilayam.dellservertools.core.claude.ClaudeKey
 import com.lilayam.dellservertools.core.claude.ClaudeMode
 import com.lilayam.dellservertools.core.claude.ClaudeStats
+import com.lilayam.dellservertools.core.claude.ClaudeUsage
 import com.lilayam.dellservertools.core.claude.ClaudeUpdateCheck
 import com.lilayam.dellservertools.core.claude.LiveSessionsWatch
 import java.net.ConnectException
@@ -47,6 +48,8 @@ data class ClaudeHostUiState(
     val updating: Boolean = false,
     /** Host health; null until read, or when the agent is too old to report it. */
     val stats: ClaudeStats? = null,
+    /** Estimated 5-hour/7-day Claude use (`/api/v1/usage`); null until read, or when the agent has no such call. */
+    val usage: ClaudeUsage? = null,
     /** In-app chats per folder (agent 1.4.0+, sessions next to Remote Control); empty from an older agent. */
     val chats: Map<String, List<ClaudeChatInfo>> = emptyMap(),
     /** The last update check's or update's result, shown under the button (a snackbar can hide behind the nav bar). */
@@ -102,6 +105,17 @@ class ClaudeHostViewModel : ViewModel() {
             }.onFailure { e -> fail(e) }
         }
         refreshStats()
+        refreshUsage()
+    }
+
+    /** Claude use gauges. Best effort like [refreshStats]: an older agent answers 404 and they stay hidden. */
+    private fun refreshUsage() {
+        val c = client ?: return
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) { runCatching { c.usage() } }
+            if (c !== client) return@launch
+            result.onSuccess { u -> _state.update { it.copy(usage = u) } }
+        }
     }
 
     /** Host health. Best effort: it never turns the screen into an error, it just isn't shown. */
@@ -129,6 +143,7 @@ class ClaudeHostViewModel : ViewModel() {
             }.onFailure { e -> fail(e) }
         }
         refreshStats()
+        refreshUsage()
     }
 
     fun start(folder: String) = act(folder) { it.start(folder) }

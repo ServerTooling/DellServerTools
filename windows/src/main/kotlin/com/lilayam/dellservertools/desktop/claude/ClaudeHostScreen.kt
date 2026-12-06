@@ -95,6 +95,7 @@ fun ClaudeHostScreen(
     profile: ServerProfile,
     onBack: () -> Unit,
     onEdit: () -> Unit,
+    onMemory: () -> Unit = {},
     onChat: (folder: String, target: ChatTarget) -> Unit,
     alerts: NeedsYouPoller? = null,
     /** The app's window is on screen (not minimized or hidden): only then does what the deck shows count as seen. */
@@ -125,7 +126,7 @@ fun ClaudeHostScreen(
     // keeps refreshing, but nobody sees it, so the tray must still announce.
     val openedAt = remember(controller) { controller.live.state.value.generation }
     val toMark = if (alerts == null) null else SessionAlerts.seenOnDeck(live, openedAt, windowShown)
-    ClaudeHostContent(profile, controller, onBack, onEdit, onChat, toMark) { alerts?.seen(profile.id, it) }
+    ClaudeHostContent(profile, controller, onBack, onEdit, onChat, onMemory, client, toMark) { alerts?.seen(profile.id, it) }
 }
 
 @Composable
@@ -135,10 +136,17 @@ internal fun ClaudeHostContent(
     onBack: () -> Unit,
     onEdit: () -> Unit,
     onChat: (folder: String, target: ChatTarget) -> Unit,
+    onMemory: () -> Unit = {},
+    client: com.lilayam.dellservertools.core.claude.ClaudeHostClient? = null,
     toMark: List<LiveSession>? = null,
     onSeen: (List<LiveSession>) -> Unit = {},
 ) {
     val state by controller.state.collectAsState()
+    val memoryScope = rememberControllerScope()
+    val memory = remember(profile.id) { MemoryController(memoryScope) }
+    val capture by memory.state.collectAsState()
+    var remembering by remember { mutableStateOf(false) }
+    var savedNote by remember { mutableStateOf<String?>(null) }
     val sessions by controller.sessions.state.collectAsState()
     val live by controller.live.state.collectAsState()
     Column(Modifier.fillMaxSize()) {
@@ -160,6 +168,8 @@ internal fun ClaudeHostContent(
             claudeAlertItems(state.info?.apiKeyPresent == true, live, state.folders, toMark = toMark, onSeen = onSeen)
             item { HostHeader(profile, state, controller) }
             state.stats?.let { s -> item { HostHealth(s) } }
+            state.usage?.let { u -> item { UsageCard(u) } }
+            if (state.info?.hasMemory == true) item { MemoryCard(savedNote, onOpen = onMemory, onRemember = { remembering = true }) }
             state.error?.let { err ->
                 item {
                     Card(Modifier.fillMaxWidth()) {
@@ -191,6 +201,21 @@ internal fun ClaudeHostContent(
             item {
                 Text("TAILNET ONLY · OWNER-LOCKED · PAIRED", fontFamily = FontFamily.Monospace, fontSize = 10.sp, letterSpacing = 3.sp,
                     color = DeckColors.off, modifier = Modifier.padding(top = 8.dp))
+            }
+        }
+    }
+    if (remembering) {
+        RememberDialog(
+            capture.capture,
+            onSave = { t -> client?.let { memory.capture(it, t) } },
+            onDismiss = { remembering = false; memory.clearCapture() },
+        )
+        androidx.compose.runtime.LaunchedEffect(capture.capture) {
+            if (capture.capture is CaptureStatus.Saved) {
+                val saved = capture.capture as CaptureStatus.Saved
+                remembering = false
+                memory.clearCapture()
+                savedNote = "Saved as ${saved.name}."
             }
         }
     }

@@ -108,6 +108,17 @@ class FakeClaudeHost : Closeable {
             .put("waitingSince", l.waitingSince ?: JSONObject.NULL)
     }))
 
+    /** The memory store and usage numbers (see [FakeAgentMemory]). */
+    val memory = FakeAgentMemory()
+
+    /** True plays an agent with `memory` in its features. */
+    @Volatile
+    var hasMemory = false
+
+    /** False plays an agent that predates `GET /api/v1/usage` (404). */
+    @Volatile
+    var hasUsage = false
+
     private data class Folder(
         var health: String,
         var autostart: Boolean,
@@ -163,7 +174,7 @@ class FakeClaudeHost : Closeable {
     private fun handle(r: RecordedRequest): MockResponse {
         val path = r.path.orEmpty()
         val body = r.body.clone().readByteArray()
-        if (r.method == "POST" && r.getHeader("X-Requested-With") != "claude-rc-web") {
+        if (r.method != "GET" && r.getHeader("X-Requested-With") != "claude-rc-web") {
             return error(400, "missing_header", "missing header")
         }
         if (path == "/api/v1/pair" && r.method == "POST") return pair(JSONObject(String(body)))
@@ -191,6 +202,8 @@ class FakeClaudeHost : Closeable {
                 json(200, JSONObject().put("from", from).put("to", version).put("updated", from != version)
                     .put("restarting", from != version).put("output", "Updated $from -> $version; the agent restarts in a few seconds."))
             }
+            path.substringBefore('?') == "/api/v1/memory" && hasMemory -> memory.handle(r.method.orEmpty(), path, req)
+            path == "/api/v1/usage" && r.method == "GET" && hasUsage -> memory.usageResponse()
             path == "/api/v1/stats" && r.method == "GET" && hasStats -> json(200, stats())
             path == "/api/v1/mode" && r.method == "POST" && hasChat -> setMode(req)
             path == "/api/v1/sessions/state" && r.method == "GET" && hasSessionState -> {
@@ -430,6 +443,10 @@ class FakeClaudeHost : Closeable {
                     "rename_session".takeIf { hasRenameSession },
                     "reactions".takeIf { hasReactions }, "session_state".takeIf { hasSessionState })))
                 put("capabilities", JSONObject().put("ffmpeg", false).put("whisper", false))
+            }
+            if (hasMemory) {
+                val features = optJSONArray("features") ?: JSONArray().also { put("features", it) }
+                features.put("memory")
             }
         }
 
