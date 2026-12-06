@@ -72,6 +72,38 @@ class FakeClaudeHost : Closeable {
     @Volatile
     var hasReactions = false
 
+    /** `apiKeyPresent` in info: an Anthropic API key is set in the agent's environment. */
+    @Volatile
+    var apiKeyPresent = false
+
+    /** An agent with `GET sessions/state` (feature `session_state`), answering [liveSessions]. */
+    @Volatile
+    var hasSessionState = false
+
+    /** One entry of `GET sessions/state`. */
+    data class Live(
+        val sessionId: String,
+        val folder: String?,
+        val name: String,
+        val state: String,
+        val reason: String? = null,
+        val question: String? = null,
+        val waitingSince: Double? = null,
+    )
+
+    /** What `GET sessions/state` answers (needs-you first, as the agent sorts them). */
+    val liveSessions = CopyOnWriteArrayList<Live>()
+
+    /** How many times `sessions/state` was read. */
+    @Volatile
+    var liveReads = 0
+
+    private fun liveJson() = JSONObject().put("sessions", JSONArray(liveSessions.map { l ->
+        JSONObject().put("sessionId", l.sessionId).put("folder", l.folder ?: JSONObject.NULL).put("name", l.name)
+            .put("state", l.state).put("reason", l.reason ?: JSONObject.NULL).put("question", l.question ?: JSONObject.NULL)
+            .put("waitingSince", l.waitingSince ?: JSONObject.NULL)
+    }))
+
     private data class Folder(
         var health: String,
         var autostart: Boolean,
@@ -157,6 +189,10 @@ class FakeClaudeHost : Closeable {
             }
             path == "/api/v1/stats" && r.method == "GET" && hasStats -> json(200, stats())
             path == "/api/v1/mode" && r.method == "POST" && hasChat -> setMode(req)
+            path == "/api/v1/sessions/state" && r.method == "GET" && hasSessionState -> {
+                liveReads++
+                json(200, liveJson())
+            }
             hasChat && (path.startsWith("/api/v1/chat") || path.startsWith("/api/v1/upload") ||
                 path.startsWith("/api/v1/sessions") ||
                 path.startsWith("/api/v1/file")) -> chatCall(r.method.orEmpty(), path, req, body, r.getHeader("Range"))
@@ -380,12 +416,13 @@ class FakeClaudeHost : Closeable {
     }
 
     private fun info() = JSONObject().put("agentVersion", version).put("apiVersion", 1).put("hostname", "mypc")
-        .put("defaults", defaults()).put("user", "Me").apply {
+        .put("defaults", defaults()).put("user", "Me").put("apiKeyPresent", apiKeyPresent).apply {
+            if (hasSessionState && !hasChat) put("features", JSONArray(listOf("session_state")))
             if (hasChat) {
                 put("features", JSONArray(listOfNotNull("chat", "permission_mode".takeIf { hasPermissionMode },
                     "sessions".takeIf { hasSessions }, "move_to_remote_control".takeIf { hasMoveToRemoteControl },
                     "rename_session".takeIf { hasRenameSession },
-                    "reactions".takeIf { hasReactions })))
+                    "reactions".takeIf { hasReactions }, "session_state".takeIf { hasSessionState })))
                 put("capabilities", JSONObject().put("ffmpeg", false).put("whisper", false))
             }
         }

@@ -8,6 +8,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import com.lilayam.dellservertools.alerts.NeedsYouNotifier
 import com.lilayam.dellservertools.ui.AppViewModels
 import com.lilayam.dellservertools.ui.ClaudeChatViewModel
 import com.lilayam.dellservertools.ui.ClaudeHostViewModel
@@ -45,6 +46,12 @@ class MainActivity : ComponentActivity() {
 
     /** A viewer.jnlp opened with / shared to the app creates an iDRAC6 server entry. */
     private fun handleIntent(intent: Intent?) {
+        // A Claude alert without a Remote Control link: that PC's Control Deck.
+        intent?.getStringExtra(NeedsYouNotifier.EXTRA_PROFILE)?.let { id ->
+            val p = servers.profile(id)
+            if (p != null && servers.state.value.screen != com.lilayam.dellservertools.ui.Screen.ClaudeHost(id)) servers.open(p)
+            return
+        }
         when (intent?.action) {
             Intent.ACTION_VIEW -> intent.data?.let(servers::importJnlp)
             Intent.ACTION_SEND -> {

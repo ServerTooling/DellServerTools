@@ -136,6 +136,8 @@ fun ClaudeHostScreen(profile: ServerProfile, vms: AppViewModels) {
     val vm = vms.claude
     val state by vm.state.collectAsStateWithLifecycle()
     val sessions by vm.sessions.state.collectAsStateWithLifecycle()
+    val live by vm.live.state.collectAsStateWithLifecycle()
+    ClaudeAlertEffects(profile, state.info?.hostname, live)
     val openChat = { folder: String, speak: Boolean, target: ChatTarget ->
         vms.servers.navigate(Screen.ClaudeChat(profile.id, folder, speak, target))
     }
@@ -178,6 +180,7 @@ fun ClaudeHostScreen(profile: ServerProfile, vms: AppViewModels) {
                 verticalArrangement = Arrangement.spacedBy(14.dp),
                 modifier = Modifier.weight(1f).testTag("claude-folders"),
             ) {
+                claudeAlertItems(state.info?.apiKeyPresent == true, live, state.folders)
                 item { HostHeader(profile, state, vm) }
                 state.stats?.let { s ->
                     item { SectionLabel("Host health") }

@@ -115,6 +115,9 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.7")
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.7")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
+    // Claude "Needs you" alerts: a periodic background poll of the paired Linux PCs (no backend, so no push). WorkManager
+    // keeps it across reboots and Doze with a network constraint, which a hand-rolled JobScheduler job would redo.
+    implementation("androidx.work:work-runtime-ktx:2.10.0")
 
     // SSH client for the iDRAC6 command line (racadm + serial console) and the Proxmox host shell.
     implementation("com.github.mwiede:jsch:2.28.7")

@@ -94,6 +94,7 @@ fun ClaudeHostScreen(
     onBack: () -> Unit,
     onEdit: () -> Unit,
     onChat: (folder: String, target: ChatTarget) -> Unit,
+    alerts: NeedsYouPoller? = null,
 ) {
     val scope = rememberControllerScope()
     val controller = remember(profile.id) { ClaudeHostController(scope) }
@@ -115,6 +116,9 @@ fun ClaudeHostScreen(
         }
         return
     }
+    val live by controller.live.state.collectAsState()
+    // What the deck shows counts as seen: the tray doesn't announce it again.
+    androidx.compose.runtime.LaunchedEffect(live) { if (live.supported) alerts?.seen(profile.id, live.sessions) }
     ClaudeHostContent(profile, controller, onBack, onEdit, onChat)
 }
 
@@ -128,6 +132,7 @@ internal fun ClaudeHostContent(
 ) {
     val state by controller.state.collectAsState()
     val sessions by controller.sessions.state.collectAsState()
+    val live by controller.live.state.collectAsState()
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             OutlinedButton(onClick = onBack, modifier = Modifier.testTag("back")) { Text("Back") }
@@ -144,6 +149,7 @@ internal fun ClaudeHostContent(
             verticalArrangement = Arrangement.spacedBy(12.dp),
             modifier = Modifier.weight(1f).testTag("claude-folders"),
         ) {
+            claudeAlertItems(state.info?.apiKeyPresent == true, live, state.folders)
             item { HostHeader(profile, state, controller) }
             state.stats?.let { s -> item { HostHealth(s) } }
             state.error?.let { err ->

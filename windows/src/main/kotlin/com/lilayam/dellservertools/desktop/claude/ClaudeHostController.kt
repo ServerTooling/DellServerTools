@@ -11,6 +11,7 @@ import com.lilayam.dellservertools.core.claude.ClaudeKey
 import com.lilayam.dellservertools.core.claude.ClaudeMode
 import com.lilayam.dellservertools.core.claude.ClaudeStats
 import com.lilayam.dellservertools.core.claude.ClaudeUpdateCheck
+import com.lilayam.dellservertools.core.claude.LiveSessionsWatch
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -68,9 +69,13 @@ class ClaudeHostController(
     /** A folder's sessions list, opened from its card. */
     val sessions = ClaudeSessionList(scope) { client }
 
+    /** The "Needs you" panel: live sessions waiting for an answer (agents with `session_state`). */
+    val live = LiveSessionsWatch(scope) { client }
+
     fun open(client: ClaudeHostClient) {
         this.client = client
         _state.value = ClaudeHostUiState(loading = true)
+        live.clear()
         reload()
     }
 
@@ -100,6 +105,7 @@ class ClaudeHostController(
                     it.copy(loading = false, error = null, needsPairing = false, info = info, folders = folders.folders,
                         defaults = folders.defaults, chats = chats)
                 }
+                live.refresh(info)
             }.onFailure(::fail)
         }
         refreshStats()
@@ -126,6 +132,7 @@ class ClaudeHostController(
                     val kept = f.folders.map { new -> if (new.name in s.busy) s.folders.firstOrNull { it.name == new.name } ?: new else new }
                     s.copy(error = null, folders = kept, defaults = f.defaults)
                 }
+                live.refresh(_state.value.info)
             }.onFailure(::fail)
         }
         refreshStats()

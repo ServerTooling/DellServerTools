@@ -5,6 +5,9 @@ import com.lilayam.dellservertools.core.claude.ClaudeHealth
 import com.lilayam.dellservertools.core.claude.ClaudeHostClient
 import com.lilayam.dellservertools.core.claude.ClaudeKey
 import com.lilayam.dellservertools.core.claude.ClaudeSigner
+import com.lilayam.dellservertools.core.claude.LiveState
+import com.lilayam.dellservertools.core.claude.NeedsYouReason
+import com.lilayam.dellservertools.core.claude.SessionAlerts
 import com.lilayam.dellservertools.testing.FakeClaudeHost
 import org.json.JSONObject
 import org.junit.jupiter.api.AfterEach
@@ -167,5 +170,47 @@ class ClaudeHostClientIntegrationTest {
         val e = assertThrows<ClaudeApiException> { revoked.info() }
         assertEquals(401, e.httpStatus)
         assertEquals("unknown_device", e.code)
+    }
+
+    @Test
+    fun `info reports an API key in the agent's environment`() {
+        val c = paired()
+        assertFalse(c.info().apiKeyPresent)
+        agent.apiKeyPresent = true
+        assertTrue(c.info().apiKeyPresent)
+    }
+
+    @Test
+    fun `sessions state is advertised, signed and parsed, and drives the alert decision`() {
+        val c = paired()
+        assertFalse(c.info().hasSessionState)
+        agent.hasSessionState = true
+        assertTrue(c.info().hasSessionState)
+        agent.liveSessions += FakeClaudeHost.Live("s1", "myproject", "Fix the login bug", "needs_you", "permission",
+            "Bash: npm test", 1_700_000_100.0)
+        agent.liveSessions += FakeClaudeHost.Live("s2", null, "scratch", "working")
+
+        val live = c.sessionsState()
+        assertEquals(listOf("s1", "s2"), live.map { it.sessionId })
+        assertEquals(NeedsYouReason.PERMISSION, live[0].reason)
+        assertEquals("Bash: npm test", live[0].question)
+        assertEquals(LiveState.WORKING, live[1].state)
+        assertNull(live[1].folder)
+        assertEquals(1, agent.liveReads)
+
+        val first = SessionAlerts.decide(com.lilayam.dellservertools.core.claude.AlertMemory(), live)
+        assertEquals(listOf("s1"), first.notify.map { it.sessionId })
+        agent.liveSessions.clear()
+        agent.liveSessions += FakeClaudeHost.Live("s1", "myproject", "Fix the login bug", "working")
+        agent.liveSessions += FakeClaudeHost.Live("s2", null, "scratch", "idle")
+        val next = SessionAlerts.decide(first.memory, c.sessionsState())
+        assertEquals(listOf("s1"), next.clear)
+        assertEquals(listOf("s2"), next.finished.map { it.sessionId })
+    }
+
+    @Test
+    fun `an agent without sessions state answers 404`() {
+        val c = paired()
+        assertEquals(404, assertThrows<ClaudeApiException> { c.sessionsState() }.httpStatus)
     }
 }
