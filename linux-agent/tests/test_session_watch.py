@@ -198,6 +198,8 @@ class ApiTest(unittest.TestCase):
             code, body = agent.signed("GET", "/api/v1/sessions/state", secret="ab" * 32)
             self.assertEqual(200, code)
             self.assertIsInstance(body["sessions"], list)
+            # Clients poll it only when info advertises it.
+            self.assertIn("session_state", agent.signed("GET", "/api/v1/info", secret="ab" * 32)[1]["features"])
         finally:
             agent.close()
 

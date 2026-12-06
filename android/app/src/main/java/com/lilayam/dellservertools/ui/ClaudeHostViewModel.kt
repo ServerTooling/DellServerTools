@@ -12,7 +12,9 @@ import com.lilayam.dellservertools.core.claude.ClaudeHostInfo
 import com.lilayam.dellservertools.core.claude.ClaudeKey
 import com.lilayam.dellservertools.core.claude.ClaudeMode
 import com.lilayam.dellservertools.core.claude.ClaudeStats
+import com.lilayam.dellservertools.core.claude.ClaudeUsage
 import com.lilayam.dellservertools.core.claude.ClaudeUpdateCheck
+import com.lilayam.dellservertools.core.claude.LiveSessionsWatch
 import java.net.ConnectException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
@@ -46,6 +48,8 @@ data class ClaudeHostUiState(
     val updating: Boolean = false,
     /** Host health; null until read, or when the agent is too old to report it. */
     val stats: ClaudeStats? = null,
+    /** Estimated 5-hour/7-day Claude use (`/api/v1/usage`); null until read, or when the agent has no such call. */
+    val usage: ClaudeUsage? = null,
     /** In-app chats per folder (agent 1.4.0+, sessions next to Remote Control); empty from an older agent. */
     val chats: Map<String, List<ClaudeChatInfo>> = emptyMap(),
     /** The last update check's or update's result, shown under the button (a snackbar can hide behind the nav bar). */
@@ -63,14 +67,20 @@ class ClaudeHostViewModel : ViewModel() {
     /** A folder's sessions sheet, opened from its card. */
     val sessions = SessionList(viewModelScope) { client }
 
+    /** The "Needs you" panel: live sessions waiting for an answer (agents with `session_state`). */
+    val live = LiveSessionsWatch(viewModelScope) { client }
+
     fun open(client: ClaudeHostClient) {
         // Coming back to the same PC keeps what's shown, unless it failed (e.g. it was just paired again).
         if (this.client?.baseUrl == client.baseUrl && _state.value.info != null && _state.value.error == null) {
             this.client = client
+            // The kept list is from the last visit: read it again so the deck shows (and marks seen) what is now.
+            live.refresh(_state.value.info)
             return
         }
         this.client = client
         _state.value = ClaudeHostUiState(loading = true)
+        live.clear()
         reload()
     }
 
@@ -91,9 +101,21 @@ class ClaudeHostViewModel : ViewModel() {
                     it.copy(loading = false, error = null, needsPairing = false, info = info, folders = folders.folders,
                         defaults = folders.defaults, chats = chats)
                 }
+                live.refresh(info)
             }.onFailure { e -> fail(e) }
         }
         refreshStats()
+        refreshUsage()
+    }
+
+    /** Claude use gauges. Best effort like [refreshStats]: an older agent answers 404 and they stay hidden. */
+    private fun refreshUsage() {
+        val c = client ?: return
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) { runCatching { c.usage() } }
+            if (c !== client) return@launch
+            result.onSuccess { u -> _state.update { it.copy(usage = u) } }
+        }
     }
 
     /** Host health. Best effort: it never turns the screen into an error, it just isn't shown. */
@@ -117,9 +139,11 @@ class ClaudeHostViewModel : ViewModel() {
                     val kept = f.folders.map { new -> if (new.name in s.busy) s.folders.firstOrNull { it.name == new.name } ?: new else new }
                     s.copy(error = null, folders = kept, defaults = f.defaults)
                 }
+                live.refresh(_state.value.info)
             }.onFailure { e -> fail(e) }
         }
         refreshStats()
+        refreshUsage()
     }
 
     fun start(folder: String) = act(folder) { it.start(folder) }

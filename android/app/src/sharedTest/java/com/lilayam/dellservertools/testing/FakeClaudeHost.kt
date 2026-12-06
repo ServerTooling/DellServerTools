@@ -72,6 +72,53 @@ class FakeClaudeHost : Closeable {
     @Volatile
     var hasReactions = false
 
+    /** `apiKeyPresent` in info: an Anthropic API key is set in the agent's environment. */
+    @Volatile
+    var apiKeyPresent = false
+
+    /** An agent with `GET sessions/state` (feature `session_state`), answering [liveSessions]. */
+    @Volatile
+    var hasSessionState = false
+
+    /** One entry of `GET sessions/state`. */
+    data class Live(
+        val sessionId: String,
+        val folder: String?,
+        val name: String,
+        val state: String,
+        val reason: String? = null,
+        val question: String? = null,
+        val waitingSince: Double? = null,
+    )
+
+    /** What `GET sessions/state` answers (needs-you first, as the agent sorts them). */
+    val liveSessions = CopyOnWriteArrayList<Live>()
+
+    /** When set, `sessions/state` answers this status and raw body instead (a failing or garbled check). */
+    @Volatile
+    var liveStateAnswer: Pair<Int, String>? = null
+
+    /** How many times `sessions/state` was read. */
+    @Volatile
+    var liveReads = 0
+
+    private fun liveJson() = JSONObject().put("sessions", JSONArray(liveSessions.map { l ->
+        JSONObject().put("sessionId", l.sessionId).put("folder", l.folder ?: JSONObject.NULL).put("name", l.name)
+            .put("state", l.state).put("reason", l.reason ?: JSONObject.NULL).put("question", l.question ?: JSONObject.NULL)
+            .put("waitingSince", l.waitingSince ?: JSONObject.NULL)
+    }))
+
+    /** The memory store and usage numbers (see [FakeAgentMemory]). */
+    val memory = FakeAgentMemory()
+
+    /** True plays an agent with `memory` in its features. */
+    @Volatile
+    var hasMemory = false
+
+    /** False plays an agent that predates `GET /api/v1/usage` (404). */
+    @Volatile
+    var hasUsage = false
+
     private data class Folder(
         var health: String,
         var autostart: Boolean,
@@ -112,8 +159,11 @@ class FakeClaudeHost : Closeable {
 
     init {
         server.dispatcher = object : Dispatcher() {
-            override fun dispatch(request: RecordedRequest): MockResponse =
-                if (request.path.orEmpty().startsWith("/api/v1/chat/events?")) waitForEvents(request) else handle(request)
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val path = request.path.orEmpty()
+                if (path.substringBefore('?') == "/api/v1/memory") memory.arrive(request.method.orEmpty(), path)
+                return if (path.startsWith("/api/v1/chat/events?")) waitForEvents(request) else handle(request)
+            }
         }
         server.start(InetAddress.getByName("127.0.0.1"), 0)
     }
@@ -127,7 +177,7 @@ class FakeClaudeHost : Closeable {
     private fun handle(r: RecordedRequest): MockResponse {
         val path = r.path.orEmpty()
         val body = r.body.clone().readByteArray()
-        if (r.method == "POST" && r.getHeader("X-Requested-With") != "claude-rc-web") {
+        if (r.method != "GET" && r.getHeader("X-Requested-With") != "claude-rc-web") {
             return error(400, "missing_header", "missing header")
         }
         if (path == "/api/v1/pair" && r.method == "POST") return pair(JSONObject(String(body)))
@@ -155,8 +205,16 @@ class FakeClaudeHost : Closeable {
                 json(200, JSONObject().put("from", from).put("to", version).put("updated", from != version)
                     .put("restarting", from != version).put("output", "Updated $from -> $version; the agent restarts in a few seconds."))
             }
+            path.substringBefore('?') == "/api/v1/memory" && hasMemory -> memory.handle(r.method.orEmpty(), path, req)
+            path == "/api/v1/usage" && r.method == "GET" && hasUsage -> memory.usageResponse()
             path == "/api/v1/stats" && r.method == "GET" && hasStats -> json(200, stats())
             path == "/api/v1/mode" && r.method == "POST" && hasChat -> setMode(req)
+            path == "/api/v1/sessions/state" && r.method == "GET" && hasSessionState -> {
+                liveReads++
+                liveStateAnswer?.let { (code, body) ->
+                    MockResponse().setResponseCode(code).setHeader("Content-Type", "application/json").setBody(body)
+                } ?: json(200, liveJson())
+            }
             hasChat && (path.startsWith("/api/v1/chat") || path.startsWith("/api/v1/upload") ||
                 path.startsWith("/api/v1/sessions") ||
                 path.startsWith("/api/v1/file")) -> chatCall(r.method.orEmpty(), path, req, body, r.getHeader("Range"))
@@ -380,13 +438,18 @@ class FakeClaudeHost : Closeable {
     }
 
     private fun info() = JSONObject().put("agentVersion", version).put("apiVersion", 1).put("hostname", "mypc")
-        .put("defaults", defaults()).put("user", "Me").apply {
+        .put("defaults", defaults()).put("user", "Me").put("apiKeyPresent", apiKeyPresent).apply {
+            if (hasSessionState && !hasChat) put("features", JSONArray(listOf("session_state")))
             if (hasChat) {
                 put("features", JSONArray(listOfNotNull("chat", "permission_mode".takeIf { hasPermissionMode },
                     "sessions".takeIf { hasSessions }, "move_to_remote_control".takeIf { hasMoveToRemoteControl },
                     "rename_session".takeIf { hasRenameSession },
-                    "reactions".takeIf { hasReactions })))
+                    "reactions".takeIf { hasReactions }, "session_state".takeIf { hasSessionState })))
                 put("capabilities", JSONObject().put("ffmpeg", false).put("whisper", false))
+            }
+            if (hasMemory) {
+                val features = optJSONArray("features") ?: JSONArray().also { put("features", it) }
+                features.put("memory")
             }
         }
 

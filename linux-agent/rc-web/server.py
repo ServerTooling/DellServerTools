@@ -219,7 +219,7 @@ def agent_info(user=None):
     return {"agentVersion": agent_update.installed_version(), "apiVersion": API_VERSION,
             "hostname": socket.gethostname(), "defaults": claude_defaults(), "user": user,
             "features": ["chat", "permission_mode", "sessions", "move_to_remote_control", "rename_session",
-                         "reactions", "auto_compact", "memory"],
+                         "reactions", "auto_compact", "memory", "session_state"],
             "capabilities": chat_runner.capabilities(),
             # An API key in the agent's environment: Claude children never see it (claude_env.py), but the app warns.
             "apiKeyPresent": claude_env.api_key_present()}

@@ -82,6 +82,8 @@ data class ClaudeHostInfo(
     /** The PC adds frames/16 kHz audio (ffmpeg) and a transcript (whisper) to audio and video attachments. */
     val ffmpeg: Boolean = false,
     val whisper: Boolean = false,
+    /** An Anthropic API key is set in the agent's environment (never used: claude starts without it); warn about it. */
+    val apiKeyPresent: Boolean = false,
 ) {
     val hasChat: Boolean get() = "chat" in features
 
@@ -97,6 +99,12 @@ data class ClaudeHostInfo(
 
     /** Claude's messages take emoji reactions (agent 1.6.3+, `chat/react`). */
     val hasReactions: Boolean get() = "reactions" in features
+
+    /** `GET sessions/state`: which live sessions need you (feature `session_state`). */
+    val hasSessionState: Boolean get() = "session_state" in features
+
+    /** The agent keeps long-term memory files (`memory`, `/api/v1/memory`). */
+    val hasMemory: Boolean get() = "memory" in features
 }
 
 data class ClaudeFolders(val folders: List<ClaudeFolder>, val defaults: ClaudeDefaults, val user: String?)
@@ -165,7 +173,38 @@ class ClaudeHostClient(
         if (e.httpStatus == 404) null else throw e
     }
 
+    /** Which live Claude Code sessions on the PC need you; only when [ClaudeHostInfo.hasSessionState]. */
+    fun sessionsState(): List<LiveSession> = LiveSessionJson.list(JSONObject(request("GET", "/api/v1/sessions/state")))
+
     fun update(): ClaudeUpdateResult = ClaudeHostJson.updateResult(JSONObject(request("POST", "/api/v1/update", JSONObject())))
+
+    // ------------------------------------------------------------------ memory and usage (API.md)
+
+    /** Claude use in the 5-hour and 7-day windows; null from an agent that has no `/api/v1/usage` (404). */
+    fun usage(): ClaudeUsage? = try {
+        ClaudeUsageJson.usage(JSONObject(request("GET", "/api/v1/usage")))
+    } catch (e: ClaudeApiException) {
+        if (e.httpStatus == 404) null else throw e
+    }
+
+    /** Every memory, by name; without bodies. Only when the agent's features hold `memory`. */
+    fun memories(): List<ClaudeMemory> = ClaudeMemoryJson.list(JSONObject(request("GET", "/api/v1/memory")))
+
+    /** One memory with its body; `unknown_memory` (404) when it is gone. */
+    fun memory(name: String): ClaudeMemory =
+        ClaudeMemoryJson.memory(JSONObject(request("GET", "/api/v1/memory?name=${enc(name)}")).getJSONObject("memory"))
+
+    /** Adds a memory; `exists` (409) when the name is taken. */
+    fun addMemory(d: MemoryDraft): ClaudeMemory =
+        ClaudeMemoryJson.memory(JSONObject(request("POST", "/api/v1/memory", ClaudeMemoryJson.draft(d))).getJSONObject("memory"))
+
+    /** Replaces an existing memory wholesale; `unknown_memory` (404) when it is gone. */
+    fun replaceMemory(d: MemoryDraft): ClaudeMemory =
+        ClaudeMemoryJson.memory(JSONObject(request("PUT", "/api/v1/memory", ClaudeMemoryJson.draft(d))).getJSONObject("memory"))
+
+    fun deleteMemory(name: String) {
+        request("DELETE", "/api/v1/memory?name=${enc(name)}")
+    }
 
     // ------------------------------------------------------------------ in-app chats (API.md, agent 1.2.0+)
 
@@ -378,10 +417,11 @@ class ClaudeHostClient(
             conn.setRequestProperty("Accept", "application/json")
             headers.forEach(conn::setRequestProperty)
             try {
+                // PUT and DELETE need the CSRF header like POST (API.md, Memory), even without a body.
+                if (method != "GET") conn.setRequestProperty("X-Requested-With", "claude-rc-web")
                 if (body != null) {
                     conn.doOutput = true
                     conn.setRequestProperty("Content-Type", contentType)
-                    conn.setRequestProperty("X-Requested-With", "claude-rc-web")
                     conn.setFixedLengthStreamingMode(body.size)
                     conn.outputStream.use { it.write(body) }
                 }
@@ -432,6 +472,7 @@ object ClaudeHostJson {
         features = o.optJSONArray("features")?.let { a -> (0 until a.length()).map { a.optString(it) }.toSet() } ?: emptySet(),
         ffmpeg = o.optJSONObject("capabilities")?.optBoolean("ffmpeg") == true,
         whisper = o.optJSONObject("capabilities")?.optBoolean("whisper") == true,
+        apiKeyPresent = o.optBoolean("apiKeyPresent"),
     )
 
     fun folders(o: JSONObject): ClaudeFolders {

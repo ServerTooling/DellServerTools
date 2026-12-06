@@ -46,8 +46,22 @@ abstract class E2ETest {
     @Before
     fun clearAppData() {
         FakeAndroidKeyStore.installIfRobolectric()
+        forgetViewModelApplication()
         // The orchestrator clears data between tests on devices; this covers Robolectric and IDE runs.
         deleteAppData()
+    }
+
+    /**
+     * Under Robolectric every test has its own Application, but `AndroidViewModelFactory` keeps the first one it saw in
+     * a static, so later tests' view models would read and write the first test's preferences and see devices an
+     * earlier test saved (from the third test of a class on). Dropping the cached factory gives each test its own.
+     */
+    private fun forgetViewModelApplication() {
+        runCatching {
+            val factory = androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory::class.java
+            factory.declaredFields.filter { java.lang.reflect.Modifier.isStatic(it.modifiers) && it.type == factory }
+                .forEach { f -> f.isAccessible = true; f.set(null, null) }
+        }
     }
 
     @After

@@ -37,6 +37,7 @@ import com.lilayam.dellservertools.ui.theme.Blueprint
 import com.lilayam.dellservertools.ui.theme.BlueprintColors
 import com.lilayam.dellservertools.ui.theme.BlueprintFonts
 import com.lilayam.dellservertools.ui.theme.Button
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
@@ -136,6 +137,11 @@ fun ClaudeHostScreen(profile: ServerProfile, vms: AppViewModels) {
     val vm = vms.claude
     val state by vm.state.collectAsStateWithLifecycle()
     val sessions by vm.sessions.state.collectAsStateWithLifecycle()
+    val live by vm.live.state.collectAsStateWithLifecycle()
+    val toMark = ClaudeAlertEffects(profile, live) { vm.live.state.value }
+    val memory: MemoryViewModel = androidx.lifecycle.viewmodel.compose.viewModel()
+    val capture by memory.state.collectAsStateWithLifecycle()
+    var remembering by rememberSaveable { mutableStateOf(false) }
     val openChat = { folder: String, speak: Boolean, target: ChatTarget ->
         vms.servers.navigate(Screen.ClaudeChat(profile.id, folder, speak, target))
     }
@@ -178,10 +184,19 @@ fun ClaudeHostScreen(profile: ServerProfile, vms: AppViewModels) {
                 verticalArrangement = Arrangement.spacedBy(14.dp),
                 modifier = Modifier.weight(1f).testTag("claude-folders"),
             ) {
+                claudeAlertItems(state.info?.apiKeyPresent == true, live, state.folders, profile.id, toMark)
                 item { HostHeader(profile, state, vm) }
                 state.stats?.let { s ->
                     item { SectionLabel("Host health") }
                     item { HostHealth(s) }
+                }
+                state.usage?.let { u ->
+                    item { SectionLabel("Claude use") }
+                    item { UsageCard(u) }
+                }
+                if (state.info?.hasMemory == true) {
+                    item { SectionLabel("Memory") }
+                    item { MemoryCard(count = null, onOpen = { vms.servers.navigate(Screen.Memory(profile.id)) }, onRemember = { remembering = true }) }
                 }
                 state.error?.let { err ->
                     item {
@@ -216,6 +231,27 @@ fun ClaudeHostScreen(profile: ServerProfile, vms: AppViewModels) {
                         modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
                     )
                 }
+            }
+        }
+    }
+    if (remembering) {
+        AlertDialog(
+            onDismissRequest = { remembering = false; memory.clearCapture() },
+            title = { Text("Remember this") },
+            text = {
+                CaptureForm(
+                    initial = "", status = capture.capture,
+                    onSave = { t -> vms.servers.claudeClient(profile)?.let { memory.capture(it, t) } },
+                    onCancel = { remembering = false; memory.clearCapture() },
+                )
+            },
+            confirmButton = {},
+        )
+        LaunchedEffect(capture.capture) {
+            (capture.capture as? CaptureStatus.Saved)?.let {
+                vms.servers.showMessage("Saved to memory as ${it.name}.")
+                remembering = false
+                memory.clearCapture()
             }
         }
     }

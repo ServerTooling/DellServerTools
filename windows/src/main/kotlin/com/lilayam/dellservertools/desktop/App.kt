@@ -3,6 +3,8 @@ package com.lilayam.dellservertools.desktop
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -26,6 +28,7 @@ sealed interface Screen {
     /** Add (null) or edit a Linux PC running the claude-rc agent, pairing it. */
     data class LinuxPcEdit(val profileId: String?) : Screen
     data class ClaudeHost(val profileId: String) : Screen
+    data class Memory(val profileId: String) : Screen
     data class ClaudeChat(val profileId: String, val folder: String, val target: com.lilayam.dellservertools.core.claude.ChatTarget) : Screen
 }
 
@@ -34,9 +37,20 @@ sealed interface Screen {
 fun App(
     services: Services,
     updates: com.lilayam.dellservertools.desktop.update.UpdateController? = null,
+    /** The tray's Claude alerts; a click on one without a Remote Control link opens its PC's Control Deck. */
+    alerts: com.lilayam.dellservertools.desktop.claude.NeedsYouPoller? = null,
+    /** The window is on screen (not minimized or hidden); a deck nobody sees doesn't silence the tray. */
+    windowShown: Boolean = true,
     onExit: () -> Unit = {},
 ) {
     var screen by remember { mutableStateOf<Screen>(Screen.Profiles) }
+    if (alerts != null) {
+        val open by alerts.openRequest.collectAsState()
+        LaunchedEffect(open) {
+            open?.let { id -> if (services.profile(id) != null) screen = Screen.ClaudeHost(id) }
+            alerts.consumeOpen()
+        }
+    }
     val back = { screen = Screen.Profiles }
     MaterialTheme {
         Surface {
@@ -72,9 +86,13 @@ fun App(
                     screen = if (message != null && p != null && p.type == ServerType.LINUX_CLAUDE) Screen.ClaudeHost(p.id) else Screen.Profiles
                 }
                 is Screen.ClaudeHost -> services.profile(s.profileId)?.let { p ->
-                    ClaudeHostScreen(services, p, back, onEdit = { screen = Screen.LinuxPcEdit(p.id) }) { folder, target ->
-                        screen = Screen.ClaudeChat(p.id, folder, target)
-                    }
+                    ClaudeHostScreen(services, p, back, onEdit = { screen = Screen.LinuxPcEdit(p.id) }, alerts = alerts,
+                        windowShown = windowShown,
+                        onMemory = { screen = Screen.Memory(p.id) },
+                        onChat = { folder, target -> screen = Screen.ClaudeChat(p.id, folder, target) })
+                } ?: back()
+                is Screen.Memory -> services.profile(s.profileId)?.let { p ->
+                    com.lilayam.dellservertools.desktop.claude.MemoryScreen(services, p, onBack = { screen = Screen.ClaudeHost(p.id) })
                 } ?: back()
                 is Screen.ClaudeChat -> services.profile(s.profileId)?.let { p ->
                     ClaudeChatScreen(services, p, s.folder, s.target, onBack = { screen = Screen.ClaudeHost(p.id) },
