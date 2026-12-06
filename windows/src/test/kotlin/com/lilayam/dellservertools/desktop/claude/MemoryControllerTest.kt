@@ -26,7 +26,7 @@ class MemoryControllerTest {
 
     @BeforeTest
     fun setUp() {
-        agent = FakeClaudeHost().apply { hasMemory = true; hasUsage = true }
+        agent = FakeClaudeHost().apply { hasMemory = true; hasUsage = true; memory.holdOnly = "POST" }
         val secret = ClaudeSigner.newSecret()
         ClaudeHostClient.pair("127.0.0.1", agent.port, "WIN-test", secret, "123456")
         client = ClaudeHostClient("127.0.0.1", agent.port, "WIN-test", secret)
@@ -119,6 +119,65 @@ class MemoryControllerTest {
         assertEquals("reference", agent.memory.entries.getValue("buy-oat-milk").type)
         c.clearCapture()
         assertEquals(CaptureStatus.Idle, c.state.value.capture)
+    }
+
+    @Test
+    fun `a capture cancelled while it saves leaves no stale result, nor in the next capture`() {
+        val c = opened()
+        val first = java.util.concurrent.CountDownLatch(1)
+        agent.memory.hold = first
+        c.capture(client, "Buy oat milk")
+        waitFor("first capture at the PC") { agent.memory.calls.any { it.startsWith("POST") } }
+        agent.memory.hold = null
+        c.clearCapture()
+        assertEquals(CaptureStatus.Idle, c.state.value.capture)
+
+        // The dialog opens again and saves something else, which answers first.
+        c.capture(client, "Water the plants")
+        waitFor("second saved") { c.state.value.capture is CaptureStatus.Saved }
+        first.countDown()
+        waitFor("first written") { agent.memory.entries.containsKey("buy-oat-milk") }
+        Thread.sleep(300)
+        assertEquals(CaptureStatus.Saved("water-the-plants"), c.state.value.capture)
+
+        // Cancelled with nothing after it: the late reply must not show when the dialog opens next.
+        c.clearCapture()
+        val third = java.util.concurrent.CountDownLatch(1)
+        agent.memory.hold = third
+        c.capture(client, "Call the plumber")
+        waitFor("third capture at the PC") { agent.memory.calls.count { it.startsWith("POST") } == 3 }
+        agent.memory.hold = null
+        c.clearCapture()
+        third.countDown()
+        waitFor("third written") { agent.memory.entries.containsKey("call-the-plumber") }
+        Thread.sleep(300)
+        assertEquals(CaptureStatus.Idle, c.state.value.capture)
+    }
+
+    @Test
+    fun `reopening while a save and the list are in flight leaves nothing stuck`() {
+        agent.memory.seed("tea", "d")
+        val c = opened()
+        val slow = java.util.concurrent.CountDownLatch(1)
+        agent.memory.holdOnly = null
+        agent.memory.hold = slow
+        c.edit(null)
+        c.save(MemoryDraft("coffee", "Dislikes coffee", MemoryType.FEEDBACK, ""), isNew = true)
+        c.reload()
+        waitFor("both at the PC") { agent.memory.calls.count { it == "POST /api/v1/memory" } == 1 && agent.memory.calls.size >= 3 }
+        assertTrue(c.state.value.busy && c.state.value.loading)
+        agent.memory.hold = null
+
+        c.open(client)
+        waitFor("reopened list") { !c.state.value.loading && c.state.value.memories.isNotEmpty() }
+        slow.countDown()
+        waitFor("old save written") { agent.memory.entries.containsKey("coffee") }
+        Thread.sleep(300)
+        val s = c.state.value
+        assertFalse(s.busy)
+        assertFalse(s.loading)
+        // The old save's reply belongs to the closed screen: it doesn't move the reopened one off the list.
+        assertEquals(MemoryPane.Browse, s.pane)
     }
 
     @Test

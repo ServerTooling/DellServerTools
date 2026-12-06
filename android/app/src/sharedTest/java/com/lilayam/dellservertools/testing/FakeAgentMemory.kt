@@ -21,6 +21,17 @@ class FakeAgentMemory {
     @Volatile
     var clock = 1_700_000_000L
 
+    /**
+     * Set, every memory call waits for it to open before it is answered, so tests can play a request still in
+     * flight (a slow PC) and what the app does meanwhile. Each call reads it once, when it arrives.
+     */
+    @Volatile
+    var hold: java.util.concurrent.CountDownLatch? = null
+
+    /** Set, [hold] applies only to calls with this method (e.g. "POST", past quick capture's list read). */
+    @Volatile
+    var holdOnly: String? = null
+
     fun seed(name: String, description: String, type: String = "user", body: String = "") {
         entries[name] = Entry(name, description, type, body, clock++)
     }
@@ -36,8 +47,16 @@ class FakeAgentMemory {
         .put("type", e.type).put("size", e.body.toByteArray().size).put("updated", e.updated)
         .apply { if (full) put("body", e.body) }
 
-    fun handle(method: String, path: String, req: JSONObject): MockResponse {
+    /**
+     * Every memory request arrives here first, outside FakeClaudeHost's lock (so a held call doesn't stop the others):
+     * it is recorded in [calls] and waits for [hold].
+     */
+    fun arrive(method: String, path: String) {
         calls += "$method $path"
+        hold?.takeIf { holdOnly == null || holdOnly == method }?.await(10, java.util.concurrent.TimeUnit.SECONDS)
+    }
+
+    fun handle(method: String, path: String, req: JSONObject): MockResponse {
         val query = path.substringAfter('?', "")
         val name = query.split('&').firstOrNull { it.startsWith("name=") }?.removePrefix("name=")
             ?.let { URLDecoder.decode(it, "UTF-8") }

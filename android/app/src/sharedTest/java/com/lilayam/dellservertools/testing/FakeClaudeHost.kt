@@ -159,8 +159,11 @@ class FakeClaudeHost : Closeable {
 
     init {
         server.dispatcher = object : Dispatcher() {
-            override fun dispatch(request: RecordedRequest): MockResponse =
-                if (request.path.orEmpty().startsWith("/api/v1/chat/events?")) waitForEvents(request) else handle(request)
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val path = request.path.orEmpty()
+                if (path.substringBefore('?') == "/api/v1/memory") memory.arrive(request.method.orEmpty(), path)
+                return if (path.startsWith("/api/v1/chat/events?")) waitForEvents(request) else handle(request)
+            }
         }
         server.start(InetAddress.getByName("127.0.0.1"), 0)
     }
