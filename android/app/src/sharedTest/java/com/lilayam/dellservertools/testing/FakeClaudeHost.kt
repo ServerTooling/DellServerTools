@@ -119,6 +119,9 @@ class FakeClaudeHost : Closeable {
     @Volatile
     var hasUsage = false
 
+    /** The Home assistant (see [FakeAgentAssistant]); needs [hasChat] and [hasSessions] too. */
+    val assistant = FakeAgentAssistant()
+
     private data class Folder(
         var health: String,
         var autostart: Boolean,
@@ -206,6 +209,7 @@ class FakeClaudeHost : Closeable {
                     .put("restarting", from != version).put("output", "Updated $from -> $version; the agent restarts in a few seconds."))
             }
             path.substringBefore('?') == "/api/v1/memory" && hasMemory -> memory.handle(r.method.orEmpty(), path, req)
+            path == "/api/v1/assistant" && r.method == "GET" && assistant.enabled -> json(200, assistant.status())
             path == "/api/v1/usage" && r.method == "GET" && hasUsage -> memory.usageResponse()
             path == "/api/v1/stats" && r.method == "GET" && hasStats -> json(200, stats())
             path == "/api/v1/mode" && r.method == "POST" && hasChat -> setMode(req)
@@ -276,6 +280,12 @@ class FakeClaudeHost : Closeable {
     private fun startSession(req: JSONObject): MockResponse {
         starts += req.toString()
         val name = req.optString("folder")
+        if (assistant.enabled && name in assistant.folders) {
+            assistant.error?.let { return error(409, "assistant_unavailable", it) }
+            val c = if (req.has("chat")) chat.openChat(name, req.optString("chat"))
+            else chat.start(name, req.optBoolean("new") || name == ".quick")
+            return json(200, JSONObject().put("chat", c))
+        }
         val f = folders[name] ?: return error(400, "unknown_folder", "unknown folder")
         if (!f.trusted) return error(409, "not_trusted", "Claude hasn't been trusted in this folder yet.")
         val rcRunning = f.mode == "rc" && f.health != "down"
@@ -318,7 +328,7 @@ class FakeClaudeHost : Closeable {
                 route == "/api/v1/chats" && method == "GET" ->
                     json(200, JSONObject().put("chats", JSONArray(chat.list(q["folder"]))))
                 route == "/api/v1/sessions" && method == "GET" && hasSessions -> {
-                    if (folders[q["folder"]] == null) return error(400, "unknown_folder", "unknown folder")
+                    if (folders[q["folder"]] == null && !(assistant.enabled && q["folder"] in assistant.folders)) return error(400, "unknown_folder", "unknown folder")
                     json(200, JSONObject().put("sessions", JSONArray(chat.sessions(q["folder"]!!, q["archived"] == "1"))))
                 }
                 route == "/api/v1/sessions/archive" && method == "POST" && hasSessions -> {
@@ -450,6 +460,10 @@ class FakeClaudeHost : Closeable {
             if (hasMemory) {
                 val features = optJSONArray("features") ?: JSONArray().also { put("features", it) }
                 features.put("memory")
+            }
+            if (assistant.enabled) {
+                val features = optJSONArray("features") ?: JSONArray().also { put("features", it) }
+                features.put("assistant").put("quick_question")
             }
         }
 

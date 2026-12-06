@@ -6,6 +6,7 @@ import com.lilayam.dellservertools.core.claude.ChatEvent
 import com.lilayam.dellservertools.core.claude.ChatSync
 import com.lilayam.dellservertools.core.claude.ChatTarget
 import com.lilayam.dellservertools.core.claude.ChatUploader
+import com.lilayam.dellservertools.core.claude.ClaudeAssistant
 import com.lilayam.dellservertools.core.claude.ClaudeMode
 import com.lilayam.dellservertools.core.claude.PermissionMode
 import com.lilayam.dellservertools.core.claude.chatApi
@@ -58,6 +59,23 @@ class ClaudeChatContractTest {
         assertTrue(c.info().hasChat)
         assertEquals(ClaudeMode.IN_APP, c.setMode("myproject", ClaudeMode.IN_APP).status.mode)
         return c.startChat("myproject").id
+    }
+
+    @Test
+    fun `Home and a quick question against the real agent`() {
+        val c = agent.client
+        assertTrue(c.info().hasAssistant && c.info().hasQuickQuestion)
+        assertEquals(null, c.assistant().error)
+        assertEquals(null, c.assistant().connectionsError)
+        val home = c.startChat(ClaudeAssistant.HOME_FOLDER, ChatTarget.Last)
+        assertEquals(home.id, c.startChat(ClaudeAssistant.HOME_FOLDER, ChatTarget.Last).id)
+        val quick = c.startChat(ClaudeAssistant.QUICK_FOLDER, ChatTarget.New)
+        for (chat in listOf(home, quick)) {
+            val sync = ChatSync(c.chatApi(), chat.id, MemoryCache(), waitSeconds = 5)
+            sync.start(scope)
+            sync.enqueue("hello there", voice = false)
+            waitFor("the reply") { sync.state.value.events.any { it is ChatEvent.Assistant && "hello there" in it.text } }
+        }
     }
 
     @Test

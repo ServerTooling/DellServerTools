@@ -105,6 +105,10 @@ data class ClaudeHostInfo(
 
     /** The agent keeps long-term memory files (`memory`, `/api/v1/memory`). */
     val hasMemory: Boolean get() = "memory" in features
+
+    /** The Home assistant chat and its connections (`assistant`), and one-off questions (`quick_question`). */
+    val hasAssistant: Boolean get() = "assistant" in features
+    val hasQuickQuestion: Boolean get() = "quick_question" in features
 }
 
 data class ClaudeFolders(val folders: List<ClaudeFolder>, val defaults: ClaudeDefaults, val user: String?)
@@ -205,6 +209,9 @@ class ClaudeHostClient(
     fun deleteMemory(name: String) {
         request("DELETE", "/api/v1/memory?name=${enc(name)}")
     }
+
+    /** Whether Home can be opened, and how its connections did; only when [ClaudeHostInfo.hasAssistant]. */
+    fun assistant(): AssistantStatus = AssistantJson.status(JSONObject(request("GET", "/api/v1/assistant")))
 
     // ------------------------------------------------------------------ in-app chats (API.md, agent 1.2.0+)
 
@@ -436,6 +443,8 @@ class ClaudeHostClient(
                         message.ifBlank { "HTTP $status ${conn.responseMessage.orEmpty()}".trim() },
                         json?.optLong("received", -1L) ?: -1L)
                 }
+                // Every answer is JSON: an empty one is a connection lost as the agent went away (a restart), to retry.
+                if (text.isBlank()) throw IOException("The PC's answer was cut off.")
                 return text
             } finally {
                 conn.disconnect()

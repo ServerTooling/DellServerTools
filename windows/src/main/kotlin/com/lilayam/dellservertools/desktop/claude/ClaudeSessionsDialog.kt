@@ -69,7 +69,7 @@ fun SessionsDialog(
             Column {
                 Text(
                     if (state.archived) "Hidden from the list. Nothing was deleted; unarchive to bring one back."
-                    else "Every Claude conversation in ~/repos/${state.folder}, newest first. Click one to continue it here.",
+                    else "Every Claude conversation in ${com.lilayam.dellservertools.core.claude.ClaudeAssistant.place(state.folder)}, newest first. Click one to continue it here.",
                     fontSize = 13.sp, modifier = Modifier.padding(bottom = 10.dp),
                 )
                 state.error?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 13.sp, modifier = Modifier.padding(bottom = 8.dp).testTag("sessions-error")) }

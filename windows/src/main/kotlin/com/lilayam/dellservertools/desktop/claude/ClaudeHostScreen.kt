@@ -170,6 +170,9 @@ internal fun ClaudeHostContent(
             // Keys keep each item's remembered state (the usage card's Folders/Sessions toggle) when banners come and go above it;
             // "deck/" can not clash with a folder name.
             claudeAlertItems(state.info?.apiKeyPresent == true, live, state.folders, toMark = toMark, onSeen = onSeen)
+            if (state.info?.hasAssistant == true) {
+                item(key = "deck/home-${profile.id}") { HomeCard(state.info.hasQuickQuestion, onChat, controller.connections::show) }
+            }
             item(key = "deck/header-${profile.id}") { HostHeader(profile, state, controller) }
             state.stats?.let { s -> item(key = "deck/health-${profile.id}") { HostHealth(s) } }
             state.usage?.let { u -> item(key = "deck/usage-${profile.id}") { UsageCard(u) } }
@@ -208,6 +211,8 @@ internal fun ClaudeHostContent(
             }
         }
     }
+    val connections = controller.connections.state.collectAsState().value
+    if (connections.open) ConnectionsDialog(connections, controller.connections::hide)
     if (remembering) {
         RememberDialog(
             capture.capture,

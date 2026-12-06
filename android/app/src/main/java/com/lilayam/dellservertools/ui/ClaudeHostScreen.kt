@@ -185,6 +185,9 @@ fun ClaudeHostScreen(profile: ServerProfile, vms: AppViewModels) {
                 modifier = Modifier.weight(1f).testTag("claude-folders"),
             ) {
                 claudeAlertItems(state.info?.apiKeyPresent == true, live, state.folders, profile.id, toMark)
+                if (state.info?.hasAssistant == true) {
+                    item(key = "deck/home-${profile.id}") { HomeCard(state.info?.hasQuickQuestion == true, openChat, vm.connections::show) }
+                }
                 item(key = "deck/header-${profile.id}") { HostHeader(profile, state, vm) }
                 state.stats?.let { s ->
                     item(key = "deck/health-label") { SectionLabel("Host health") }
@@ -234,6 +237,8 @@ fun ClaudeHostScreen(profile: ServerProfile, vms: AppViewModels) {
             }
         }
     }
+    val connections by vm.connections.state.collectAsStateWithLifecycle()
+    if (connections.open) ConnectionsDialog(connections, vm.connections::hide)
     if (remembering) {
         AlertDialog(
             onDismissRequest = { remembering = false; memory.clearCapture() },

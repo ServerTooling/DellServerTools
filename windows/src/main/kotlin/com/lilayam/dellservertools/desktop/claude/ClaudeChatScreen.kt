@@ -58,6 +58,7 @@ import com.lilayam.dellservertools.core.claude.ChatFile
 import com.lilayam.dellservertools.core.claude.ChatItem
 import com.lilayam.dellservertools.core.claude.ChatTarget
 import com.lilayam.dellservertools.core.claude.ChatTime
+import com.lilayam.dellservertools.core.claude.ClaudeAssistant
 import com.lilayam.dellservertools.core.claude.Reactions
 import com.lilayam.dellservertools.core.claude.SpokenText
 import com.lilayam.dellservertools.desktop.Services
@@ -119,7 +120,7 @@ internal fun ClaudeChatContent(
         Row(Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             OutlinedButton(onClick = onBack, modifier = Modifier.testTag("back")) { Text("Back") }
             Column(Modifier.weight(1f)) {
-                Text(state.chat?.title?.ifBlank { null }?.let { "$folder · $it" } ?: folder, style = MaterialTheme.typography.titleLarge,
+                Text(state.chat?.title?.ifBlank { null }?.let { "${ClaudeAssistant.title(folder)} · $it" } ?: ClaudeAssistant.title(folder), style = MaterialTheme.typography.titleLarge,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(
                     "${state.host.ifBlank { profile.displayName }} · " + when {
@@ -241,7 +242,7 @@ internal fun ChatPanel(state: ClaudeChatUiState, controller: ClaudeChatControlle
             if (view.items.isEmpty()) {
                 item {
                     Text(if (state.chat?.continued == true) "This continues the folder's last conversation. Type what's next."
-                    else "A new conversation. Type what you need.", modifier = Modifier.testTag("chat-empty"))
+                    else ClaudeAssistant.emptyHint(state.folder) ?: "A new conversation. Type what you need.", modifier = Modifier.testTag("chat-empty"))
                 }
             }
             items(view.items, key = { it.key }) { item ->

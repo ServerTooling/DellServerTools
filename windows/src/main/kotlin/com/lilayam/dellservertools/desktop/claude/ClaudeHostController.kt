@@ -75,6 +75,9 @@ class ClaudeHostController(
     /** The "Needs you" panel: live sessions waiting for an answer (agents with `session_state`). */
     val live = LiveSessionsWatch(scope) { client }
 
+    /** The Home assistant's connections view. */
+    val connections = com.lilayam.dellservertools.core.claude.AssistantConnections(scope) { client }
+
     fun open(client: ClaudeHostClient) {
         this.client = client
         _state.value = ClaudeHostUiState(loading = true)

@@ -20,6 +20,7 @@ import com.lilayam.dellservertools.core.claude.ChatTarget
 import com.lilayam.dellservertools.core.claude.ChatUploader
 import com.lilayam.dellservertools.core.claude.ClaudeSession
 import com.lilayam.dellservertools.core.claude.ClaudeApiException
+import com.lilayam.dellservertools.core.claude.ClaudeAssistant
 import com.lilayam.dellservertools.core.claude.ClaudeChatInfo
 import com.lilayam.dellservertools.core.claude.ClaudeHostClient
 import com.lilayam.dellservertools.core.claude.PermissionMode
@@ -158,18 +159,19 @@ class ClaudeChatViewModel(app: Application) : AndroidViewModel(app) {
                 runCatching {
                     val info = client.info()
                     _state.update {
-                        it.copy(canPickMode = info.hasPermissionMode, hasSessions = info.hasSessions,
-                            canMoveToRemoteControl = info.hasMoveToRemoteControl, canRename = info.hasRenameSession,
+                        it.copy(canPickMode = info.hasPermissionMode && !ClaudeAssistant.isOneOff(folder),
+                            hasSessions = info.hasSessions && !ClaudeAssistant.isOneOff(folder),
+                            canMoveToRemoteControl = info.hasMoveToRemoteControl && !ClaudeAssistant.isReserved(folder), canRename = info.hasRenameSession,
                             canReact = info.hasReactions)
                     }
                     step(0, "Agent reached over Tailscale")
-                    addStep("Starting Claude in ~/repos/$folder")
+                    addStep("Starting Claude in ${ClaudeAssistant.place(folder)}")
                     client.startChat(folder, target)
                 }
             }
             if (client !== this@ClaudeChatViewModel.client) return@launch
             result.onSuccess { chat ->
-                step(1, "Claude is up in ~/repos/$folder")
+                step(1, "Claude is up in ${ClaudeAssistant.place(folder)}")
                 attach(client, chat)
                 if (speak || _state.value.speaking) startSpeaking()
             }.onFailure { e ->
@@ -213,7 +215,7 @@ class ClaudeChatViewModel(app: Application) : AndroidViewModel(app) {
     /** "+": asks first when this chat has messages (it stays saved, reachable from the sessions list). */
     fun newChat() {
         val hasMessages = _state.value.sync.events.any { it is ChatEvent.User } || _state.value.sync.outgoing.isNotEmpty()
-        if (hasMessages) _state.update { it.copy(confirmNew = true) } else startNewChat()
+        if (hasMessages && !ClaudeAssistant.isOneOff(_state.value.folder)) _state.update { it.copy(confirmNew = true) } else startNewChat()
     }
 
     fun cancelNewChat() = _state.update { it.copy(confirmNew = false) }
