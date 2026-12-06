@@ -43,6 +43,7 @@ import claude_env  # noqa: E402
 import devices  # noqa: E402
 import memory  # noqa: E402
 import runs  # noqa: E402
+import search  # noqa: E402
 import session_watch  # noqa: E402
 import stats  # noqa: E402
 import usage  # noqa: E402
@@ -222,7 +223,8 @@ def agent_info(user=None):
     return {"agentVersion": agent_update.installed_version(), "apiVersion": API_VERSION,
             "hostname": socket.gethostname(), "defaults": claude_defaults(), "user": user,
             "features": ["chat", "permission_mode", "sessions", "move_to_remote_control", "rename_session",
-                         "reactions", "auto_compact", "memory", "session_state", "assistant", "quick_question", "runs"],
+                         "reactions", "auto_compact", "memory", "session_state", "assistant", "quick_question", "runs",
+                         "search"],
             "capabilities": chat_runner.capabilities(),
             # An API key in the agent's environment: Claude children never see it (claude_env.py), but the app warns.
             "apiKeyPresent": claude_env.api_key_present()}
@@ -491,6 +493,16 @@ def sessions_list(q):
     return 200, {"sessions": chat.list_sessions(name, fs[name], archived, rc_sid)}
 
 
+def search_all(q):
+    """GET search: transcripts of the listed folders and the memory notes (search.py). Only a listed folder's own
+    transcript directory is read."""
+    try:
+        projects = {name: chat.project_dir(path) for name, path in folders().items()}
+        return 200, search.run((q.get("q") or [None])[0], projects, chat.conversation_title)
+    except search.SearchError as e:
+        return e.status, {"error": str(e), "code": e.code}
+
+
 def sessions_state():
     """GET sessions/state: which live Claude Code sessions on this PC need you (session_watch.py). Paths stay
     here: each entry names the listed folder its working directory is in (or is), else null."""
@@ -696,12 +708,17 @@ class Agent(ThreadingHTTPServer):
         self.app_versions = {}  # paired device -> the app version it last sent
 
 
+def redact_query(line):
+    """A log line without what was searched for: queries are the user's own text and are never logged."""
+    return re.sub(r"(/api/v1/search)\?\S*", r"\1?…", line)
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "claude-rc-agent"
 
     def log_message(self, fmt, *args):
         # The request line and the caller's login only: never headers (signatures) or bodies (secrets).
-        sys.stderr.write("%s %s\n" % (self.headers.get("Tailscale-User-Login", "-"), fmt % args))
+        sys.stderr.write("%s %s\n" % (self.headers.get("Tailscale-User-Login", "-"), redact_query(fmt % args)))
 
     def handle_one_request(self):
         # The phone drops long polls and downloads whenever it likes (network change, app paused): writing the
@@ -781,6 +798,8 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if url.path == "/api/v1/sessions":
                 return self._json(*sessions_list(q))
+            if url.path == "/api/v1/search":
+                return self._json(*search_all(q))
             if url.path == "/api/v1/sessions/state":
                 return self._json(*sessions_state())
             if url.path == "/api/v1/assistant":

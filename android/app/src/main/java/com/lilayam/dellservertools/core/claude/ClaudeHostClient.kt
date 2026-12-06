@@ -112,6 +112,9 @@ data class ClaudeHostInfo(
 
     /** Specs to approve and the builds started from them (`runs`). */
     val hasRuns: Boolean get() = "runs" in features
+
+    /** `GET search`: literal text search over conversations and memory notes (feature `search`). */
+    val hasSearch: Boolean get() = "search" in features
 }
 
 data class ClaudeFolders(val folders: List<ClaudeFolder>, val defaults: ClaudeDefaults, val user: String?)
@@ -250,6 +253,10 @@ class ClaudeHostClient(
 
     private fun runAction(id: String, action: String, body: JSONObject): ClaudeRun =
         ClaudeBuildsJson.run(JSONObject(request("POST", "/api/v1/runs/${enc(id)}/$action", body)).getJSONObject("run"))
+
+    /** Searches conversations and notes for [q] (feature `search`); [q] goes through [SearchRules.clean] first. */
+    fun search(q: String): SearchResults =
+        ClaudeSearchJson.results(JSONObject(request("GET", "/api/v1/search?q=${enc(q)}")))
 
     // ------------------------------------------------------------------ in-app chats (API.md, agent 1.2.0+)
 

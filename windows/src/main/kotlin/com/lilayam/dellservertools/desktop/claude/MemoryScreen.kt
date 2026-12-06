@@ -59,12 +59,14 @@ private fun updatedText(epoch: Long): String =
 
 /** The assistant's memory on a Linux PC: search, view, edit, add and delete (the Android MemoryScreen). */
 @Composable
-fun MemoryScreen(services: Services, profile: ServerProfile, onBack: () -> Unit) {
+fun MemoryScreen(services: Services, profile: ServerProfile, onBack: () -> Unit, openNote: String? = null) {
     val scope = rememberControllerScope()
     val controller = remember(profile.id) { MemoryController(scope) }
     val client = remember(profile) { ClaudeAccess.client(services, profile) }
     DisposableEffect(controller, client) {
         client?.let(controller::open)
+        // Coming from a search hit: show that note first (back leads to the list).
+        if (client != null && openNote != null) controller.show(openNote)
         onDispose { }
     }
     if (client == null) {

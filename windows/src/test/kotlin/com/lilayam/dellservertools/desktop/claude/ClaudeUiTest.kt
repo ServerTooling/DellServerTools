@@ -3,6 +3,7 @@ package com.lilayam.dellservertools.desktop.claude
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
@@ -106,6 +107,24 @@ class ClaudeUiTest {
             onNodeWithTag("sessions-close").performClick()
             onNodeWithTag("back").performClick()
             shows("claude-folders")
+        }
+    }
+
+    /** The "Summarized to stay fast" line when the PC compacted a long chat (Android's chat-compacted), with its token counts. */
+    @Test
+    fun `a chat the PC summarized shows the Summarized to stay fast line`() = runComposeUiTest {
+        FakeClaudeHost().use { agent ->
+            agent.hasChat = true
+            agent.hasSessions = true
+            val s = Services.open(Files.createTempDirectory("dst-ui").toFile())
+            pairThroughUi(s, agent)
+            scrollTo("chat-myproject")
+            onNodeWithTag("chat-myproject").performClick()
+            shows("chat-input")
+            onNodeWithTag("chat-input").performTextInput("compact now")
+            onNodeWithTag("chat-send").performClick()
+            shows("chat-compacted")
+            onNodeWithTag("chat-compacted").assertTextContains("Summarized to stay fast (182k \u2192 22k)")
         }
     }
 }

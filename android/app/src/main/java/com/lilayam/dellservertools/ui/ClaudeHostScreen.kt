@@ -201,6 +201,10 @@ fun ClaudeHostScreen(profile: ServerProfile, vms: AppViewModels) {
                     item(key = "deck/usage-label") { SectionLabel("Claude use") }
                     item(key = "deck/usage-${profile.id}") { UsageCard(u) }
                 }
+                if (state.info?.hasSearch == true) {
+                    item(key = "deck/search-label") { SectionLabel("Search") }
+                    item(key = "deck/search-${profile.id}") { SearchCard(onOpen = { vms.servers.navigate(Screen.Search(profile.id)) }) }
+                }
                 if (state.info?.hasMemory == true) {
                     item(key = "deck/memory-label") { SectionLabel("Memory") }
                     item(key = "deck/memory-${profile.id}") { MemoryCard(count = null, onOpen = { vms.servers.navigate(Screen.Memory(profile.id)) }, onRemember = { remembering = true }) }

@@ -69,6 +69,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.material.icons.filled.FileOpen
+import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.text.style.TextOverflow
 import com.lilayam.dellservertools.ui.theme.ActionTile
@@ -96,6 +97,9 @@ fun HomeScreen(profiles: List<ServerProfile>, vm: ServersViewModel, update: Upda
 
     Column(Modifier.fillMaxSize()) {
         ScreenHeader(title = "Dell Server Tools", eyebrow = "Homelab") {
+            IconButton(onClick = { vm.navigate(Screen.Reminders) }, modifier = Modifier.testTag("open-reminders")) {
+                Icon(Icons.Filled.Notifications, "Reminders")
+            }
             IconButton(onClick = { showHelp = true }) { Icon(Icons.AutoMirrored.Filled.HelpOutline, "Help") }
         }
         LazyColumn(

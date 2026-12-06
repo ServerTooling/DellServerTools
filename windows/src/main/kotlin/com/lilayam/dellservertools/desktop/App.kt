@@ -28,7 +28,9 @@ sealed interface Screen {
     /** Add (null) or edit a Linux PC running the claude-rc agent, pairing it. */
     data class LinuxPcEdit(val profileId: String?) : Screen
     data class ClaudeHost(val profileId: String) : Screen
-    data class Memory(val profileId: String) : Screen
+    data class Memory(val profileId: String, val open: String? = null) : Screen
+    data class Search(val profileId: String) : Screen
+    data object Reminders : Screen
     data class Builds(val profileId: String, val runId: String? = null) : Screen
     data class ClaudeChat(val profileId: String, val folder: String, val target: com.lilayam.dellservertools.core.claude.ChatTarget) : Screen
 }
@@ -69,6 +71,7 @@ fun App(
                         }
                     },
                     onAddLinuxPc = { screen = Screen.LinuxPcEdit(null) },
+                    onReminders = { screen = Screen.Reminders },
                     onPreview = { screen = Screen.IdracPreview(it) },
                     onImport = { screen = Screen.Edit(it.profile.id.takeIf { _ -> it.existing }, it.profile.takeIf { _ -> !it.existing }, it.message) },
                     updates = updates,
@@ -91,13 +94,20 @@ fun App(
                         windowShown = windowShown,
                         onMemory = { screen = Screen.Memory(p.id) },
                         onBuilds = { run -> screen = Screen.Builds(p.id, run) },
+                        onSearch = { screen = Screen.Search(p.id) },
                         onChat = { folder, target -> screen = Screen.ClaudeChat(p.id, folder, target) })
                 } ?: back()
                 is Screen.Builds -> services.profile(s.profileId)?.let { p ->
                     com.lilayam.dellservertools.desktop.claude.BuildsScreen(services, p, s.runId, onBack = { screen = Screen.ClaudeHost(p.id) })
                 } ?: back()
                 is Screen.Memory -> services.profile(s.profileId)?.let { p ->
-                    com.lilayam.dellservertools.desktop.claude.MemoryScreen(services, p, onBack = { screen = Screen.ClaudeHost(p.id) })
+                    com.lilayam.dellservertools.desktop.claude.MemoryScreen(services, p, onBack = { screen = Screen.ClaudeHost(p.id) }, openNote = s.open)
+                } ?: back()
+                Screen.Reminders -> com.lilayam.dellservertools.desktop.reminders.RemindersScreen(services.reminders, onBack = back)
+                is Screen.Search -> services.profile(s.profileId)?.let { p ->
+                    com.lilayam.dellservertools.desktop.claude.SearchScreen(services, p, onBack = { screen = Screen.ClaudeHost(p.id) },
+                        onOpenChat = { folder, session -> screen = Screen.ClaudeChat(p.id, folder, com.lilayam.dellservertools.core.claude.ChatTarget.Session(session)) },
+                        onOpenNote = { name -> screen = Screen.Memory(p.id, name) })
                 } ?: back()
                 is Screen.ClaudeChat -> services.profile(s.profileId)?.let { p ->
                     ClaudeChatScreen(services, p, s.folder, s.target, onBack = { screen = Screen.ClaudeHost(p.id) },

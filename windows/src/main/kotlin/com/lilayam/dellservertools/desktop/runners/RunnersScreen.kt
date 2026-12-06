@@ -35,6 +35,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
@@ -67,6 +68,9 @@ fun RunnersScreen(services: Services, profile: ServerProfile, onBack: () -> Unit
     SecretGate(services, profile, onBack) { secret ->
         val scope = rememberControllerScope()
         val controller = remember(profile.id) { RunnersController(scope, services.trust, openUrl) }
+        val status = controller.state.collectAsState().value.status
+        // pve-runners answered: the failure alerts may watch this host from now on.
+        LaunchedEffect(profile.id, status != null) { if (status != null) services.runnerWatch.startWatching(profile.id) }
         DisposableEffect(controller) {
             controller.connect(profile, secret)
             controller.startAutoRefresh()

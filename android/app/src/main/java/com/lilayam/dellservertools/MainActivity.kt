@@ -52,6 +52,11 @@ class MainActivity : ComponentActivity() {
             if (p != null && servers.state.value.screen != com.lilayam.dellservertools.ui.Screen.ClaudeHost(id)) servers.open(p)
             return
         }
+        // A reminder notification: the reminders list.
+        if (intent?.getBooleanExtra(com.lilayam.dellservertools.reminders.ReminderNotifier.EXTRA_OPEN, false) == true) {
+            if (servers.state.value.screen != com.lilayam.dellservertools.ui.Screen.Reminders) servers.navigate(com.lilayam.dellservertools.ui.Screen.Reminders)
+            return
+        }
         when (intent?.action) {
             Intent.ACTION_VIEW -> intent.data?.let(servers::importJnlp)
             Intent.ACTION_SEND -> {

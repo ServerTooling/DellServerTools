@@ -52,6 +52,7 @@ fun ProfilesScreen(
     updates: com.lilayam.dellservertools.desktop.update.UpdateController? = null,
     onExit: () -> Unit = {},
     onAddLinuxPc: (() -> Unit)? = null,
+    onReminders: (() -> Unit)? = null,
 ) {
     val profiles by services.profiles.collectAsState()
     var importError by remember { mutableStateOf<String?>(null) }
@@ -61,6 +62,7 @@ fun ProfilesScreen(
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Text("Servers", style = MaterialTheme.typography.headlineSmall)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                onReminders?.let { OutlinedButton(onClick = it, modifier = Modifier.testTag("open-reminders")) { Text("Reminders") } }
                 onAddLinuxPc?.let { OutlinedButton(onClick = it, modifier = Modifier.testTag("addLinuxPc")) { Text("Add Linux PC (Claude)") } }
                 OutlinedButton(
                     onClick = {

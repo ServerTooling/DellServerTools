@@ -627,6 +627,29 @@ The same body replaces an existing memory wholesale: **200** `{"memory": …}`, 
 
 **200** `{"ok": true}`, **404** `unknown_memory`. The query is part of the signed path.
 
+## Search (feature `search`)
+
+### `GET /api/v1/search?q=<text>`
+
+Additive, no `API_VERSION` bump. Signed like every `GET` (the query is part of the signed path). Finds `q`
+(2 to 100 characters after whitespace is collapsed; otherwise **400** `bad_request`) as literal, case-insensitive
+text, never a pattern, in the prose of Claude conversation transcripts of the listed folders and in memory notes:
+
+```json
+{"chats": [{"folder": "myproject", "session": "<id>", "title": "...", "updated": 1700000000,
+            "snippets": ["...up to 3 short excerpts..."]}],
+ "notes": [{"name": "tea-preference", "description": "...", "type": "user", "updated": 1700000000,
+            "snippet": "..."}],
+ "partial": false, "reason": null, "scannedFiles": 12}
+```
+
+Chats are newest first (at most 30), notes by name (at most 30). Snippets are one line, at most about 160
+characters. The scan is bounded (400 transcripts newest first, 64 MiB, 4 s, 30 hits per source); when a bound
+stopped it, `partial` is true and `reason` is `files`, `bytes`, `time` or `results`. Symlinks are never followed
+and nothing outside the listed folders' transcript directories and the memory folder is read. The agent does not
+log the query. A chat result opens with `folder` + `session`; a note with `name`. Clients show search only when
+`features` holds `search`.
+
 ## No web page
 
 The agent serves no HTML and has no unsigned endpoints: anything outside `/api/v1/` is **404**

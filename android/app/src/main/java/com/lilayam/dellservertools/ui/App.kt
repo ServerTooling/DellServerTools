@@ -118,7 +118,9 @@ fun DellServerToolsApp(vms: AppViewModels, onExit: () -> Unit) {
                     is Screen.Tasks -> WithProfile(vms, screen.profileId) { TasksScreen(it, vms) }
                     is Screen.Runners -> WithProfile(vms, screen.profileId) { RunnersScreen(it, vms) }
                     is Screen.ClaudeHost -> WithProfile(vms, screen.profileId) { ClaudeHostScreen(it, vms) }
-                    is Screen.Memory -> WithProfile(vms, screen.profileId) { MemoryScreen(it, vms) }
+                    is Screen.Memory -> WithProfile(vms, screen.profileId) { MemoryScreen(it, vms, screen.open) }
+                    Screen.Reminders -> RemindersScreen(vms)
+                    is Screen.Search -> WithProfile(vms, screen.profileId) { SearchScreen(it, vms) }
                     is Screen.Builds -> WithProfile(vms, screen.profileId) { BuildsScreen(it, screen.runId, vms) }
                     is Screen.MemoryShare -> MemoryShareScreen(screen, vms)
                     is Screen.ClaudeChat -> WithProfile(vms, screen.profileId) { ClaudeChatScreen(it, screen, vms) }
