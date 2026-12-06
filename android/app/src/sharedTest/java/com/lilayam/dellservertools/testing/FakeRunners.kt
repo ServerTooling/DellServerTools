@@ -31,6 +31,17 @@ class FakeRunners(private val accepts: (String) -> Boolean) {
     @Volatile
     var lastTarget: Pair<String, String>? = null
 
+    /** What `/status` reports as the cleanup plan (`<id> (<reason>)`) and as warnings. */
+    @Volatile
+    var statusPending: List<String> = emptyList()
+
+    @Volatile
+    var statusWarnings: List<String> = listOf("runner network has no isolation")
+
+    /** When set, `/status` answers with this HTTP code (and an error message) instead, like a service that is failing. */
+    @Volatile
+    var statusFailure: Int? = null
+
     private val values = linkedMapOf(
         "proxmox.max_runners" to "4",
         "autoscale.enabled" to "true",
@@ -62,6 +73,7 @@ class FakeRunners(private val accepts: (String) -> Boolean) {
         }
         val path = request.path.orEmpty().removePrefix("/api/v1")
         return when {
+            path == "/status" && statusFailure != null -> error(statusFailure!!, "cannot reach Proxmox")
             path == "/status" -> json(status())
             path == "/settings" && request.method == "GET" -> json(settings())
             path == "/settings" && request.method == "PUT" -> save(JSONObject(request.body.clone().readUtf8()))
@@ -77,8 +89,8 @@ class FakeRunners(private val accepts: (String) -> Boolean) {
         .put("version", "build-30").put("host", "pve1").put("max", values["proxmox.max_runners"]!!.toInt())
         .put("runners", JSONArray().put(JSONObject().put("id", 9000).put("name", "gh-pve1-default-9000").put("status", "running")
             .put("pool", "default").put("owner", "example-org").put("age", "3m")))
-        .put("pending", JSONArray()).put("storage", "local-zfs")
-        .put("warnings", JSONArray().put("runner network has no isolation"))
+        .put("pending", JSONArray(statusPending)).put("storage", "local-zfs")
+        .put("warnings", JSONArray(statusWarnings))
         .toString()
 
     private fun field(name: String, label: String, kind: String, options: List<String>? = null) = JSONObject()
