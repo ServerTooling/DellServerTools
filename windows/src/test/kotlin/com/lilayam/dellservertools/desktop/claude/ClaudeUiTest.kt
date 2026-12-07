@@ -56,7 +56,9 @@ class ClaudeUiTest {
             assertEquals(1, agent.devices.size)
 
             shows("host-health")
-            onNodeWithTag("claude-defaults").assertIsDisplayed()
+            // The Home and Builds cards sit above the header now, so it may be scrolled out; the defaults also come later.
+            scrollTo("claude-defaults")
+            shows("claude-defaults")
             scrollTo("start-myproject")
             onNodeWithTag("start-myproject").performClick()
             pollUntil("the start") { agent.actions.contains("myproject start") }

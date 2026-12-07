@@ -294,6 +294,11 @@ class RunsTest(unittest.TestCase):
         self.assertFalse((chat.CHATS / stray["id"]).exists(), "a chat no build owns is ended")
         again.answer(run_id, {"id": ask["id"], "allow": True})
         self.assertEqual("done", self.over(run_id)["status"])
+        # A real agent has one Runs; this second one's follower would check the next build without its lock.
+        end = time.time() + 10
+        while again.watching and time.time() < end:
+            time.sleep(0.05)
+        self.assertFalse(again.watching)
 
         run_id = self.build("hang")
         self.until(run_id, lambda r: r["done"] == 1)
