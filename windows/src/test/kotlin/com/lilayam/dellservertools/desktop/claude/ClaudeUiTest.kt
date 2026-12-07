@@ -5,7 +5,9 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
@@ -90,6 +92,8 @@ class ClaudeUiTest {
             pairThroughUi(s, agent)
             scrollTo("chat-myproject")
             onNodeWithTag("chat-myproject").performClick()
+            shows("start-chat-dialog")  // no session yet and Remote Control off: it asks
+            onNodeWithTag("start-new").performClick()
             shows("chat-input")
             onNodeWithTag("chat-mode").assertDoesNotExist()
             onNodeWithTag("chat-input").performTextInput("hello from windows")
@@ -122,11 +126,61 @@ class ClaudeUiTest {
             pairThroughUi(s, agent)
             scrollTo("chat-myproject")
             onNodeWithTag("chat-myproject").performClick()
+            shows("start-chat-dialog")  // no session yet and Remote Control off: it asks
+            onNodeWithTag("start-new").performClick()
             shows("chat-input")
             onNodeWithTag("chat-input").performTextInput("compact now")
             onNodeWithTag("chat-send").performClick()
             shows("chat-compacted")
             onNodeWithTag("chat-compacted").assertTextContains("Summarized to stay fast (182k \u2192 22k)")
+        }
+    }
+
+    /** Starts a chat through the agent and archives its conversation: the folder's only session is archived. */
+    private fun archivedOnlySession(agent: FakeClaudeHost): String {
+        agent.hasChat = true
+        agent.hasSessions = true
+        val id = agent.chat.start("myproject", true).getString("id")
+        val old = agent.chat.sessionOf(id)
+        agent.chat.archive("myproject", old, true)
+        return old
+    }
+
+    @Test
+    fun `chat asks when every session is archived, and New session leaves them archived`() = runComposeUiTest {
+        FakeClaudeHost().use { agent ->
+            val old = archivedOnlySession(agent)
+            val s = Services.open(Files.createTempDirectory("dst-ui").toFile())
+            pairThroughUi(s, agent)
+            scrollTo("chat-myproject")
+            onNodeWithTag("chat-myproject").performClick()
+            shows("start-chat-dialog")
+            onNodeWithTag("start-take-over").assertDoesNotExist()
+            onNodeWithTag("start-new").performClick()
+            shows("chat-input")
+            assertEquals(2, agent.chat.ids().size)
+            assertEquals(setOf(old), agent.chat.archivedIds())
+        }
+    }
+
+    @Test
+    fun `Choose from Sessions opens the list and Cancel opens nothing`() = runComposeUiTest {
+        FakeClaudeHost().use { agent ->
+            archivedOnlySession(agent)
+            val s = Services.open(Files.createTempDirectory("dst-ui").toFile())
+            pairThroughUi(s, agent)
+            val starts = agent.starts.size
+            scrollTo("chat-myproject")
+            onNodeWithTag("chat-myproject").performClick()
+            shows("start-chat-dialog")
+            onNodeWithTag("start-sessions").performClick()
+            shows("sessions-sheet")
+            onNodeWithTag("sessions-close").performClick()
+            onNodeWithTag("chat-myproject").performClick()
+            shows("start-chat-dialog")
+            onNodeWithText("Cancel").performClick()
+            pollUntil("the dialog closing") { onAllNodesWithTag("start-chat-dialog").fetchSemanticsNodes().isEmpty() }
+            assertEquals(starts, agent.starts.size)
         }
     }
 }

@@ -738,6 +738,46 @@ class ChatTest(unittest.TestCase):
         self.assertEqual(200, code, body)
         self.assertIn(sid, [s["session"] for s in self.sessions()])
 
+    def clean_folder(self):
+        for d, m in chat.all_chats():
+            chat.delete_chat(m["id"])
+        proj = chat.project_dir(ROOT / "myproject")
+        proj.mkdir(parents=True, exist_ok=True)
+        for f in proj.glob("*.jsonl"):
+            f.unlink()
+
+    def archive(self, sid):
+        code, body = self.post("/api/v1/sessions/archive", {"folder": "myproject", "session": sid, "archived": True})
+        self.assertEqual(200, code, body)
+
+    def test_all_archived_starts_a_new_session_and_leaves_them_archived(self):
+        self.clean_folder()
+        sid = self.conversation([{"type": "user", "message": {"role": "user", "content": "old"}}])
+        self.archive(sid)
+        cid = self.start()
+        self.assertNotEqual(sid, chat.read_meta(chat.chat_dir(cid))["sessionId"])
+        self.assertFalse(chat.read_meta(chat.chat_dir(cid))["continued"])
+        self.assertEqual([sid], [s["session"] for s in self.sessions(archived=True)])
+        self.assertIn(sid, chat.archived_sessions())
+
+    def test_newest_archived_continues_the_older_open_conversation(self):
+        self.clean_folder()
+        older = self.conversation([{"type": "user", "message": {"role": "user", "content": "a"}}], age=100)
+        newer = self.conversation([{"type": "user", "message": {"role": "user", "content": "b"}}])
+        self.archive(newer)
+        cid = self.start()
+        self.assertEqual(older, chat.read_meta(chat.chat_dir(cid))["sessionId"])
+        self.assertIn(newer, chat.archived_sessions())
+
+    def test_take_over_still_continues_an_archived_newest_conversation(self):
+        self.clean_folder()
+        sid = self.conversation([{"type": "user", "message": {"role": "user", "content": "rc"}}])
+        self.archive(sid)
+        self.in_app()
+        code, body = self.post("/api/v1/chat/start", {"folder": "myproject", "takeOver": True})
+        self.assertEqual(200, code, body)
+        self.assertEqual(sid, chat.read_meta(chat.chat_dir(body["chat"]["id"]))["sessionId"])
+
     def test_remote_controls_conversation_needs_take_over(self):
         sid = self.conversation([{"type": "user", "message": {"role": "user", "content": "rc work"}}])
         self.in_app()

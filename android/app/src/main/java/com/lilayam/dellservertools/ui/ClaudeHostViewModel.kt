@@ -83,6 +83,7 @@ class ClaudeHostViewModel : ViewModel() {
             this.client = client
             // The kept list is from the last visit: read it again so the deck shows (and marks seen) what is now.
             live.refresh(_state.value.info)
+            refreshChats()
             return
         }
         this.client = client
@@ -98,15 +99,16 @@ class ClaudeHostViewModel : ViewModel() {
                 runCatching {
                     val info = c.info()
                     // Best effort: the cards still show without the chats (only "open the last session" needs them).
-                    val chats = if (info.hasSessions) runCatching { c.chats() }.getOrDefault(emptyList()) else emptyList()
-                    Triple(info, c.folders(), chats.groupBy { it.folder })
+                    // A failed read is null, not empty: an empty list would make Chat ask "start a session?" wrongly.
+                    val chats = if (info.hasSessions) runCatching { c.chats() }.getOrNull() else emptyList()
+                    Triple(info, c.folders(), chats?.groupBy { it.folder })
                 }
             }
             if (c !== client) return@launch
             result.onSuccess { (info, folders, chats) ->
                 _state.update {
                     it.copy(loading = false, error = null, needsPairing = false, info = info, folders = folders.folders,
-                        defaults = folders.defaults, chats = chats)
+                        defaults = folders.defaults, chats = chats ?: it.chats)
                 }
                 live.refresh(info)
             }.onFailure { e -> fail(e) }
@@ -151,6 +153,18 @@ class ClaudeHostViewModel : ViewModel() {
         }
         refreshStats()
         refreshUsage()
+        refreshChats()
+    }
+
+    /** Re-reads the in-app chats (a chat opened or archived elsewhere); a failed read keeps the list shown. */
+    private fun refreshChats() {
+        val c = client ?: return
+        if (_state.value.info?.hasSessions != true) return
+        viewModelScope.launch {
+            val chats = withContext(Dispatchers.IO) { runCatching { c.chats() }.getOrNull() } ?: return@launch
+            if (c !== client) return@launch
+            _state.update { it.copy(chats = chats.groupBy { ch -> ch.folder }) }
+        }
     }
 
     fun start(folder: String) = act(folder) { it.start(folder) }

@@ -131,8 +131,9 @@ def project_dir(path):
     return Path.home() / ".claude" / "projects" / re.sub(r"[^A-Za-z0-9]", "-", str(Path(path).resolve()))
 
 
-def latest_conversation(path):
-    """The id of the newest Claude conversation in a folder (what `claude --continue` would pick), or None."""
+def latest_conversation(path, skip=()):
+    """The id of the newest Claude conversation in a folder (what `claude --continue` would pick), or None.
+    `skip`: conversation ids to pass over (archived ones: continuing the folder must not reopen them)."""
     d = project_dir(path)
     try:
         files = [f for f in d.glob("*.jsonl") if f.is_file()]
@@ -141,9 +142,11 @@ def latest_conversation(path):
     files.sort(key=lambda f: f.stat().st_mtime, reverse=True)
     for f in files:
         try:
-            return str(uuid.UUID(f.stem))
+            sid = str(uuid.UUID(f.stem))
         except ValueError:
             continue
+        if sid not in skip:
+            return sid
     return None
 
 
@@ -175,7 +178,7 @@ def create_chat(folder, path, continue_last=True, session=None):
     chat_id = secrets.token_hex(8)
     d = CHATS / chat_id
     d.mkdir(mode=0o700)
-    prev = session or (latest_conversation(path) if continue_last else None)
+    prev = session or (latest_conversation(path, archived_sessions()) if continue_last else None)
     meta = {"id": chat_id, "folder": folder, "path": str(path), "sessionId": prev or str(uuid.uuid4()),
             "started": bool(prev), "continued": bool(prev), "title": "", "created": int(time.time())}
     _write_json(d / "meta.json", meta)
