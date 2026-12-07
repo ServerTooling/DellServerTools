@@ -175,6 +175,8 @@ class ChatTest(unittest.TestCase):
         text = sent["message"]["content"][0]["text"]
         self.assertTrue(text.startswith("[Voice mode"))
         self.assertTrue(text.endswith("\n\nHi, hello, can you hear me?"))
+        self.assertIn("warm, polite and natural", text)
+        self.assertIn("one or two short sentences", text)
 
     def test_every_chat_is_told_to_stay_available_and_hand_work_to_background_agents(self):
         cid = self.start()
@@ -185,6 +187,9 @@ class ChatTest(unittest.TestCase):
         self.assertIn("Stay available to talk", prompt)
         self.assertIn("run_in_background", prompt)
         self.assertIn("at most 5 background agents at once", prompt)
+        # A finished helper is reported by the earlier request and its result; the app adds the "by the way".
+        self.assertIn("which earlier request it was about", prompt)
+        self.assertIn("without opening with \"by the way\"", prompt)
         self.assertIn("queue", prompt)
 
     def test_a_background_task_wakes_claude_and_its_turn_is_marked_woke(self):

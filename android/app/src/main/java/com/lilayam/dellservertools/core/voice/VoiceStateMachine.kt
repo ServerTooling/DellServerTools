@@ -25,6 +25,14 @@ data class VoiceState(
     val awaiting: Int = 0,
     /** A reply that came while the user was talking: said once they finish, never over them. */
     val queuedReply: String? = null,
+    /**
+     * News from a turn Claude started itself (a helper finished), oldest first, waiting its turn: the answer to the
+     * user's own message always comes first, and the user is never talked over. Kept apart from [queuedReply] so a
+     * reply never replaces news (nor news a reply).
+     */
+    val news: List<String> = emptyList(),
+    /** The news items being said right now (empty when what is said is anything else). */
+    val sayingNews: List<String> = emptyList(),
     /** A permission question that came while the user was talking: asked once they finish. */
     val queuedQuestion: VoiceQuestion? = null,
     /**
@@ -125,11 +133,28 @@ sealed interface VoiceInput {
     /** Claude has been working a while with nothing said: time for a "still working" line. */
     data object StillWorking : VoiceInput
 
+    /**
+     * News has waited a long time (the driver's timer) while a reply is still awaited: said now unless the user is
+     * talking or a question is open, so a very slow reply doesn't hold it back for ever.
+     */
+    data object NewsOverdue : VoiceInput
+
     /** Tap anywhere, or the steering-wheel / headset play-pause button: cut Claude's voice short. */
     data object CutIn : VoiceInput
     data object StopWork : VoiceInput
     data object Yes : VoiceInput
     data object No : VoiceInput
+}
+
+/**
+ * Keeps the optional name ("What should Claude call you?") safe to speak: trimmed, one line, no control characters,
+ * capped. Empty means no name.
+ */
+object VoiceName {
+    const val MAX_LENGTH = 30
+
+    fun clean(raw: String): String =
+        raw.filter { !it.isISOControl() || it.isWhitespace() }.trim().replace(Regex("\\s+"), " ").take(MAX_LENGTH).trim()
 }
 
 /**
@@ -140,7 +165,11 @@ sealed interface VoiceInput {
  * Only the user's hand interrupts Claude's voice: the mic (pressed or tapped), a tap anywhere, or the play/pause
  * button. The user is never cut off: a reply or question that arrives while they talk waits until they finish.
  */
-class VoiceStateMachine(initial: VoiceState = VoiceState()) {
+class VoiceStateMachine(
+    initial: VoiceState = VoiceState(),
+    /** What Claude should call the user (see [VoiceName]); read each time news is said, so a change counts at once. */
+    private val callName: () -> String = { "" },
+) {
     var state: VoiceState = initial
         private set
 
@@ -274,11 +303,19 @@ class VoiceStateMachine(initial: VoiceState = VoiceState()) {
                 say(fx, input.spoken)
             }
             VoiceInput.EarlyReplyRetracted -> state = s.copy(earlySaid = false)
-            is VoiceInput.Unprompted -> if (input.spoken.isNotBlank() && s.phase != VoicePhase.SPEAKING) {
-                say(fx, input.spoken)
-            } else if (input.spoken.isNotBlank()) {
-                // After the reply being said; never cuts it off.
-                state = s.copy(queuedReply = listOfNotNull(s.queuedReply, input.spoken).joinToString(" "))
+            is VoiceInput.Unprompted -> if (input.spoken.isNotBlank()) {
+                // Said at once only into silence: nothing awaited, nobody talking, nothing else said or waiting. Else it
+                // waits (the answer to the user's own message comes first) and is said after what is ahead of it.
+                val busy = s.awaiting > 0 || s.userTalking || s.phase == VoicePhase.NEEDS_OK ||
+                    s.phase == VoicePhase.SPEAKING || s.queuedReply != null || s.queuedQuestion != null
+                state = s.copy(news = s.news + input.spoken.trim())
+                if (!busy) deliverNews(fx, also = false)
+            }
+            // A reply taking very long: the news goes first now (only into a quiet moment, not over the user).
+            VoiceInput.NewsOverdue -> if (s.news.isNotEmpty() && s.phase == VoicePhase.THINKING && s.question == null &&
+                s.queuedReply == null && s.queuedQuestion == null
+            ) {
+                deliverNews(fx, also = false)
             }
             is VoiceInput.TurnEnded -> if (s.awaiting > 0) {
                 state = s.copy(awaiting = s.awaiting - 1, earlySaid = false)
@@ -316,7 +353,9 @@ class VoiceStateMachine(initial: VoiceState = VoiceState()) {
             VoiceInput.CutIn -> when (s.phase) {
                 VoicePhase.SPEAKING -> {
                     fx += VoiceEffect.StopSpeaking
-                    if (s.mic == MicMode.OPEN) listen(fx) else afterSpeech(fx, listenAnyway = false)
+                    // The user's hand cut the news short: what still waits is not forced on them straight away.
+                    if (s.mic == MicMode.OPEN) listen(fx)
+                    else afterSpeech(fx, listenAnyway = false, news = s.sayingNews.isEmpty())
                 }
                 // Cutting the question short: listen for the answer at once.
                 VoicePhase.NEEDS_OK -> {
@@ -340,8 +379,11 @@ class VoiceStateMachine(initial: VoiceState = VoiceState()) {
                     fx += VoiceEffect.CancelListening
                 }
                 fx += VoiceEffect.InterruptClaude
+                // News is kept: the helpers it comes from keep running when Claude's turn is stopped. Nothing is awaited
+                // now, so it is said straight away (else it would sit until the next message).
                 state = s.copy(phase = VoicePhase.IDLE, question = null, activity = "", heard = "", awaiting = 0,
-                    queuedReply = null, queuedQuestion = null, earlySaid = false, listeningAlong = false)
+                    queuedReply = null, queuedQuestion = null, earlySaid = false, listeningAlong = false, sayingNews = emptyList())
+                deliverNews(fx, also = false)
             }
             VoiceInput.Yes, VoiceInput.No -> if (s.phase == VoicePhase.NEEDS_OK && s.question != null) {
                 fx += VoiceEffect.StopSpeaking
@@ -351,6 +393,7 @@ class VoiceStateMachine(initial: VoiceState = VoiceState()) {
             }
         }
         // Each flag only means something in its phase.
+        if (state.phase != VoicePhase.SPEAKING && state.sayingNews.isNotEmpty()) state = state.copy(sayingNews = emptyList())
         if (state.phase != VoicePhase.THINKING && state.listeningAlong) state = state.copy(listeningAlong = false)
         if (state.phase != VoicePhase.NEEDS_OK && state.asking) state = state.copy(asking = false)
         if (state.phase != VoicePhase.LISTENING && (state.held || state.heldText.isNotEmpty() || state.heldBusy > 0)) {
@@ -372,20 +415,41 @@ class VoiceStateMachine(initial: VoiceState = VoiceState()) {
         fx += VoiceEffect.StartListening
     }
 
-    /** Something to say: now, or once the user stops talking; a question being asked keeps it for after. */
+    /** A reply to say: now, or once the user stops talking, a question is answered or news being said is over. */
     private fun say(fx: MutableList<VoiceEffect>, text: String) {
         val s = state
         when {
-            s.userTalking || s.phase == VoicePhase.NEEDS_OK -> state = s.copy(queuedReply = text.takeIf { it.isNotBlank() } ?: s.queuedReply)
+            // News being said is never cut off by a reply: the reply follows it at once.
+            s.userTalking || s.phase == VoicePhase.NEEDS_OK ||
+                (s.phase == VoicePhase.SPEAKING && s.sayingNews.isNotEmpty()) ->
+                if (text.isNotBlank()) state = s.copy(queuedReply = listOfNotNull(s.queuedReply, text).joinToString(" "))
             text.isBlank() -> if (s.phase == VoicePhase.THINKING || s.phase == VoicePhase.IDLE) afterSpeech(fx)
-            else -> {
-                // Open mic, nothing heard yet: the recognizer goes off while Claude talks (the phone would hear itself).
-                if (s.phase == VoicePhase.LISTENING || s.listeningAlong) fx += VoiceEffect.CancelListening
-                if (s.phase == VoicePhase.SPEAKING) fx += VoiceEffect.StopSpeaking
-                state = s.copy(phase = VoicePhase.SPEAKING, said = text, activity = "", heard = "", listeningAlong = false)
-                fx += VoiceEffect.Speak(text)
-            }
+            else -> speakNow(fx, text)
         }
+    }
+
+    private fun speakNow(fx: MutableList<VoiceEffect>, text: String, news: List<String> = emptyList()) {
+        val s = state
+        // Open mic, nothing heard yet: the recognizer goes off while Claude talks (the phone would hear itself).
+        if (s.phase == VoicePhase.LISTENING || s.listeningAlong) fx += VoiceEffect.CancelListening
+        if (s.phase == VoicePhase.SPEAKING) fx += VoiceEffect.StopSpeaking
+        state = s.copy(phase = VoicePhase.SPEAKING, said = text, activity = "", heard = "", listeningAlong = false,
+            sayingNews = news)
+        fx += VoiceEffect.Speak(text)
+    }
+
+    /**
+     * Says all the waiting news in one go: "Hey Sam, by the way, ..." then "Also, ..." for each further item ("By the
+     * way, ..." without a name; "Also, ..." from the start when [also]: it follows news just said). True if any was said.
+     */
+    private fun deliverNews(fx: MutableList<VoiceEffect>, also: Boolean): Boolean {
+        val s = state
+        if (s.news.isEmpty()) return false
+        val items = s.news
+        // The phase is left as it is: from an open mic (LISTENING, nothing heard) speakNow turns the recognizer off.
+        state = s.copy(news = emptyList())
+        speakNow(fx, newsText(items, also, VoiceName.clean(callName())), items)
+        return true
     }
 
     private fun ask(fx: MutableList<VoiceEffect>, q: VoiceQuestion) {
@@ -393,8 +457,9 @@ class VoiceStateMachine(initial: VoiceState = VoiceState()) {
         if (s.phase == VoicePhase.LISTENING || s.listeningAlong) fx += VoiceEffect.CancelListening
         if (s.phase == VoicePhase.SPEAKING) {
             fx += VoiceEffect.StopSpeaking
-            // The reply being said is kept for after the question.
-            state = s.copy(queuedReply = s.said)
+            // The reply (or news) being said is kept for after the question; news restarts with its lead-in.
+            state = if (s.sayingNews.isNotEmpty()) s.copy(news = s.sayingNews + s.news, sayingNews = emptyList())
+            else s.copy(queuedReply = s.said)
         }
         val text = askFor(q)
         state = state.copy(phase = VoicePhase.NEEDS_OK, question = q, heard = "", said = text, listeningAlong = false,
@@ -414,8 +479,11 @@ class VoiceStateMachine(initial: VoiceState = VoiceState()) {
         }
     }
 
-    /** A question or reply that waited for the user: asked or said now. */
-    private fun deliverQueued(fx: MutableList<VoiceEffect>): Boolean {
+    /**
+     * A question, reply or news that waited, asked or said now, in that order. News only once no reply is awaited
+     * (the user's answer comes first), and not when [news] is false (the user's hand just cut news short).
+     */
+    private fun deliverQueued(fx: MutableList<VoiceEffect>, also: Boolean = false, news: Boolean = true): Boolean {
         val s = state
         s.queuedQuestion?.let { q ->
             state = s.copy(queuedQuestion = null, phase = if (s.phase == VoicePhase.LISTENING) VoicePhase.THINKING else s.phase)
@@ -427,7 +495,7 @@ class VoiceStateMachine(initial: VoiceState = VoiceState()) {
             say(fx, r)
             return true
         }
-        return false
+        return news && s.awaiting == 0 && deliverNews(fx, also)
     }
 
     private fun answered(fx: MutableList<VoiceEffect>) {
@@ -436,9 +504,10 @@ class VoiceStateMachine(initial: VoiceState = VoiceState()) {
     }
 
     /** After Claude's voice ends: what waited, else listen again (open mic) or wait for the next reply. */
-    private fun afterSpeech(fx: MutableList<VoiceEffect>, listenAnyway: Boolean = true) {
-        state = state.copy(phase = VoicePhase.THINKING, heard = "")
-        if (deliverQueued(fx)) return
+    private fun afterSpeech(fx: MutableList<VoiceEffect>, listenAnyway: Boolean = true, news: Boolean = true) {
+        val wasNews = state.sayingNews.isNotEmpty()
+        state = state.copy(phase = VoicePhase.THINKING, heard = "", sayingNews = emptyList())
+        if (deliverQueued(fx, also = wasNews, news = news)) return
         val s = state
         when {
             s.awaiting > 0 -> if (s.mic == MicMode.OPEN && listenAnyway) listenAlong(fx)
@@ -451,6 +520,22 @@ class VoiceStateMachine(initial: VoiceState = VoiceState()) {
         const val SAY_YES_OR_NO = "Sorry, please say yes or no."
         const val SAY_FAILED = "Something went wrong on the PC. The details are in the chat."
         const val SAY_HEARD = "One sec."
+
+        /** One news item as a sentence, so the next "Also, ..." doesn't run into it. */
+        private fun sentence(t: String): String {
+            val x = t.trim()
+            return if (x.isEmpty() || x.last() in ".!?\u2026") x else "$x."
+        }
+
+        /** The lead-in the app adds to news (the agent's text has none): see [VoiceStateMachine.deliverNews]. */
+        fun newsText(items: List<String>, also: Boolean, name: String): String {
+            val lead = when {
+                also -> "Also, "
+                name.isBlank() -> "By the way, "
+                else -> "Hey $name, by the way, "
+            }
+            return items.mapIndexed { i, t -> (if (i == 0) lead else "Also, ") + sentence(t) }.joinToString(" ")
+        }
         const val SAY_BUSY = "Speech recognition is busy. Release the mic and try again."
         const val HELD_BUSY_RETRIES = 3
 

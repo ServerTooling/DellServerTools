@@ -78,7 +78,7 @@ class ClaudeVoiceBackgroundContractTest {
             assertTrue(events.none { it is ChatEvent.TurnEnd && it.woke }, "the helper finished too early: $events")
 
             waitFor("the woke result") { speech.output.spoken.size >= 3 }
-            assertEquals("The tests finished: all pass.", speech.output.spoken[2])
+            assertEquals("By the way, The tests finished: all pass.", speech.output.spoken[2])
             assertEquals(3, speech.output.spoken.size)
             val all = c.events(id, 0, 0).events
             assertEquals(1, all.count { it is ChatEvent.TurnEnd && it.woke })

@@ -87,8 +87,8 @@ PERMISSION_MODES = ("default", "acceptEdits", "plan", "auto")
 # Every user message starts with one of these lines, so Claude follows the mode the user is in *now*: a chat can
 # switch between speaking and typing at any message (the system prompt is fixed when Claude starts).
 VOICE_LINE = ("[Voice mode: the user is driving and hears your reply through text-to-speech. Begin your reply with "
-              "<spoken>one or two short, plain, friendly sentences</spoken>: no code, lists, file paths, URLs or "
-              "markdown inside it. Put any details after </spoken>; they are shown on screen later, not read out. "
+              "<spoken>one or two short sentences</spoken>, warm, polite and natural, as a kind person would say them "
+              "(no flattery, no filler): no code, lists, file paths, URLs or markdown inside it. Put any details after </spoken>; they are shown on screen later, not read out. "
               "Ask before anything long or risky.]")
 TYPED_LINE = "[Typed mode: the user is reading on a phone screen. Answer normally; don't use <spoken> tags.]"
 SYSTEM_PROMPT = ("You are being used from the DellServerTools phone app. When you create or change a file the user "
@@ -100,7 +100,8 @@ SYSTEM_PROMPT = ("You are being used from the DellServerTools phone app. When yo
                  "yourself, but hand any task that needs more (coding, tests, builds, research, long reads) to a "
                  "background agent (the Agent tool with run_in_background), tell the user in a sentence what you "
                  "started, and end your turn. Don't wait for it or poll it: you are told when it finishes, and then "
-                 "you give the user the result. Run at most 5 background agents at once: when 5 are running, queue "
+                 "you give the user the result: say which earlier request it was about and what came out of it, warmly and "
+                 "briefly, without opening with \"by the way\" (the app adds that). Run at most 5 background agents at once: when 5 are running, queue "
                  "further work, tell the user it is queued, and start it when one finishes. While helpers work, "
                  "answer new messages at once; when asked how things are going, check on them. "
                  "The user can react to your messages with an emoji. A message that is only a [Reaction] line is "

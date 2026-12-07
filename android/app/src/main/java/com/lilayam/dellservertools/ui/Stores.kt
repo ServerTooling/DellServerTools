@@ -7,6 +7,7 @@ import android.security.keystore.KeyProperties
 import android.util.Base64
 import com.lilayam.dellservertools.core.HostKeyStore
 import com.lilayam.dellservertools.core.ServerProfile
+import com.lilayam.dellservertools.core.voice.VoiceName
 import java.security.KeyStore
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
@@ -25,6 +26,23 @@ class ProfileStore(app: Application) {
 
     private companion object {
         const val KEY = "profiles_json"
+    }
+}
+
+/**
+ * Speak mode's own settings, in app-private storage (never backed up: allowBackup is off), never sent to the PC and
+ * never logged. [callName] is what Claude's news lead-in calls the user ("Hey Sam, by the way, ..."); empty by default.
+ */
+class SpeakSettings(app: Context) {
+    private val prefs = app.getSharedPreferences("speak", Context.MODE_PRIVATE)
+
+    /** Trimmed and capped (see [VoiceName]); empty means no name. */
+    var callName: String
+        get() = VoiceName.clean(prefs.getString(KEY_NAME, "").orEmpty())
+        set(value) { prefs.edit().putString(KEY_NAME, VoiceName.clean(value)).apply() }
+
+    private companion object {
+        const val KEY_NAME = "call_name"
     }
 }
 

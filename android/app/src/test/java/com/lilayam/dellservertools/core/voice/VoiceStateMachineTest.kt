@@ -148,10 +148,10 @@ class VoiceStateMachineTest {
 
     @Test
     fun `what Claude says by itself is spoken, and waits for a reply being said`() {
-        assertEquals(listOf(VoiceEffect.Speak("The tests pass.")), m.on(VoiceInput.Unprompted("The tests pass.")))
+        assertEquals(listOf(VoiceEffect.Speak("By the way, The tests pass.")), m.on(VoiceInput.Unprompted("The tests pass.")))
         assertEquals(VoicePhase.SPEAKING, m.state.phase)
         assertTrue(m.on(VoiceInput.Unprompted("The docs are done.")).isEmpty())
-        assertEquals(listOf(VoiceEffect.Speak("The docs are done.")), m.on(VoiceInput.SpeechDone))
+        assertEquals(listOf(VoiceEffect.Speak("Also, The docs are done.")), m.on(VoiceInput.SpeechDone))
         assertTrue(m.on(VoiceInput.Unprompted(" ")).isEmpty())
     }
 
