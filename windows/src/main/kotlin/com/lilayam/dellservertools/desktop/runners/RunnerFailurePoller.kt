@@ -23,7 +23,8 @@ class RunnerWatchStore(private val store: JsonFileStore?) {
     private var memoryOnly = RunnerWatch()
 
     @Synchronized
-    fun watch(): RunnerWatch = if (store == null) memoryOnly else RunnerWatch.fromJson(store.read())
+    // An unreadable file reads as nothing watched: at worst an alert is repeated, so no need to refuse like reminders do.
+    fun watch(): RunnerWatch = if (store == null) memoryOnly else RunnerWatch.fromJson(runCatching { store.read() }.getOrNull())
 
     @Synchronized
     fun save(w: RunnerWatch) {

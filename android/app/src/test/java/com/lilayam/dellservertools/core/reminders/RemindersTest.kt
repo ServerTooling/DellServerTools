@@ -60,6 +60,29 @@ class RemindersTest {
     }
 
     @Test
+    fun `a list that can't be read is never written over`() {
+        book.add("Keep me", "", now + hour)
+        val saved = store.text
+        var locked = true // e.g. antivirus holding the file for a moment
+        val flaky = object : com.lilayam.dellservertools.core.TextStore {
+            override fun read(): String? = if (locked) throw java.io.IOException("locked") else store.read()
+            override fun write(text: String) = store.write(text)
+        }
+        val b = ReminderBook(flaky, { now }, { "new" })
+        assertThrows<ReminderException> { b.add("Another", "", now + hour) }
+        assertThrows<ReminderException> { b.edit("r1", "Changed", "", now + hour) }
+        assertNull(b.markFired("r1"))
+        assertFalse(b.delete("r1"))
+        b.acknowledgeMissed()
+        assertEquals(saved, store.text)
+
+        store.write("not json") // a hand-edited file: kept for the user to fix, not replaced
+        locked = false
+        assertThrows<ReminderException> { b.add("Another", "", now + hour) }
+        assertEquals("not json", store.text)
+    }
+
+    @Test
     fun `validation says what is wrong`() {
         assertEquals("Give the reminder a title.", assertThrows<ReminderException> { book.add("  ", "", now + hour) }.message)
         assertEquals("Pick a time in the future.", assertThrows<ReminderException> { book.add("x", "", now) }.message)

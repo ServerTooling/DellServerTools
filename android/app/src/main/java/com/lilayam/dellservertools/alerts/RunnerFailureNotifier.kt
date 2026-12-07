@@ -39,7 +39,8 @@ class RunnerFailureNotifier(private val context: Context, private val store: Jso
     fun allowed(): Boolean = nm.areNotificationsEnabled() && (Build.VERSION.SDK_INT < 33 ||
         ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED)
 
-    fun watch() = synchronized(LOCK) { RunnerWatch.fromJson(store.read()) }
+    // An unreadable file reads as nothing watched: at worst an alert is repeated, so no need to refuse like reminders do.
+    fun watch() = synchronized(LOCK) { RunnerWatch.fromJson(runCatching { store.read() }.getOrNull()) }
 
     /** The Runners screen read this host's status: from now on the background check looks at it. */
     fun startWatching(profileId: String) = synchronized(LOCK) {

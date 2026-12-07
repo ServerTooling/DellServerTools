@@ -20,12 +20,9 @@ class MemoryTextStore(@Volatile var text: String? = null) : TextStore {
  * old content, never half of the new. Shared by the apps' on-device lists (reminders, runner alert memory).
  */
 class JsonFileStore(private val file: File) : TextStore {
+    /** Null only when there is no file yet; a file that can't be read throws, so nobody writes over it believing it empty. */
     @Synchronized
-    override fun read(): String? = try {
-        if (file.isFile) file.readText(Charsets.UTF_8) else null
-    } catch (_: java.io.IOException) {
-        null
-    }
+    override fun read(): String? = if (file.exists()) file.readText(Charsets.UTF_8) else null
 
     @Synchronized
     override fun write(text: String) {

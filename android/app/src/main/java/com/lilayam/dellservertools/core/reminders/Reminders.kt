@@ -109,7 +109,7 @@ class ReminderBook(
 
     fun add(title: String, note: String, dueAt: Long): Reminder = synchronized(lock) {
         val (t, n) = ReminderRules.clean(title, note)
-        val list = load()
+        val list = loadForChange()
         if (list.size >= ReminderRules.MAX_REMINDERS) throw ReminderException("At most ${ReminderRules.MAX_REMINDERS} reminders; delete some first.")
         val now = clock()
         requireFuture(dueAt, now)
@@ -121,7 +121,7 @@ class ReminderBook(
     /** Changing the time makes it upcoming again (and not done); only the text keeps its state. */
     fun edit(id: String, title: String, note: String, dueAt: Long): Reminder = synchronized(lock) {
         val (t, n) = ReminderRules.clean(title, note)
-        val list = load()
+        val list = loadForChange()
         val old = list.firstOrNull { it.id == id } ?: throw ReminderException("That reminder is gone.")
         val now = clock()
         val updated = if (dueAt == old.dueAt) old.copy(title = t, note = n) else {
@@ -155,7 +155,10 @@ class ReminderBook(
     }
 
     /** The user saw the "missed while closed" notice. */
-    fun acknowledgeMissed() = synchronized(lock) { save(load().map { if (it.missed) it.copy(missed = false) else it }) }
+    fun acknowledgeMissed() = synchronized(lock) {
+        val list = loadOrNull() ?: return@synchronized
+        save(list.map { if (it.missed) it.copy(missed = false) else it })
+    }
 
     private fun change(id: String, f: (Reminder) -> Reminder): Reminder? = synchronized(lock) {
         val list = load()
@@ -172,9 +175,23 @@ class ReminderBook(
     private fun sorted(list: List<Reminder>): List<Reminder> =
         list.filter { !it.done }.sortedBy { it.dueAt } + list.filter { it.done }.sortedByDescending { it.doneAt ?: 0 }
 
-    private fun load(): List<Reminder> {
-        val text = store.read() ?: return emptyList()
-        val a = runCatching { JSONObject(text).optJSONArray("reminders") }.getOrNull() ?: return emptyList()
+    /**
+     * Shown as empty when the file can't be read. Changes to an existing reminder then find none and write nothing;
+     * add and edit go through [loadForChange], so nothing ever writes over a list it couldn't read.
+     */
+    private fun load(): List<Reminder> = loadOrNull().orEmpty()
+
+    private fun loadForChange(): List<Reminder> =
+        loadOrNull() ?: throw ReminderException("The saved reminders can't be read right now, so nothing was changed. Try again.")
+
+    /** Null when the stored list can't be read (a locked file, or one that isn't our JSON), never when there is none yet. */
+    private fun loadOrNull(): List<Reminder>? {
+        val text = try {
+            store.read()
+        } catch (_: java.io.IOException) {
+            return null
+        } ?: return emptyList()
+        val a = runCatching { JSONObject(text).getJSONArray("reminders") }.getOrNull() ?: return null
         return (0 until a.length()).mapNotNull { a.optJSONObject(it)?.let(Reminder::fromJson) }
     }
 
