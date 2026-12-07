@@ -446,7 +446,8 @@ class VoiceStateMachine(
         val s = state
         if (s.news.isEmpty()) return false
         val items = s.news
-        state = s.copy(news = emptyList(), phase = if (s.phase == VoicePhase.LISTENING) VoicePhase.THINKING else s.phase)
+        // The phase is left as it is: from an open mic (LISTENING, nothing heard) speakNow turns the recognizer off.
+        state = s.copy(news = emptyList())
         speakNow(fx, newsText(items, also, VoiceName.clean(callName())), items)
         return true
     }

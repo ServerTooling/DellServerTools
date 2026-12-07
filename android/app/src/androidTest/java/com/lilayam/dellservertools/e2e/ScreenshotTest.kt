@@ -307,6 +307,35 @@ class ScreenshotTest : ProxmoxE2ETestBase() {
         }
     }
 
+    /** No open session in the folder and no Remote Control: Chat asks first (new session, or Sessions). */
+    @Test
+    fun claudeNoOpenSessionScreens() {
+        agent.hasChat = true
+        agent.hasSessions = true
+        ClaudeChatViewModel.startService = false
+        try {
+            launch()
+            waitForText("Linux PC (Claude)")
+            tap("add-linux-claude")
+            waitForText("Pairing code")
+            type("field-name", "mypc")
+            type("field-host", "127.0.0.1")
+            type("field-port", agent.port.toString(), replace = true)
+            type("field-pair-code", "123456")
+            tap("save")
+            waitForText("Linux · Claude · 127.0.0.1:${agent.port}")
+            waitUntil(15_000) { compose.onAllNodesWithText("Paired with", substring = true).fetchSemanticsNodes().isEmpty() }
+            compose.onAllNodesWithText("mypc").onLast().performClick()
+            waitForText("Claude · Linux PC")
+            compose.onNodeWithTag("claude-folders").performScrollToNode(hasTestTag("sessions-myproject"))
+            compose.onNodeWithTag("chat-myproject").performClick()
+            waitForTag("start-sessions")
+            shot("33-start-session-no-open")
+        } finally {
+            ClaudeChatViewModel.startService = true
+        }
+    }
+
     @Test
     fun claudeMoveToRemoteControlScreens() {
         agent.hasChat = true

@@ -29,6 +29,17 @@ class VoiceNewsMachineTest {
     }
 
     @Test
+    fun `news into an open mic turns the recognizer off before it is said, and listens again after`() {
+        m.on(VoiceInput.MicTapped)
+        assertEquals(VoicePhase.LISTENING, m.state.phase)
+        assertEquals(listOf(VoiceEffect.CancelListening, VoiceEffect.Speak("By the way, Done.")),
+            m.on(VoiceInput.Unprompted("Done.")))
+        assertEquals(VoicePhase.SPEAKING, m.state.phase)
+        assertEquals(listOf(VoiceEffect.StartListening), m.on(VoiceInput.SpeechDone))
+        assertEquals(VoicePhase.LISTENING, m.state.phase)
+    }
+
+    @Test
     fun `with a name the lead-in greets by it, trimmed and capped`() {
         name = "  Sam   "
         assertEquals(listOf("Hey Sam, by the way, Done."), spoke(m.on(VoiceInput.Unprompted("Done."))))
