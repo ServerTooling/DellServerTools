@@ -98,8 +98,8 @@ class SearchE2ETest : E2ETest() {
     fun tappingANoteOpensItInMemory() {
         pairAndOpenSearch()
         search("quokka")
-        waitUntil { has("search-note-tea-preference") || run {
-            compose.onNodeWithTag("search-list").performScrollToNode(hasTestTag("search-note-tea-preference")); true } }
+        // Notes and chats come in one answer; scrolling before it arrives throws, and waitUntil doesn't catch that.
+        waitUntil { has("search-chat-$session") }
         compose.onNodeWithTag("search-list").performScrollToNode(hasTestTag("search-note-tea-preference"))
         compose.onNodeWithTag("search-note-tea-preference").performSemanticsAction(SemanticsActions.OnClick)
         waitForText("Likes it without sugar.")
