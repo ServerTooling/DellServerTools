@@ -70,6 +70,14 @@ class VoiceController(
      * drive it by hand).
      */
     private val endpointTimer: (ms: Long, block: () -> Unit) -> Unit = { _, _ -> },
+    /**
+     * How long a reply waits after the recognizer was closed before it is spoken ([REPLY_SETTLE_MS] in the app; 0, no
+     * waiting, by default). The recognizer lives in another app, so there is no reliable signal for "the mic is
+     * released": the wait is plain time, counted from [clock].
+     */
+    private val settleMs: Long = 0L,
+    /** Milliseconds on a monotonic clock, for [settleMs]. */
+    private val clock: () -> Long = { 0L },
 ) {
     private val machine = VoiceStateMachine()
     private val _state = MutableStateFlow(machine.state)
@@ -118,6 +126,9 @@ class VoiceController(
     /** The voice was cut off by this batch of effects: the mic waits [MIC_GAP_MS] for the speaker to go quiet. */
     private var cutOff = false
     private var generation = 0
+
+    /** When the recognizer was last closed (null: none since a reply was last said); a reply waits [settleMs] from it. */
+    private var micClosedAt: Long? = null
 
     /** A status line is being said (it never counts as [speaking]: the phase doesn't change for it). */
     private var statusSaying = false
@@ -292,7 +303,7 @@ class VoiceController(
         statusToken++
         if (speaking || statusSaying) speechOut.stop()
         statusSaying = false
-        if (listening) speechIn.cancel()
+        if (listening) cancelMic()
         speaking = false
         listening = false
         listeningAlong = false
@@ -303,7 +314,7 @@ class VoiceController(
             VoiceEffect.StartListening -> {
                 val gen = ++generation
                 // A background recognizer becomes this one.
-                if (listening) { listening = false; speechIn.cancel() }
+                if (listening) { listening = false; cancelMic() }
                 // Half duplex: never listen while speaking (the phone would hear itself). Cutting the voice off leaves
                 // the speaker a moment to go quiet; after it finished by itself (or said nothing) the mic opens at
                 // once, or the user's first words, said the moment the voice stops, are lost.
@@ -320,7 +331,7 @@ class VoiceController(
             // opens it once it's over ([resumeAlong]).
             VoiceEffect.ListenAlong -> if (!(listening && listeningAlong)) {
                 val gen = ++generation
-                if (listening) { listening = false; speechIn.cancel() }
+                if (listening) { listening = false; cancelMic() }
                 later(MIC_GAP_MS) {
                     synchronized(this) { if (gen == generation && !statusSaying && !speaking) startListening(along = true) }
                 }
@@ -328,22 +339,23 @@ class VoiceController(
             VoiceEffect.FinishListening -> if (listening) speechIn.finish()
             VoiceEffect.CancelListening -> {
                 generation++
-                if (listening) { listening = false; speechIn.cancel() }
+                if (listening) { listening = false; cancelMic() }
             }
             is VoiceEffect.Speak -> {
-                if (listening) { listening = false; speechIn.cancel() }
+                if (listening) { listening = false; cancelMic() }
                 generation++
-                speaking = true
+                speaking = true  // also while waiting: the mic must not reopen (listen along) before the voice starts
                 statusSaying = false  // the reply's voice flushes the status line
                 statusToken++
                 val gen = generation
-                speechOut.speak(fx.text) {
-                    synchronized(this) {
-                        if (gen == generation && speaking) {
-                            speaking = false
-                            input(VoiceInput.SpeechDone)
-                        }
-                    }
+                // The recognizer lives in another app and may still hold the mic, audio focus or the route (the reply
+                // came out very quiet right after a tap): wait for it to let go. Any later input bumps [generation]
+                // (mic pressed, stop, close, a newer reply), which drops this wait.
+                val wait = settleLeft()
+                if (wait > 0) {
+                    later(wait) { synchronized(this) { if (gen == generation && speaking) say(fx.text, gen) } }
+                } else {
+                    say(fx.text, gen)
                 }
             }
             VoiceEffect.StopSpeaking -> if (speaking) {
@@ -355,7 +367,7 @@ class VoiceController(
             // Never over the user or a reply: a status line is only worth saying into silence. Half duplex here too:
             // the background mic pauses while it's said (the phone would hear itself) and opens again after.
             is VoiceEffect.Status -> if (!speaking && (!listening || listeningAlong)) {
-                if (listening) { listening = false; speechIn.cancel() }
+                if (listening) { listening = false; cancelMic() }
                 generation++
                 val token = ++statusToken
                 statusSaying = true
@@ -369,6 +381,29 @@ class VoiceController(
         }
     }
 
+    private fun say(text: String, gen: Int) {
+        micClosedAt = null  // the next sentence of this reply, or a queued one, never waits
+        speechOut.speak(text) {
+            synchronized(this) {
+                if (gen == generation && speaking) {
+                    speaking = false
+                    input(VoiceInput.SpeechDone)
+                }
+            }
+        }
+    }
+
+    private fun cancelMic() {
+        micClosedAt = clock()
+        speechIn.cancel()
+    }
+
+    /** What is left of [settleMs] since the recognizer closed: 0 when it never opened or closed long ago. */
+    private fun settleLeft(): Long {
+        val closed = micClosedAt ?: return 0L
+        return (settleMs - (clock() - closed)).coerceIn(0L, settleMs)
+    }
+
     /** A status line is over: the background mic it paused opens again, if Claude is still being listened along to. */
     private fun resumeAlong() {
         val s = machine.state
@@ -378,6 +413,7 @@ class VoiceController(
     private fun startListening(along: Boolean) {
         listening = true
         listeningAlong = along
+        micClosedAt = null
         val token = ++listenToken
         val listener = object : SpeechIn.Listener {
             /** This recognizer is the one running: never one cancelled before, nor anything while Claude talks. */
@@ -398,6 +434,7 @@ class VoiceController(
             override fun onFinal(text: String) = synchronized(this@VoiceController) {
                 if (live()) {
                     listening = false
+                    micClosedAt = clock()
                     quietGen++
                     input(VoiceInput.Heard(Transcript.pick(lastPartial, listOf(text)), final = true))
                 }
@@ -416,7 +453,7 @@ class VoiceController(
                     synchronized(this@VoiceController) {
                         if (gen == quietGen && live() && machine.state.phase == VoicePhase.LISTENING && !machine.state.held) {
                             listening = false
-                            speechIn.cancel()
+                            cancelMic()
                             input(VoiceInput.Heard(lastPartial, final = true))
                         }
                     }
@@ -424,15 +461,15 @@ class VoiceController(
             }
 
             override fun onNothing() = synchronized(this@VoiceController) {
-                if (live()) { listening = false; input(VoiceInput.HeardNothing) }
+                if (live()) { listening = false; micClosedAt = clock(); input(VoiceInput.HeardNothing) }
             }
 
             override fun onBusy() = synchronized(this@VoiceController) {
-                if (live()) { listening = false; input(VoiceInput.ListenBusy) }
+                if (live()) { listening = false; micClosedAt = clock(); input(VoiceInput.ListenBusy) }
             }
 
             override fun onError(message: String) = synchronized(this@VoiceController) {
-                if (live()) { listening = false; input(VoiceInput.ListenFailed(message)) }
+                if (live()) { listening = false; micClosedAt = clock(); input(VoiceInput.ListenFailed(message)) }
             }
         }
         speechIn.start(listener)
@@ -440,6 +477,13 @@ class VoiceController(
 
     companion object {
         const val MIC_GAP_MS = 300L
+
+        /**
+         * A reply waits this long after the recognizer closed, so the recognizer's recording session is gone when the
+         * voice (and its audio focus request) starts. Counted from the close, so a reply that comes later waits less
+         * or not at all. Also the most a reply is ever delayed.
+         */
+        const val REPLY_SETTLE_MS = 700L
 
         /**
          * No new words for this long ends a hands-free utterance. The same as the silence asked of the recognizer
