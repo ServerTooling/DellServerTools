@@ -17,6 +17,7 @@ Security model (all of these, in this order)
 Env (optional):
   RC_WEB_PORT=8787            port on 127.0.0.1
   RC_WEB_ROOTS=~/repos        colon-separated folders whose subfolders are listed
+  RC_ASSISTANT_DIR=~/assistant  the Home assistant's folder
   RC_WEB_ALLOW=login@x,...    allowed Tailscale logins (default: this machine's owner)
 """
 import json
@@ -35,11 +36,14 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import agent_update  # noqa: E402  (next to this file; -I keeps the script dir off sys.path)
+import assistant  # noqa: E402
 import chat  # noqa: E402
 import chat_runner  # noqa: E402
 import claude_env  # noqa: E402
 import devices  # noqa: E402
 import memory  # noqa: E402
+import runs  # noqa: E402
+import search  # noqa: E402
 import session_watch  # noqa: E402
 import stats  # noqa: E402
 import usage  # noqa: E402
@@ -53,7 +57,7 @@ STATE_DIR = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "cl
 ENV = {**os.environ, "PATH": f"{Path.home()}/.local/bin:/usr/local/bin:/usr/bin:/bin",
        "TERM": "xterm-256color", "LANG": os.environ.get("LANG", "C.UTF-8")}
 for k in list(ENV):  # don't leak a parent Claude session's settings into child sessions
-    if k.startswith(("CLAUDE", "ANTHROPIC")) and k != "CLAUDE_BIN":
+    if k.startswith(("CLAUDE", "ANTHROPIC")) and k not in ("CLAUDE_BIN", "CLAUDE_CONTROL_MEMORY"):
         ENV.pop(k)
 
 KEYS = {"y": "y\r", "n": "n\r", "enter": "\r", "1": "1\r", "2": "2\r"}
@@ -219,7 +223,8 @@ def agent_info(user=None):
     return {"agentVersion": agent_update.installed_version(), "apiVersion": API_VERSION,
             "hostname": socket.gethostname(), "defaults": claude_defaults(), "user": user,
             "features": ["chat", "permission_mode", "sessions", "move_to_remote_control", "rename_session",
-                         "reactions", "auto_compact", "memory", "session_state"],
+                         "reactions", "auto_compact", "memory", "session_state", "assistant", "quick_question", "runs",
+                         "search"],
             "capabilities": chat_runner.capabilities(),
             # An API key in the agent's environment: Claude children never see it (claude_env.py), but the app warns.
             "apiKeyPresent": claude_env.api_key_present()}
@@ -381,12 +386,27 @@ RC_HAS_IT = {"error": "Remote Control is using this conversation. Move it into t
                       "or open another one.", "code": "remote_control_session"}
 
 
+def chat_folders():
+    """The folders in-app chats can be in: the listed ones, the Home assistant's and quick questions'. Only chats
+    and their sessions list take the last two; Remote Control, keys and autostart don't."""
+    return {**folders(), **assistant.chat_folders()}
+
+
+def assistant_state():
+    """GET assistant: is the Home folder usable, and how its MCP connections did. Names, states and fixed sentences
+    only: nothing else from connections.json leaves the PC."""
+    error = assistant.setup(chat.trusted)
+    homes = [d for d, m in chat.all_chats() if m.get("folder") == assistant.HOME_FOLDER]
+    return 200, {"folder": assistant.HOME_FOLDER, "quickFolder": assistant.QUICK_FOLDER, "error": error,
+                 **assistant.connections(homes, chat_runner.clean_env())}
+
+
 def chat_start(req):
     """POST chat/start: one of the folder's chats (sessions), its runner started; they run next to Remote Control.
     "chat" opens that chat, "session" a conversation of the folder (its chat, or a new chat resuming it), "new": true
     starts a new conversation, and none of them the chat used last. "takeOver": true first stops Remote Control and
     continues its conversation here (or "session"), like the older move to in-app mode."""
-    fs = folders()
+    fs = chat_folders()
     name, new, cid = req.get("folder"), req.get("new", False), req.get("chat")
     session, take = req.get("session"), req.get("takeOver", False)
     if not isinstance(name, str) or name not in fs:
@@ -398,7 +418,18 @@ def chat_start(req):
     if cid is not None and not isinstance(cid, str):
         return 400, {"error": "chat must be a chat id", "code": "bad_request"}
     path = fs[name]
-    if not chat.trusted(path):
+    if name == assistant.HOME_FOLDER:
+        error = assistant.setup(chat.trusted, opening=True)
+        if error:
+            return 409, {"error": error, "code": "assistant_unavailable"}
+    elif name == assistant.QUICK_FOLDER:
+        if take or session is not None:
+            return 400, {"error": "a quick question takes only new or chat", "code": "bad_request"}
+        new = cid is None  # every question gets its own conversation
+        if new and not assistant.tidy_quick(chat):
+            return 429, {"error": "Claude is still answering your last quick questions; try again in a moment.",
+                         "code": "too_many_chats"}
+    elif not chat.trusted(path):
         return 409, {"error": "Claude hasn't been trusted in this folder yet. Open Claude there once on the PC "
                               "(or start Remote Control and accept the trust question).", "code": "not_trusted"}
     if take:
@@ -443,13 +474,15 @@ def chat_start(req):
     chat.set_released(d, False)  # back in the app (Remote Control was stopped, or isn't on this conversation)
     if meta.get("sessionId") in chat.archived_sessions():
         chat.set_archived(meta["sessionId"], False)  # opening an archived conversation brings it back
+    if name == assistant.HOME_FOLDER:
+        assistant.sleep_others(chat, d)
     chat.ensure_runner(d, ENV)
     chat.mark_opened(d)
     return 200, {"chat": chat.chat_summary(d, chat.read_meta(d))}
 
 
 def sessions_list(q):
-    fs = folders()
+    fs = chat_folders()
     name = (q.get("folder") or [None])[0]
     if name not in fs:
         return 400, {"error": "unknown folder", "code": "unknown_folder"}
@@ -460,17 +493,66 @@ def sessions_list(q):
     return 200, {"sessions": chat.list_sessions(name, fs[name], archived, rc_sid)}
 
 
+def search_all(q):
+    """GET search: transcripts of the listed folders and the memory notes (search.py). Only a listed folder's own
+    transcript directory is read."""
+    try:
+        projects = {name: chat.project_dir(path) for name, path in folders().items()}
+        return 200, search.run((q.get("q") or [None])[0], projects, chat.conversation_title)
+    except search.SearchError as e:
+        return e.status, {"error": str(e), "code": e.code}
+
+
 def sessions_state():
     """GET sessions/state: which live Claude Code sessions on this PC need you (session_watch.py). Paths stay
     here: each entry names the listed folder its working directory is in (or is), else null."""
     fs = folders()
-    out = []
+    out, builds = RUNS.alerts()
     for s in session_watch.watch():
+        if s["sessionId"] in builds:
+            continue  # a build's own Claude: its entry says what the build needs
         cwd = Path(s.pop("cwd"))
         s["folder"] = next((n for n, p in fs.items() if cwd == p or p in cwd.parents), None)
-        s["name"] = s["name"] or s["folder"] or cwd.name
+        s["name"] = s["name"] or s["folder"] or assistant.display_name(cwd) or cwd.name
         out.append(s)
+    out.sort(key=lambda s: (s["state"] != "needs_you", s["waitingSince"] or 0))
     return 200, {"sessions": out}
+
+
+def runs_get(path, q):
+    """GET specs and runs (runs.py)."""
+    if path == "/api/v1/specs":
+        if "folder" in q or "spec" in q:
+            return 200, {"spec": RUNS.spec(folders(), (q.get("folder") or [None])[0], (q.get("spec") or [None])[0])}
+        return 200, {"specs": RUNS.specs(folders())}
+    if path == "/api/v1/runs":
+        return 200, RUNS.list()
+    after = _int(q, "after", 0)
+    if after is None:
+        return 400, {"error": "after is a number", "code": "bad_request"}
+    return 200, RUNS.detail(path[len("/api/v1/runs/"):], after)
+
+
+def runs_post(path, req):
+    """POST specs/approve, runs and runs/<id>/<action>: only ever from a paired device's signed request."""
+    if path == "/api/v1/specs/approve":
+        return 200, {"spec": RUNS.approve(folders(), req)}
+    if path == "/api/v1/runs":
+        return 201, RUNS.start(folders(), req)
+    run_id, _, action = path[len("/api/v1/runs/"):].partition("/")
+    if action == "stop":
+        return 200, RUNS.stop(run_id)
+    if action == "dismiss":
+        return 200, RUNS.dismiss(run_id)
+    if action == "permission":
+        return 200, RUNS.answer(run_id, req)
+    if action == "permission_mode":
+        return 200, RUNS.set_mode(run_id, req)
+    return 404, {"error": "not found", "code": "not_found"}
+
+
+def _is_runs(path):
+    return path in ("/api/v1/specs", "/api/v1/specs/approve", "/api/v1/runs") or path.startswith("/api/v1/runs/")
 
 
 def session_to_remote_control(req):
@@ -503,7 +585,7 @@ def session_to_remote_control(req):
 def session_rename(req):
     """POST sessions/rename (1.6.0+): gives a conversation a name, the one `claude --resume`, Remote Control and the
     app show. Works while Claude is working: the name is appended to its transcript as Claude's own /rename does."""
-    fs = folders()
+    fs = chat_folders()
     name, session = req.get("folder"), req.get("session")
     if not isinstance(name, str) or name not in fs:
         return 400, {"error": "unknown folder", "code": "unknown_folder"}
@@ -520,7 +602,7 @@ def session_rename(req):
 def session_archive(req):
     """POST sessions/archive: hides a conversation from the sessions list (or brings it back). Nothing is deleted;
     an idle chat on it is put to sleep."""
-    fs = folders()
+    fs = chat_folders()
     name, session, on = req.get("folder"), req.get("session"), req.get("archived", True)
     if not isinstance(name, str) or name not in fs:
         return 400, {"error": "unknown folder", "code": "unknown_folder"}
@@ -543,6 +625,8 @@ def chat_post(path, req):
     if sub == "start":
         return chat_start(req)
     cid = req.get("chat")
+    if chat.folder_chat_dir(chat.RUNS_FOLDER, cid):  # a build: runs/<id>/… is the only way in
+        return 404, {"error": "unknown chat", "code": "unknown_chat"}
     if sub == "send":
         return 200, chat.send(cid, req, ENV)
     if sub == "interrupt":
@@ -624,12 +708,17 @@ class Agent(ThreadingHTTPServer):
         self.app_versions = {}  # paired device -> the app version it last sent
 
 
+def redact_query(line):
+    """A log line without what was searched for: queries are the user's own text and are never logged."""
+    return re.sub(r"(/api/v1/search)\?\S*", r"\1?…", line)
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "claude-rc-agent"
 
     def log_message(self, fmt, *args):
         # The request line and the caller's login only: never headers (signatures) or bodies (secrets).
-        sys.stderr.write("%s %s\n" % (self.headers.get("Tailscale-User-Login", "-"), fmt % args))
+        sys.stderr.write("%s %s\n" % (self.headers.get("Tailscale-User-Login", "-"), redact_query(fmt % args)))
 
     def handle_one_request(self):
         # The phone drops long polls and downloads whenever it likes (network change, app paused): writing the
@@ -709,8 +798,14 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if url.path == "/api/v1/sessions":
                 return self._json(*sessions_list(q))
+            if url.path == "/api/v1/search":
+                return self._json(*search_all(q))
             if url.path == "/api/v1/sessions/state":
                 return self._json(*sessions_state())
+            if url.path == "/api/v1/assistant":
+                return self._json(*assistant_state())
+            if _is_runs(url.path):
+                return self._json(*runs_get(url.path, q))
             if url.path == "/api/v1/chats":
                 folder = (q.get("folder") or [None])[0]
                 return self._json(200, {"chats": chat.list_chats(folder)})
@@ -779,6 +874,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(*session_rename(req))
             if self.path == "/api/v1/sessions/remote_control":
                 return self._json(*session_to_remote_control(req))
+            if _is_runs(self.path):
+                return self._json(*runs_post(self.path, req))
             if self.path.startswith("/api/v1/chat/"):
                 return self._json(*chat_post(self.path, req))
         except chat.ChatError as e:
@@ -902,6 +999,7 @@ GH_PATTERNS = [
 # Non-interactive git over SSH: never prompt (no terminal behind this page).
 GIT_ENV = {**ENV, "GIT_TERMINAL_PROMPT": "0",
            "GIT_SSH_COMMAND": "ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new"}
+RUNS = runs.Runs(ENV, GIT_ENV)
 
 
 def parse_github(text):
@@ -927,8 +1025,16 @@ def main():
     srv = Agent(("127.0.0.1", PORT), allowed)
     print(f"claude-rc agent {agent_update.installed_version()} on http://127.0.0.1:{PORT} for "
           f"{', '.join(sorted(allowed))}; folders under {', '.join(map(str, ROOTS))}", flush=True)
+    # The Home assistant's folder is there from the start; nothing runs in it until the user writes.
+    problem = assistant.setup(chat.trusted)
+    if problem:
+        print(f"claude-rc agent: Home assistant: {problem}", file=sys.stderr, flush=True)
     # Chats left on the previous version's code by an update move to this code now, or once Claude is done.
     threading.Thread(target=chat.refresh_all, args=(ENV,), daemon=True).start()
+    try:
+        RUNS.recover()  # before any request, so it can't meet a build being started
+    except Exception as e:  # a broken run history must not keep the agent down
+        print(f"claude-rc agent: builds: {type(e).__name__}", file=sys.stderr, flush=True)
     srv.serve_forever()
 
 

@@ -9,12 +9,19 @@ only; no pip packages, no new dependencies. Unrelated to the Gradle build.
 - `claude-rc.sh` — the CLI (`start|check|stop|attach|log|status|mode|autostart|boot|version|update|rollback|pair|devices`).
   Sessions run in GNU screen inside their own `systemd-run --user --scope`, so they survive the agent restarting.
 - `rc-web/server.py` — HTTP API on 127.0.0.1 (`tailscale serve` shares it). `rc-web/devices.py` — pairing codes,
-  paired devices, HMAC request signatures. `rc-web/agent_update.py` — self-update/rollback. `rc-web/session_watch.py` — which live Claude Code sessions need you (rosters + transcript tails). `rc-web/stats.py` —
+  paired devices, HMAC request signatures. `rc-web/agent_update.py` — self-update/rollback. `rc-web/session_watch.py` — which live Claude Code sessions need you (rosters + transcript tails). `rc-web/search.py` — literal, bounded text search over session transcripts and memory notes (`GET /api/v1/search`; never logs queries, never follows symlinks). `rc-web/stats.py` —
   host health and per-session CPU/memory from /proc and each session's systemd scope cgroup.
 - In-app chats: `rc-web/chat.py` (chats and sessions next to Remote Control, archive, uploads, events for server.py), `rc-web/chat_runner.py` (one
   process per chat owning headless `claude -p` stream-json, `events.jsonl`, unix socket), `rc-web/chat_mcp.py`
   (the MCP server Claude starts: `approve` permission prompts, `share_file`). `tests/fake_claude.py` stands in for
   Claude with scripted replies; tests and CI never need an Anthropic account.
+- `rc-web/assistant.py` — the Home assistant (`~/assistant`, its `connections.json`) and quick questions: in-app chats in
+  the reserved folders `.assistant` and `.quick`. Nothing from `connections.json` but server names may be returned or
+  logged; errors are classified into fixed sentences, never quoted.
+- `rc-web/runs.py` — specs (`docs/specs/*-design.md`), approvals bound to a spec's SHA-256, and builds: one at a time, each a
+  hidden chat (reserved folder `.runs`) in its own git worktree, followed into `~/.local/share/claude-control/runs/runs.db`.
+  Only a paired device's signed request may approve or start one: never add a tool, socket op or CLI command for it.
+  Worktrees and branches are never deleted.
 - `install.sh` — installs into `~/.local/share/claude-control/<version>/` + `current` symlink, writes the user units;
   `--activate` is what an update runs. `build-release.sh OUTDIR` — the release tarball + `SHA256SUMS`.
 - `VERSION` — the lowest version the next release may get; releases number themselves (see Release below).

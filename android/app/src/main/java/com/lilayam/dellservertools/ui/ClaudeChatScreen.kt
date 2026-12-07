@@ -99,6 +99,7 @@ import com.lilayam.dellservertools.core.ServerProfile
 import com.lilayam.dellservertools.core.claude.ChatFile
 import com.lilayam.dellservertools.core.claude.ChatItem
 import com.lilayam.dellservertools.core.claude.ChatTime
+import com.lilayam.dellservertools.core.claude.ClaudeAssistant
 import com.lilayam.dellservertools.core.claude.Reactions
 import com.lilayam.dellservertools.core.claude.SpokenText
 import com.lilayam.dellservertools.core.voice.MicMode
@@ -172,7 +173,7 @@ fun ClaudeChatScreen(profile: ServerProfile, screen: Screen.ClaudeChat, vms: App
     val online = state.sync.connected
     Column(Modifier.fillMaxSize()) {
         ScreenHeader(
-            title = screen.folder,
+            title = ClaudeAssistant.title(screen.folder),
             eyebrow = "${state.host.ifBlank { profile.displayName }} · " + when {
                 state.connecting -> "Starting"
                 state.error != null -> "Offline"
@@ -229,7 +230,7 @@ fun ClaudeChatScreen(profile: ServerProfile, screen: Screen.ClaudeChat, vms: App
         }
         when {
             state.chat == null -> Connecting(state, vm)
-            state.speaking -> SpeakPanel(state, screen.folder, state.host, state.voice, state.needsMic, vm)
+            state.speaking -> SpeakPanel(state, ClaudeAssistant.title(screen.folder), state.host, state.voice, state.needsMic, vm)
             else -> ChatPanel(state, vm, context)
         }
     }
@@ -325,7 +326,7 @@ private fun ChatPanel(state: ClaudeChatUiState, vm: ClaudeChatViewModel, context
                 item {
                     Text(
                         if (state.chat?.continued == true) "This continues the folder's last conversation. Say or type what's next."
-                        else "A new conversation. Say or type what you need.",
+                        else ClaudeAssistant.emptyHint(state.folder) ?: "A new conversation. Say or type what you need.",
                         color = c.muted, modifier = Modifier.testTag("chat-empty"),
                     )
                 }
@@ -518,7 +519,7 @@ private fun ToolsLine(t: ChatItem.Tools) {
     }
 }
 
-private fun permissionTitle(tool: String) = when (tool) {
+internal fun permissionTitle(tool: String) = when (tool) {
     "Bash" -> "Run a command"
     "Edit", "Write", "MultiEdit", "NotebookEdit" -> "Change a file"
     "WebFetch" -> "Open a web page"

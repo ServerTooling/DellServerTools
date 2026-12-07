@@ -30,10 +30,16 @@ FAKE_CLAUDE_NO_UUIDS: left out, as older versions do), and with CLAUDE_CODE_EMIT
 system/session_state_changed "running" and "idle" (idle only once nothing is queued and no background task runs).
 An interrupt control_request stops the turn (FAKE_CLAUDE_IGNORE_INTERRUPT: it doesn't), kills background tasks unless
 it has `spare_background_tasks`, and drops queued messages with `cancel_queued`.
+The MCP servers of a further --mcp-config file (the Home assistant's) are "pending" in system/init; an mcp_status
+control_request then says "connected" when their command exists (or they have a url), else "failed" with an error that
+quotes the whole entry, as a careless server would.
+A build's brief (runs.py) is built: see build() for the words in the spec that make it go wrong.
 Every argv and stdin message goes to FAKE_CLAUDE_LOG (JSON lines, with the time), when set.
 """
 import json
 import os
+import re
+import shutil
 import subprocess
 import sys
 import threading
@@ -60,6 +66,27 @@ def emit(obj):
 def arg(name):
     a = sys.argv
     return a[a.index(name) + 1] if name in a else None
+
+
+def other_servers():
+    """{name: config} of the --mcp-config values after the first, read at start as Claude Code does."""
+    a = sys.argv
+    if "--mcp-config" not in a:
+        return {}
+    out = {}
+    for v in a[a.index("--mcp-config") + 2:]:
+        if v.startswith("--"):
+            break
+        with open(v) as f:
+            out.update(json.load(f)["mcpServers"])
+    return out
+
+
+def mcp_status(servers):
+    ok = {n: "url" in c or bool(shutil.which(c["command"])) for n, c in servers.items()}
+    return [{"name": n, "status": "connected", "config": c} if ok[n] else
+            {"name": n, "status": "failed", "config": c, "error": f"spawn {c['command']} ENOENT {json.dumps(c)}"}
+            for n, c in servers.items()]
 
 
 class Mcp:
@@ -226,6 +253,49 @@ def background_job(sid, voice, task, handback):
             say_state("idle", sid)
 
 
+def build(text, sid, mcp_config):
+    """Plays a build: writes the plan the brief names, ticks and commits it step by step. A `FAKE:` word in the spec
+    changes that: noplan, half (stops after the first step), error (an error result), crash, hang (until interrupted or
+    killed), permission (asks for `npm test` first), background (the last step is done by a background task)."""
+    fake = set(re.findall(r"FAKE:(\w+)", text))
+    git = lambda *a: subprocess.run(["git", "-c", "user.name=Test", "-c", "user.email=test@example.com", *a], check=True,
+                                    capture_output=True)
+    plan = re.search(r"Write the plan to `([^`]+)`", text).group(1)
+
+    def tick(n):
+        os.makedirs(os.path.dirname(plan), exist_ok=True)
+        with open(plan, "w") as f:
+            f.write("# Plan\n\n" + "".join(f"- [{'x' if i < n else ' '}] Step {i + 1}\n" for i in range(3)))
+        git("add", "-A")
+        git("commit", "-qm", f"Step {n}")
+
+    if "noplan" in fake:
+        return result(sid, True, "Done.")
+    tick(0)
+    tool_use("Write", {"file_path": plan}, sid)
+    if "permission" in fake:
+        answer = json.loads(Mcp(mcp_config).tool("approve", {"tool_name": "Bash", "input": {"command": "npm test"},
+                                                              "tool_use_id": "toolu_b"}))
+        reply_text("Tests: " + answer["behavior"], sid)
+    tick(1)
+    if "crash" in fake:
+        os._exit(3)
+    if "hang" in fake:
+        interrupt.wait(60)
+    if "error" in fake:
+        return result(sid, False, "usage limit reached")
+    if "half" in fake:
+        reply_text("I can't go on: the spec needs a database.", sid)
+        return result(sid, True, "stopped")
+    if "background" in fake:
+        start_background(sid, False)
+        threading.Timer(0.5, tick, (3,)).start()
+        return result(sid, True, "waiting")
+    tick(3)
+    reply_text("Built it. All checks pass.", sid)
+    result(sid, True, "Built it.")
+
+
 pending_input = lambda: False  # main() points this at its input queue
 
 
@@ -234,6 +304,7 @@ turn_lock = threading.Lock()
 
 def main():
     log("argv", sys.argv[1:])
+    others = other_servers()
     sid = arg("--session-id") or arg("--resume") or str(uuid.uuid4())
     # Like Claude Code: Auto may not be available for the account (then it starts in default), and an older
     # Claude Code can't change the mode while it runs.
@@ -263,6 +334,11 @@ def main():
                     if msg["request"].get("cancel_queued"):
                         with cv:
                             queue[:] = [m for m in queue if m is None]
+                if sub == "mcp_status":
+                    emit({"type": "control_response", "response": {
+                        "subtype": "success", "request_id": msg.get("request_id"),
+                        "response": {"mcpServers": mcp_status(others)}}})
+                    continue
                 if sub == "set_permission_mode":
                     if os.environ.get("FAKE_CLAUDE_NO_MODE_CONTROL"):
                         emit({"type": "control_response", "response": {
@@ -308,12 +384,15 @@ def main():
             taken.append(msg["uuid"])
         if first:
             emit({"type": "system", "subtype": "init", "session_id": sid, "cwd": os.getcwd(), "tools": [],
-                  "permissionMode": mode})
+                  "permissionMode": mode, "mcp_servers": [{"name": n, "status": "pending"} for n in others]})
             first = False
         interrupt.clear()
         text, images = user_text(msg["message"]["content"])
         if text.startswith("/compact"):
             compact(sid)
+            continue
+        if text.startswith("Build the approved spec "):
+            build(text, sid, mcp_config)
             continue
         voice = text.startswith("[Voice mode")
         said = text.split("\n\n", 1)[1] if "\n\n" in text else text

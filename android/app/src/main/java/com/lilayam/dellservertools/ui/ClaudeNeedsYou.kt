@@ -58,13 +58,15 @@ fun LazyListScope.claudeAlertItems(
     profileId: String? = null,
     /** What may count as seen now ([ClaudeAlertEffects]); null: nothing. */
     toMark: List<LiveSession>? = null,
+    /** Opens a build that needs you. */
+    onRun: (String) -> Unit = {},
 ) {
     // Always first and empty: a lazy list holds on to its first visible item, so without this an alert arriving above
     // that item would land off screen on a deck that is at its top.
     item(key = "deck/top") {}
     if (apiKeyPresent) item(key = "deck/api-key-warning") { ApiKeyBanner() }
     if (live.supported) item(key = "deck/needs-you") {
-        NeedsYouPanel(live, folders)
+        NeedsYouPanel(live, folders, onRun)
         // Marked from inside the panel's item: a lazy list only composes it while it is on screen.
         if (profileId != null && toMark != null) {
             val context = LocalContext.current
@@ -114,7 +116,7 @@ private fun ApiKeyBanner() {
 }
 
 @Composable
-private fun NeedsYouPanel(live: LiveSessionsState, folders: List<ClaudeFolder>) {
+private fun NeedsYouPanel(live: LiveSessionsState, folders: List<ClaudeFolder>, onRun: (String) -> Unit) {
     val sessions = live.needsYou
     val c = Blueprint.colors
     val shape = RoundedCornerShape(4.dp)
@@ -153,7 +155,11 @@ private fun NeedsYouPanel(live: LiveSessionsState, folders: List<ClaudeFolder>) 
                     listOfNotNull(s.folder, SessionAlerts.waited(s, now)).joinToString(" · "),
                     color = c.muted, fontFamily = BlueprintFonts.mono, fontSize = 11.sp, modifier = Modifier.padding(top = 2.dp),
                 )
-                if (link != null) {
+                if (s.run != null) {
+                    Button(onClick = { onRun(s.run) }, modifier = Modifier.padding(top = 6.dp).testTag("needs-you-run-${s.run}")) {
+                        Text("Open build")
+                    }
+                } else if (link != null) {
                     // The answer is given in the Claude app; this app never types into the session.
                     Button(
                         onClick = { uri.openUri(link) },

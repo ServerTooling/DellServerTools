@@ -314,6 +314,70 @@ class ClaudeChatE2ETest : E2ETest() {
     }
 
     @Test
+    fun homeTalksByTextAndVoiceAndShowsItsConnections() {
+        agent.hasSessions = true
+        agent.hasMoveToRemoteControl = true
+        agent.hasRenameSession = true
+        agent.assistant.enabled = true
+        agent.assistant.connections += Triple("calendar", "started", null)
+        agent.assistant.connections += Triple("notes", "failed", "Its command wasn't found on this PC.")
+        pairAndOpen()
+        tapInDeck("home-connections")
+        waitForTag("connection-state-notes")
+        compose.onNodeWithTag("connection-state-calendar").assertTextContains("Started")
+        compose.onNodeWithTag("connection-error-notes").assertTextContains("Its command wasn't found on this PC.")
+        press("connections-close")
+
+        tapInDeck("home-open")
+        waitForTag("chat-empty")
+        compose.onNodeWithTag("chat-empty").assertTextContains("Your assistant", substring = true)
+        send("hello home")
+        waitForText("You said: hello home")
+        // Home never moves to Remote Control (its connections only load here), so the menu has only Rename.
+        tap("chat-more")
+        waitForTag("chat-rename")
+        assertTrue(compose.onAllNodes(hasTestTag("chat-move-rc")).fetchSemanticsNodes().isEmpty())
+        press("chat-rename")
+        waitForText("Cancel")
+        compose.onNodeWithText("Cancel").performClick()
+
+        tap("chat-speak")
+        waitForTag("speak-panel")
+        press("speak-mic")
+        settleUntil { speech.input.listening }
+        speech.input.say("What's next today?")
+        settleUntil { speech.output.spoken.isNotEmpty() }
+        assertEquals("What's next today?", agent.chat.sent.last().text)
+        assertEquals(1, agent.chat.sent.map { it.chat }.distinct().size)
+    }
+
+    @Test
+    fun aQuickQuestionIsANewChatWithoutSessionsOrModes() {
+        agent.hasSessions = true
+        agent.assistant.enabled = true
+        pairAndOpen()
+        tapInDeck("home-quick")
+        waitForTag("chat-input")
+        compose.onNodeWithTag("chat-empty").assertTextContains("Ask one thing", substring = true)
+        send("how many feet in a mile")
+        waitForText("You said: how many feet in a mile")
+        for (tag in listOf("chat-sessions", "chat-mode")) {
+            assertTrue(tag, compose.onAllNodes(hasTestTag(tag)).fetchSemanticsNodes().isEmpty())
+        }
+        // "+" asks nothing: the next question just starts fresh.
+        tap("chat-new")
+        waitUntil { agent.chat.ids().size == 2 }
+        waitForTag("chat-empty")
+    }
+
+    @Test
+    fun anOlderAgentHasNoHome() {
+        pairAndOpen()
+        waitForTag("claude-folders")
+        assertTrue(compose.onAllNodes(hasTestTag("home-card")).fetchSemanticsNodes().isEmpty())
+    }
+
+    @Test
     fun speakWithClaude() {
         pairAndOpen()
         switchToInApp()

@@ -98,6 +98,14 @@ fun RunnersScreen(profile: ServerProfile, vms: AppViewModels) {
     LaunchedEffect(profile, proxmox.connected) {
         if (proxmox.connected) vms.proxmox.runnersClient(profile)?.let(vm::open) else vms.servers.back()
     }
+    // pve-runners answered: the background check may watch this host for failures from now on.
+    val context = androidx.compose.ui.platform.LocalContext.current
+    LaunchedEffect(profile.id, state.status != null) {
+        if (state.status != null) {
+            com.lilayam.dellservertools.alerts.RunnerFailureNotifier(context).startWatching(profile.id)
+            com.lilayam.dellservertools.alerts.RunnerFailureWorker.schedule(context)
+        }
+    }
     // Follow running actions closely; otherwise keep the overview fresh.
     AutoRefresh(state.settings != null, if (state.anyRunning) 2_000 else 10_000) { vm.poll() }
     ForwardMessages(state.message, vms) { vm.clearMessage() }

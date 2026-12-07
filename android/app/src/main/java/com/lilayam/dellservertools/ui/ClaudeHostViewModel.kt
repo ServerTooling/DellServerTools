@@ -3,6 +3,7 @@ package com.lilayam.dellservertools.ui
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.lilayam.dellservertools.core.claude.ClaudeActionResult
+import com.lilayam.dellservertools.core.claude.AssistantConnections
 import com.lilayam.dellservertools.core.claude.ClaudeApiException
 import com.lilayam.dellservertools.core.claude.ClaudeDefaults
 import com.lilayam.dellservertools.core.claude.ClaudeFolder
@@ -69,6 +70,12 @@ class ClaudeHostViewModel : ViewModel() {
 
     /** The "Needs you" panel: live sessions waiting for an answer (agents with `session_state`). */
     val live = LiveSessionsWatch(viewModelScope) { client }
+
+    /** The Home assistant's connections view. */
+    val connections = AssistantConnections(viewModelScope) { client }
+
+    /** The Builds screen: specs to approve, and the builds started from them. */
+    val builds = com.lilayam.dellservertools.core.claude.ClaudeBuilds(viewModelScope)
 
     fun open(client: ClaudeHostClient) {
         // Coming back to the same PC keeps what's shown, unless it failed (e.g. it was just paired again).

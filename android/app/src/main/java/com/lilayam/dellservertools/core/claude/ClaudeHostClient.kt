@@ -105,6 +105,16 @@ data class ClaudeHostInfo(
 
     /** The agent keeps long-term memory files (`memory`, `/api/v1/memory`). */
     val hasMemory: Boolean get() = "memory" in features
+
+    /** The Home assistant chat and its connections (`assistant`), and one-off questions (`quick_question`). */
+    val hasAssistant: Boolean get() = "assistant" in features
+    val hasQuickQuestion: Boolean get() = "quick_question" in features
+
+    /** Specs to approve and the builds started from them (`runs`). */
+    val hasRuns: Boolean get() = "runs" in features
+
+    /** `GET search`: literal text search over conversations and memory notes (feature `search`). */
+    val hasSearch: Boolean get() = "search" in features
 }
 
 data class ClaudeFolders(val folders: List<ClaudeFolder>, val defaults: ClaudeDefaults, val user: String?)
@@ -205,6 +215,48 @@ class ClaudeHostClient(
     fun deleteMemory(name: String) {
         request("DELETE", "/api/v1/memory?name=${enc(name)}")
     }
+
+    /** Whether Home can be opened, and how its connections did; only when [ClaudeHostInfo.hasAssistant]. */
+    fun assistant(): AssistantStatus = AssistantJson.status(JSONObject(request("GET", "/api/v1/assistant")))
+
+    // ------------------------------------------------------------------ specs and runs (only when ClaudeHostInfo.hasRuns)
+
+    fun specs(): List<ClaudeSpec> = ClaudeBuildsJson.specs(JSONObject(request("GET", "/api/v1/specs")))
+
+    /** One spec with its text. */
+    fun spec(folder: String, spec: String): ClaudeSpec =
+        ClaudeBuildsJson.spec(JSONObject(request("GET", "/api/v1/specs?folder=${enc(folder)}&spec=${enc(spec)}")).getJSONObject("spec"))
+
+    /** Approves the text [s] holds, by its hash; `spec_changed` (409) when the file says something else by now. */
+    fun approveSpec(s: ClaudeSpec): ClaudeSpec =
+        ClaudeBuildsJson.spec(JSONObject(request("POST", "/api/v1/specs/approve",
+            JSONObject().put("folder", s.folder).put("spec", s.spec).put("hash", s.hash))).getJSONObject("spec"))
+
+    /** Builds an approved spec; only ever from the user's tap. */
+    fun startRun(folder: String, spec: String): ClaudeRun =
+        ClaudeBuildsJson.run(JSONObject(request("POST", "/api/v1/runs", JSONObject().put("folder", folder).put("spec", spec))).getJSONObject("run"))
+
+    fun runs(): List<ClaudeRun> = ClaudeBuildsJson.runs(JSONObject(request("GET", "/api/v1/runs")))
+
+    fun run(id: String, after: Long): RunPage = ClaudeBuildsJson.page(JSONObject(request("GET", "/api/v1/runs/${enc(id)}?after=$after")))
+
+    fun stopRun(id: String): ClaudeRun = runAction(id, "stop", JSONObject())
+
+    fun dismissRun(id: String): ClaudeRun = runAction(id, "dismiss", JSONObject())
+
+    fun answerRun(id: String, ask: String, allow: Boolean): ClaudeRun =
+        runAction(id, "permission", JSONObject().put("id", ask).put("allow", allow))
+
+    fun setRunMode(id: String, mode: PermissionMode) {
+        request("POST", "/api/v1/runs/${enc(id)}/permission_mode", JSONObject().put("mode", mode.wire))
+    }
+
+    private fun runAction(id: String, action: String, body: JSONObject): ClaudeRun =
+        ClaudeBuildsJson.run(JSONObject(request("POST", "/api/v1/runs/${enc(id)}/$action", body)).getJSONObject("run"))
+
+    /** Searches conversations and notes for [q] (feature `search`); [q] goes through [SearchRules.clean] first. */
+    fun search(q: String): SearchResults =
+        ClaudeSearchJson.results(JSONObject(request("GET", "/api/v1/search?q=${enc(q)}")))
 
     // ------------------------------------------------------------------ in-app chats (API.md, agent 1.2.0+)
 
@@ -436,6 +488,8 @@ class ClaudeHostClient(
                         message.ifBlank { "HTTP $status ${conn.responseMessage.orEmpty()}".trim() },
                         json?.optLong("received", -1L) ?: -1L)
                 }
+                // Every answer is JSON: an empty one is a connection lost as the agent went away (a restart), to retry.
+                if (text.isBlank()) throw IOException("The PC's answer was cut off.")
                 return text
             } finally {
                 conn.disconnect()

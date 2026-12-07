@@ -184,7 +184,14 @@ fun ClaudeHostScreen(profile: ServerProfile, vms: AppViewModels) {
                 verticalArrangement = Arrangement.spacedBy(14.dp),
                 modifier = Modifier.weight(1f).testTag("claude-folders"),
             ) {
-                claudeAlertItems(state.info?.apiKeyPresent == true, live, state.folders, profile.id, toMark)
+                claudeAlertItems(state.info?.apiKeyPresent == true, live, state.folders, profile.id, toMark,
+                    onRun = { vms.servers.navigate(Screen.Builds(profile.id, it)) })
+                if (state.info?.hasAssistant == true) {
+                    item(key = "deck/home-${profile.id}") { HomeCard(state.info?.hasQuickQuestion == true, openChat, vm.connections::show) }
+                }
+                if (state.info?.hasRuns == true) {
+                    item(key = "deck/builds-${profile.id}") { BuildsCard { vms.servers.navigate(Screen.Builds(profile.id)) } }
+                }
                 item(key = "deck/header-${profile.id}") { HostHeader(profile, state, vm) }
                 state.stats?.let { s ->
                     item(key = "deck/health-label") { SectionLabel("Host health") }
@@ -193,6 +200,10 @@ fun ClaudeHostScreen(profile: ServerProfile, vms: AppViewModels) {
                 state.usage?.let { u ->
                     item(key = "deck/usage-label") { SectionLabel("Claude use") }
                     item(key = "deck/usage-${profile.id}") { UsageCard(u) }
+                }
+                if (state.info?.hasSearch == true) {
+                    item(key = "deck/search-label") { SectionLabel("Search") }
+                    item(key = "deck/search-${profile.id}") { SearchCard(onOpen = { vms.servers.navigate(Screen.Search(profile.id)) }) }
                 }
                 if (state.info?.hasMemory == true) {
                     item(key = "deck/memory-label") { SectionLabel("Memory") }
@@ -234,6 +245,8 @@ fun ClaudeHostScreen(profile: ServerProfile, vms: AppViewModels) {
             }
         }
     }
+    val connections by vm.connections.state.collectAsStateWithLifecycle()
+    if (connections.open) ConnectionsDialog(connections, vm.connections::hide)
     if (remembering) {
         AlertDialog(
             onDismissRequest = { remembering = false; memory.clearCapture() },

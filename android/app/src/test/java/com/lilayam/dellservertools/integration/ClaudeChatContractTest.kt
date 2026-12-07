@@ -6,8 +6,13 @@ import com.lilayam.dellservertools.core.claude.ChatEvent
 import com.lilayam.dellservertools.core.claude.ChatSync
 import com.lilayam.dellservertools.core.claude.ChatTarget
 import com.lilayam.dellservertools.core.claude.ChatUploader
+import com.lilayam.dellservertools.core.claude.ClaudeApiException
+import com.lilayam.dellservertools.core.claude.ClaudeAssistant
 import com.lilayam.dellservertools.core.claude.ClaudeMode
 import com.lilayam.dellservertools.core.claude.PermissionMode
+import com.lilayam.dellservertools.core.claude.RunStatus
+import com.lilayam.dellservertools.core.claude.SpecApproval
+import com.lilayam.dellservertools.core.claude.SpecSections
 import com.lilayam.dellservertools.core.claude.chatApi
 import com.lilayam.dellservertools.core.voice.VoiceChat
 import com.lilayam.dellservertools.core.voice.VoiceController
@@ -23,6 +28,7 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 
 /** The app's chat code against the real agent (not the fake), so both sides of linux-agent/API.md stay in step. */
 class ClaudeChatContractTest {
@@ -58,6 +64,48 @@ class ClaudeChatContractTest {
         assertTrue(c.info().hasChat)
         assertEquals(ClaudeMode.IN_APP, c.setMode("myproject", ClaudeMode.IN_APP).status.mode)
         return c.startChat("myproject").id
+    }
+
+    @Test
+    fun `Home and a quick question against the real agent`() {
+        val c = agent.client
+        assertTrue(c.info().hasAssistant && c.info().hasQuickQuestion)
+        assertEquals(null, c.assistant().error)
+        assertEquals(null, c.assistant().connectionsError)
+        val home = c.startChat(ClaudeAssistant.HOME_FOLDER, ChatTarget.Last)
+        assertEquals(home.id, c.startChat(ClaudeAssistant.HOME_FOLDER, ChatTarget.Last).id)
+        val quick = c.startChat(ClaudeAssistant.QUICK_FOLDER, ChatTarget.New)
+        for (chat in listOf(home, quick)) {
+            val sync = ChatSync(c.chatApi(), chat.id, MemoryCache(), waitSeconds = 5)
+            sync.start(scope)
+            sync.enqueue("hello there", voice = false)
+            waitFor("the reply") { sync.state.value.events.any { it is ChatEvent.Assistant && "hello there" in it.text } }
+        }
+    }
+
+    @Test
+    fun `a spec is approved and built by the real agent`() {
+        val c = agent.client
+        assertTrue(c.info().hasRuns)
+        val listed = c.specs().single()
+        assertEquals("buildme" to "Dark mode", listed.folder to listed.title)
+        val spec = c.spec(listed.folder, listed.spec)
+        assertEquals(listOf("Dark mode", "Goal"), SpecSections.split(spec.text).map { it.title })
+        assertEquals("not_approved", assertThrows<ClaudeApiException> { c.startRun(spec.folder, spec.spec) }.code)
+        assertEquals(SpecApproval.APPROVED, c.approveSpec(spec).approval)
+        val id = c.startRun(spec.folder, spec.spec).id
+        waitFor("the question") { c.run(id, 0).run.asks.isNotEmpty() }
+        assertEquals(id, c.sessionsState().first { it.needsYou }.run)
+        val asking = c.run(id, 0).run
+        assertEquals(PermissionMode.ACCEPT_EDITS, asking.mode)
+        assertEquals(0 to 3, asking.done to asking.total)
+        c.answerRun(id, asking.asks.single().id, true)
+        waitFor("the end") { !c.run(id, 0).run.active }
+        val page = c.run(id, 0)
+        assertEquals(RunStatus.DONE, page.run.status)
+        assertEquals(listOf(true, true, true), page.run.steps.map { it.done })
+        assertTrue(page.run.tokensRead > 0 && page.events.any { it.type == "assistant" })
+        assertEquals(id, c.runs().single().id)
     }
 
     @Test

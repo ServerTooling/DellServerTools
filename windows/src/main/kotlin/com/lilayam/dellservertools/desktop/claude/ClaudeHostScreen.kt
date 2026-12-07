@@ -96,6 +96,9 @@ fun ClaudeHostScreen(
     onBack: () -> Unit,
     onEdit: () -> Unit,
     onMemory: () -> Unit = {},
+    /** The Builds screen, at its list (null) or at one build. */
+    onBuilds: (runId: String?) -> Unit = {},
+    onSearch: () -> Unit = {},
     onChat: (folder: String, target: ChatTarget) -> Unit,
     alerts: NeedsYouPoller? = null,
     /** The app's window is on screen (not minimized or hidden): only then does what the deck shows count as seen. */
@@ -126,7 +129,7 @@ fun ClaudeHostScreen(
     // keeps refreshing, but nobody sees it, so the tray must still announce.
     val openedAt = remember(controller) { controller.live.state.value.generation }
     val toMark = if (alerts == null) null else SessionAlerts.seenOnDeck(live, openedAt, windowShown)
-    ClaudeHostContent(profile, controller, onBack, onEdit, onChat, onMemory, client, toMark) { alerts?.seen(profile.id, it) }
+    ClaudeHostContent(profile, controller, onBack, onEdit, onChat, onMemory, client, toMark, onBuilds, onSearch) { alerts?.seen(profile.id, it) }
 }
 
 @Composable
@@ -139,6 +142,8 @@ internal fun ClaudeHostContent(
     onMemory: () -> Unit = {},
     client: com.lilayam.dellservertools.core.claude.ClaudeHostClient? = null,
     toMark: List<LiveSession>? = null,
+    onBuilds: (runId: String?) -> Unit = {},
+    onSearch: () -> Unit = {},
     onSeen: (List<LiveSession>) -> Unit = {},
 ) {
     // Plain values, not `by`: the list below must not see a newer state halfway through laying itself out. In Compose
@@ -169,10 +174,15 @@ internal fun ClaudeHostContent(
         ) {
             // Keys keep each item's remembered state (the usage card's Folders/Sessions toggle) when banners come and go above it;
             // "deck/" can not clash with a folder name.
-            claudeAlertItems(state.info?.apiKeyPresent == true, live, state.folders, toMark = toMark, onSeen = onSeen)
+            claudeAlertItems(state.info?.apiKeyPresent == true, live, state.folders, toMark = toMark, onSeen = onSeen, onRun = onBuilds)
+            if (state.info?.hasAssistant == true) {
+                item(key = "deck/home-${profile.id}") { HomeCard(state.info.hasQuickQuestion, onChat, controller.connections::show) }
+            }
+            if (state.info?.hasRuns == true) item(key = "deck/builds-${profile.id}") { BuildsCard { onBuilds(null) } }
             item(key = "deck/header-${profile.id}") { HostHeader(profile, state, controller) }
             state.stats?.let { s -> item(key = "deck/health-${profile.id}") { HostHealth(s) } }
             state.usage?.let { u -> item(key = "deck/usage-${profile.id}") { UsageCard(u) } }
+            if (state.info?.hasSearch == true) item(key = "deck/search-${profile.id}") { SearchCard(onOpen = onSearch) }
             if (state.info?.hasMemory == true) item(key = "deck/memory-${profile.id}") { MemoryCard(savedNote, onOpen = onMemory, onRemember = { remembering = true }) }
             state.error?.let { err ->
                 item(key = "deck/error") {
@@ -208,6 +218,8 @@ internal fun ClaudeHostContent(
             }
         }
     }
+    val connections = controller.connections.state.collectAsState().value
+    if (connections.open) ConnectionsDialog(connections, controller.connections::hide)
     if (remembering) {
         RememberDialog(
             capture.capture,

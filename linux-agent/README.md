@@ -51,6 +51,16 @@ that began elsewhere shows its earlier turns from Claude Code's own record.
 Renaming a session in the app writes the name into Claude's transcript the way `/rename` does, so
 `claude --resume` and Remote Control show the same name.
 
+The **Home assistant** is an in-app chat in `~/assistant` (the agent makes it; `RC_ASSISTANT_DIR` moves it) that isn't
+tied to a project. Edit its `CLAUDE.md` to change how it behaves, and put its MCP servers in `connections.json` there
+(Claude Code's `mcpServers` format, mode 0600): no other MCP configuration is used, and the app only sees each
+server's name and whether it started. Claude runs only once you write to it.
+
+**Builds**: ask Home for a design and it writes `docs/specs/YYYY-MM-DD-<topic>-design.md` in the project. Read and approve it
+under Builds in the app, then start the build there. Claude works in `.claude/worktrees/run-…` on its own `claude-run/…`
+branch, one build at a time and at most 12 hours (`RC_RUN_TIMEOUT`, seconds); it never pushes or merges. Look at the branch
+afterwards, and remove it with `git worktree remove` when you no longer need it: the agent never does.
+
 ## Updates
 
 `claude-rc update` (or **Update** in the app) installs the newest `linux-agent-v*` release from GitHub after checking
