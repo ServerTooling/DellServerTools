@@ -506,7 +506,7 @@ class ClaudeChatViewModel(app: Application) : AndroidViewModel(app) {
             viewModelScope.launch { withContext(Dispatchers.Default) { delay(ms) }; block() }
         }, endpointTimer = { ms, block ->
             viewModelScope.launch { withContext(Dispatchers.Default) { delay(ms) }; block() }
-        })
+        }, settleMs = VoiceController.REPLY_SETTLE_MS, clock = android.os.SystemClock::elapsedRealtime)
         v.seed(_state.value.sync.events)
         voice = v
         voiceJob = viewModelScope.launch { v.state.collectLatest { vs -> _state.update { it.copy(voice = vs) } } }
