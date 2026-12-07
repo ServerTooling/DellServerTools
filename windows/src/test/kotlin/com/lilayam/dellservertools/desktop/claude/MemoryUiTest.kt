@@ -57,8 +57,12 @@ class MemoryUiTest {
         FakeClaudeHost().use { agent ->
             agent.hasUsage = true
             pair(agent)
-            scrollDeckTo("usage-card")
-            shows("usage-by-session")
+            // Scroll and check in one poll: deck items that load meanwhile can move the card after a lone scroll.
+            pollUntil {
+                onNodeWithTag("claude-folders").performScrollToNode(hasTestTag("usage-by-session"))
+                onNodeWithTag("usage-by-session").assertIsDisplayed()
+                true
+            }
             onNodeWithTag("usage-by-session").performClick()
             onNodeWithTag("usage-who-1").assertTextContains("fedc9876", substring = true)
 
