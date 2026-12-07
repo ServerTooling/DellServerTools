@@ -630,14 +630,16 @@ private fun InAppSessions(
         Text("To chat here, open Claude in this folder once on the PC and accept its trust question.",
             color = Deck.dim, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp).testTag("inapp-untrusted-${f.name}"))
     }
-    val tap = { speak: Boolean -> if (rcRunning) asking = speak else onChat(speak, ChatTarget.Last) }
+    // No open session to continue (none yet, or all archived): ask, never reopen an archived one by itself.
+    val tap = { speak: Boolean -> if (rcRunning || chats.isEmpty()) asking = speak else onChat(speak, ChatTarget.Last) }
     Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) {
         DeckButton("Chat", "chat-${f.name}", busy || !f.trusted, primary = true, Modifier.weight(1f)) { tap(false) }
         DeckButton("Speak", "speak-${f.name}", busy || !f.trusted, primary = true, Modifier.weight(1f)) { tap(true) }
         DeckButton("Sessions", "sessions-${f.name}", busy, modifier = Modifier.weight(1f)) { onSessions() }
     }
     asking?.let { speak ->
-        StartChatDialog(f.name, hasInApp = chats.isNotEmpty(),
+        StartChatDialog(f.name, hasInApp = chats.isNotEmpty(), rcRunning = rcRunning,
+            onSessions = { asking = null; onSessions() },
             onNew = { asking = null; onChat(speak, ChatTarget.New) },
             onTakeOver = { asking = null; onChat(speak, ChatTarget.TakeOver()) },
             onLast = { asking = null; onChat(speak, ChatTarget.Last) },

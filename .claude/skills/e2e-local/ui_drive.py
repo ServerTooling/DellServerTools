@@ -152,6 +152,10 @@ def main():
         chat = find(r"^(Chat|CHAT)$", timeout=30)
         step("deck: Chat button on myproject", chat is not None)
         tap(chat)
+        # No open session in the folder: Chat asks first ("Start a session in myproject?").
+        new = find(r"^New session( alongside it)?$", timeout=10, scroll=False)
+        step("Chat asks to start a session", new is not None)
+        tap(new)
         field = find(r"^Message$", edit=True, timeout=30, scroll=False)
         step("chat open", field is not None)
         tap(field)
