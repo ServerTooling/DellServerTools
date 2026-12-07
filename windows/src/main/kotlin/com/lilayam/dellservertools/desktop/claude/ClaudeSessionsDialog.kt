@@ -184,22 +184,38 @@ fun MoveToRemoteControlDialog(title: String, onConfirm: () -> Unit, onDismiss: (
     )
 }
 
-/** What a Chat click opens while Remote Control runs in the folder. */
+/**
+ * What a Chat click opens when there is no in-app session to continue. While Remote Control runs in the folder: a new
+ * session next to it, its conversation moved here, or the last in-app session. Without Remote Control (none yet, or all
+ * archived): a new session, or the Sessions list.
+ */
 @Composable
-fun StartChatDialog(folder: String, hasInApp: Boolean, onNew: () -> Unit, onTakeOver: () -> Unit, onLast: () -> Unit, onDismiss: () -> Unit) {
+fun StartChatDialog(folder: String, hasInApp: Boolean, rcRunning: Boolean = true, onSessions: () -> Unit = {},
+                    onNew: () -> Unit, onTakeOver: () -> Unit, onLast: () -> Unit, onDismiss: () -> Unit) {
     AlertDialog(
         onDismissRequest = onDismiss,
         modifier = Modifier.testTag("start-chat-dialog"),
-        title = { Text("Chat in the app") },
+        title = { Text(if (rcRunning) "Chat in the app" else "Start a session in $folder?") },
         text = {
-            Text("Remote Control is running in $folder. An in-app session can run next to it as its own conversation, or take " +
-                "its conversation over.")
+            Text(if (rcRunning) {
+                "Remote Control is running in $folder. An in-app session can run next to it as its own conversation, or take " +
+                    "its conversation over."
+            } else {
+                "There is no open session here. Start a new one, or choose an earlier conversation from Sessions " +
+                    "(archived ones too)."
+            })
         },
         confirmButton = {
             Column(horizontalAlignment = Alignment.End) {
-                TextButton(onClick = onNew, modifier = Modifier.testTag("start-new")) { Text("New session alongside it") }
-                if (hasInApp) TextButton(onClick = onLast, modifier = Modifier.testTag("start-last")) { Text("Open the last in-app session") }
-                TextButton(onClick = onTakeOver, modifier = Modifier.testTag("start-take-over")) { Text("Move its conversation here (stops Remote Control)") }
+                TextButton(onClick = onNew, modifier = Modifier.testTag("start-new")) {
+                    Text(if (rcRunning) "New session alongside it" else "New session")
+                }
+                if (rcRunning) {
+                    if (hasInApp) TextButton(onClick = onLast, modifier = Modifier.testTag("start-last")) { Text("Open the last in-app session") }
+                    TextButton(onClick = onTakeOver, modifier = Modifier.testTag("start-take-over")) { Text("Move its conversation here (stops Remote Control)") }
+                } else {
+                    TextButton(onClick = onSessions, modifier = Modifier.testTag("start-sessions")) { Text("Choose from Sessions") }
+                }
                 TextButton(onClick = onDismiss) { Text("Cancel") }
             }
         },

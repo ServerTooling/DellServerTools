@@ -621,6 +621,69 @@ class ClaudeChatE2ETest : E2ETest() {
         waitForText("You said: hello there")
     }
 
+    /** A folder whose only session is archived. Remote Control is off: Chat asks instead of reopening it. */
+    private fun archivedOnlySession(): String {
+        agent.hasSessions = true
+        val old = agent.chat.sessionOf(org.json.JSONObject(agent.chat.start("myproject", true).toString()).getString("id"))
+        agent.chat.archive("myproject", old, true)
+        return old
+    }
+
+    @Test
+    fun chatAsksWhenEverySessionIsArchivedAndNewSessionLeavesThemArchived() {
+        val old = archivedOnlySession()
+        pairAndOpen()
+        tapInDeck("chat-myproject")
+        waitForTag("start-chat-dialog")
+        compose.onNodeWithText("Start a session in myproject?").assertExists()
+        assertTrue(compose.onAllNodes(hasTestTag("start-take-over")).fetchSemanticsNodes().isEmpty())
+        tapTag("start-new")
+        waitForTag("chat-empty")
+        assertEquals(2, agent.chat.ids().size)
+        assertEquals(setOf(old), agent.chat.archivedIds())
+        assertEquals(true, org.json.JSONObject(agent.starts.last()).optBoolean("new"))
+        // Back on the deck the new session counts: no question while it is open.
+        compose.onNodeWithContentDescription("Back").performClick()
+        tapInDeck("chat-myproject")
+        waitForTag("chat-input")
+        assertEquals(2, agent.chat.ids().size)
+    }
+
+    @Test
+    fun chooseFromSessionsOpensTheListAndCancelOpensNothing() {
+        archivedOnlySession()
+        val starts = agent.starts.size
+        pairAndOpen()
+        tapInDeck("chat-myproject")
+        waitForTag("start-chat-dialog")
+        tapTag("start-sessions")
+        waitForTag("sessions-sheet")
+        assertEquals(starts, agent.starts.size)
+    }
+
+    @Test
+    fun cancelOnTheQuestionOpensNothing() {
+        archivedOnlySession()
+        val starts = agent.starts.size
+        pairAndOpen()
+        tapInDeck("chat-myproject")
+        waitForTag("start-chat-dialog")
+        compose.onNodeWithText("Cancel").performClick()
+        waitUntil { compose.onAllNodes(hasTestTag("start-chat-dialog")).fetchSemanticsNodes().isEmpty() }
+        assertEquals(starts, agent.starts.size)
+        assertEquals(1, agent.chat.ids().size)
+    }
+
+    @Test
+    fun speakAskstooAndNewSessionOpensInSpeakMode() {
+        archivedOnlySession()
+        pairAndOpen()
+        tapInDeck("speak-myproject")
+        waitForTag("start-chat-dialog")
+        tapTag("start-new")
+        waitForTag("speak-panel")
+    }
+
     /** "Move its conversation here" stops Remote Control and continues its conversation in the app. */
     @Test
     fun takeRemoteControlsConversationOver() {
@@ -640,7 +703,8 @@ class ClaudeChatE2ETest : E2ETest() {
     fun switchBetweenSessionsWithoutLosingOne() {
         agent.hasSessions = true
         pairAndOpen()
-        tapInDeck("chat-myproject")  // Remote Control is off here: no question, the session used last opens
+        tapInDeck("chat-myproject")  // Remote Control is off but no session is open: it asks
+        tapTag("start-new")
         waitForTag("chat-empty")
         val first = agent.chat.ids().single()
         send("hello there")
@@ -688,6 +752,7 @@ class ClaudeChatE2ETest : E2ETest() {
         agent.hasMoveToRemoteControl = true
         pairAndOpen()
         tapInDeck("chat-myproject")
+        tapTag("start-new")
         waitForTag("chat-empty")
         val id = agent.chat.ids().single()
         val session = agent.chat.sessionOf(id)
@@ -778,6 +843,7 @@ class ClaudeChatE2ETest : E2ETest() {
         agent.hasRenameSession = true
         pairAndOpen()
         tapInDeck("chat-myproject")
+        tapTag("start-new")
         waitForTag("chat-empty")
         val session = agent.chat.sessionOf(agent.chat.ids().single())
         send("hello there")

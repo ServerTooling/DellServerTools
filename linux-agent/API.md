@@ -373,7 +373,8 @@ moved to Remote Control (`sessions/remote_control`) and isn't opened in the app 
 At most one of:
 
 - nothing: the chat used last (`lastUsed`; 1.5.0+ leaves out archived ones and ones moved to Remote Control); the very first chat in a folder continues the folder's newest Claude
-  conversation, unless Remote Control is running there (then a new one).
+  conversation, unless Remote Control is running there (then a new one). Archived conversations are never
+  continued this way: with only archived ones left, a new conversation starts (the apps ask first).
 - `"new": true`: a new conversation, next to the others.
 - `"chat": "<id>"` (1.4.0+): that chat; **404** `unknown_chat` if it doesn't exist or belongs to another folder.
 - `"session": "<conversation uuid>"` (1.4.0+): a conversation of the folder from `GET sessions`: its chat, or a new

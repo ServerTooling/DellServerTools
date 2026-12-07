@@ -424,6 +424,8 @@ class Run:
             raise Fail("PC card didn't appear after pairing")
         ui.tap(card)
         tap_node(r"^(Chat|CHAT)$", timeout=30, last=False)
+        # No open session in the folder: Chat asks first ("Start a session in myproject?").
+        tap_node(r"^New session( alongside it)?$", timeout=10, last=False)
         if not ui.find(r"^Message$", edit=True, timeout=30, scroll=False):
             raise Fail("chat didn't open")
         self.voice = Voice()

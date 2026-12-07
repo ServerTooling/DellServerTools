@@ -518,12 +518,14 @@ private fun InAppSessions(f: ClaudeFolder, busy: Boolean, chats: List<ClaudeChat
             modifier = Modifier.padding(top = 4.dp).testTag("inapp-untrusted-${f.name}"))
     }
     Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(top = 8.dp)) {
-        Button(onClick = { if (rcRunning) asking = true else onChat(ChatTarget.Last) }, enabled = !busy && f.trusted,
+        // No open session to continue (none yet, or all archived): ask, never reopen an archived one by itself.
+        Button(onClick = { if (rcRunning || chats.isEmpty()) asking = true else onChat(ChatTarget.Last) }, enabled = !busy && f.trusted,
             modifier = Modifier.testTag("chat-${f.name}")) { Text("Chat") }
         OutlinedButton(onClick = onSessions, enabled = !busy, modifier = Modifier.testTag("sessions-${f.name}")) { Text("Sessions") }
     }
     if (asking) {
-        StartChatDialog(f.name, hasInApp = chats.isNotEmpty(),
+        StartChatDialog(f.name, hasInApp = chats.isNotEmpty(), rcRunning = rcRunning,
+            onSessions = { asking = false; onSessions() },
             onNew = { asking = false; onChat(ChatTarget.New) },
             onTakeOver = { asking = false; onChat(ChatTarget.TakeOver()) },
             onLast = { asking = false; onChat(ChatTarget.Last) },
