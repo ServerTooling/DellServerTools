@@ -87,7 +87,7 @@ class Budget:
         return self.bytes > MAX_BYTES and self.stop("bytes")
 
 
-def _scan_file(path, needle, raw_needle, budget):
+def _scan_file(path, needle, raw_words, budget):
     out = []
     try:
         with open(path, "rb") as fh:
@@ -95,7 +95,8 @@ def _scan_file(path, needle, raw_needle, budget):
                 budget.bytes += len(raw)
                 if len(raw) > MAX_LINE:
                     continue
-                if raw_needle is not None and raw_needle not in raw.lower():
+                low = raw.lower()
+                if raw_words is not None and not all(w in low for w in raw_words):
                     if budget.spent():
                         break
                     continue
@@ -118,9 +119,9 @@ def _scan_file(path, needle, raw_needle, budget):
 
 def search_chats(needle, projects, title_of, budget):
     """projects: folder name -> that folder's transcript directory. Newest conversations are scanned first."""
-    raw_needle = needle.encode() if needle.isascii() and not any(c in needle for c in '"\\') else None
-    if raw_needle is not None:
-        raw_needle = raw_needle.lower()
+    # A quick check on the raw JSON line before decoding it: every word must be in it. Not the phrase itself, since in
+    # the raw line the words may be apart by an escaped newline or several spaces, which snippet() treats as one space.
+    raw_words = [w.encode() for w in needle.split()] if needle.isascii() and not any(c in needle for c in '"\\') else None
     files = []
     for folder, d in projects.items():
         try:
@@ -140,7 +141,7 @@ def search_chats(needle, projects, title_of, budget):
         if budget.spent() or budget.reason:
             break
         budget.files += 1
-        found = _scan_file(p, needle, raw_needle, budget)
+        found = _scan_file(p, needle, raw_words, budget)
         if found:
             hits.append({"folder": folder, "session": p.stem, "title": title_of(p), "updated": int(mtime),
                          "snippets": found})

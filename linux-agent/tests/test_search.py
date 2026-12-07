@@ -71,6 +71,12 @@ class ChatSearchTest(SearchCase):
         self.assertEqual(1, len(self.run_("héllo")["chats"]))
         self.assertEqual(1, len(self.run_('"h')["chats"]))
 
+    def test_a_phrase_matches_across_line_breaks_tabs_and_runs_of_spaces(self):
+        self.conv("a", line("user", "run the deploy\nscript now"))
+        self.conv("b", line("user", "the deploy \t  script"))
+        self.conv("c", line("user", "script before deploy"))
+        self.assertEqual({"a", "b"}, {c["session"] for c in self.run_("deploy script")["chats"]})
+
     def test_bad_lines_are_skipped(self):
         self.conv("a", "not json\n", "[1]\n", line("user", "found me"))
         self.assertEqual(1, len(self.run_("found")["chats"]))
