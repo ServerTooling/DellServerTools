@@ -2,6 +2,7 @@ package com.lilayam.dellservertools.desktop.claude
 
 import com.lilayam.dellservertools.core.ServerProfile
 import com.lilayam.dellservertools.core.ServerType
+import com.lilayam.dellservertools.core.claude.AlertRef
 import com.lilayam.dellservertools.core.claude.ClaudeHostClient
 import com.lilayam.dellservertools.core.claude.ClaudeSigner
 import com.lilayam.dellservertools.core.claude.LiveSession
@@ -70,9 +71,33 @@ class NeedsYouPollerTest {
         poller.pollOnce()
         assertNull(shown.single().link)
         assertFalse(poller.openLast { error("nothing to browse") })
-        assertEquals("pc1", poller.openRequest.value)
+        assertEquals(NeedsYouPoller.OpenRequest("pc1", AlertRef("t1", null)), poller.openRequest.value)
         poller.consumeOpen()
         assertNull(poller.openRequest.value)
+    }
+
+    @Test
+    fun `a click on one finished session asks for that session, on several for the deck`() {
+        agent.liveSessions += FakeClaudeHost.Live("a", "myproject", "Write the docs", "working")
+        agent.liveSessions += FakeClaudeHost.Live("b", "myproject", "Fix the tests", "working")
+        poller.pollOnce()
+        agent.liveSessions.clear()
+        agent.liveSessions += FakeClaudeHost.Live("a", "myproject", "Write the docs", "idle")
+        agent.liveSessions += FakeClaudeHost.Live("b", "myproject", "Fix the tests", "working")
+        poller.pollOnce()
+        assertFalse(poller.openLast { error("nothing to browse") })
+        assertEquals(NeedsYouPoller.OpenRequest("pc1", AlertRef("a", "myproject")), poller.openRequest.value)
+        poller.consumeOpen()
+
+        agent.liveSessions.clear()
+        agent.liveSessions += FakeClaudeHost.Live("a", "myproject", "Write the docs", "idle")
+        agent.liveSessions += FakeClaudeHost.Live("b", "myproject", "Fix the tests", "gone")
+        poller.pollOnce()
+        assertFalse(poller.openLast { error("nothing to browse") })
+        assertEquals(NeedsYouPoller.OpenRequest("pc1", null), poller.openRequest.value)
+
+        // Opening one straight from its alert reads that session only.
+        poller.opened("pc1", "a")
     }
 
     @Test
