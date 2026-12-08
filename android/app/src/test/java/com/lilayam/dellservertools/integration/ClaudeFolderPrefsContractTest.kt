@@ -51,7 +51,7 @@ class ClaudeFolderPrefsContractTest {
     @Test
     fun `the first-time choice of hundreds of long folder names fits in one request on the real agent`() {
         val c = agent.client
-        val names = (1..300).map { "first-time-folder-" + it.toString().padStart(3, '0') + "-" + "x".repeat(30) }
+        val names = (1..400).map { "first-time-folder-" + it.toString().padStart(3, '0') + "-" + "x".repeat(38) }
         names.forEach { c.newFolder(it) }
         val listed = c.folders().folders.map { it.name }
         assertTrue(names.all { it in listed })
