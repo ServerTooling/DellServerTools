@@ -42,6 +42,7 @@ object DeckTest {
         tab("folders")
         if (has("claude-folder-open")) tab("folders")
         pollUntil("folder list") { has("claude-folders") }
+        pollUntil("choice of shown folders") { !has("folders-loading") }
         if (!has("folder-$name") && has("folders-tab-hidden")) onNodeWithTag("folders-tab-hidden").performClick()
         pollUntil("folder $name in the list") {
             onNodeWithTag("claude-folders").performScrollToNode(hasTestTag("folder-$name"))

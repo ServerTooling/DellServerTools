@@ -41,6 +41,7 @@ import com.lilayam.dellservertools.core.claude.DeckFolders
 import com.lilayam.dellservertools.core.claude.DeckInputs
 import com.lilayam.dellservertools.core.claude.DeckNow
 import com.lilayam.dellservertools.core.claude.DeckPage
+import com.lilayam.dellservertools.core.claude.FolderSplit
 import com.lilayam.dellservertools.core.claude.LiveState
 import com.lilayam.dellservertools.core.claude.target
 import com.lilayam.dellservertools.ui.theme.Blueprint
@@ -97,7 +98,8 @@ fun ClaudeHostScreen(profile: ServerProfile, vms: AppViewModels) {
     val inputs = DeckInputs(state.folders, state.chats, live)
     val prefs = prefsState.prefs.takeIf { prefsState.editable }
     val rows = remember(state.folders, state.chats, live, prefs) { DeckFolders.rows(inputs, prefs) }
-    val split = remember(rows, prefs) { DeckFolders.split(rows, prefs) }
+    val prefsPending = prefsState.pending(state.info?.hasFolderPrefs == true)
+    val split = remember(rows, prefs, prefsPending) { if (prefsPending) FolderSplit(emptyList(), emptyList()) else DeckFolders.split(rows, prefs) }
     val now = remember(state.folders, state.chats, live, prefs, state.error, state.info) {
         DeckNow.build(inputs, prefs, loadFailed = state.error != null, loading = state.info == null && state.error == null)
     }
@@ -164,6 +166,7 @@ fun ClaudeHostScreen(profile: ServerProfile, vms: AppViewModels) {
                         split, prefsState.editable, nowSeconds, navState, vm.nav,
                         FoldersActions(open = open, show = vm.prefs::show, hide = vm.prefs::hide, pin = vm.prefs::pin,
                             unpin = vm.prefs::unpin, newFolder = { newFolder = true }),
+                        loading = prefsPending,
                     )
                     else -> SystemPage(
                         profile, state, connectionSummary, live.sessions.count { it.run != null && it.state == LiveState.WORKING },

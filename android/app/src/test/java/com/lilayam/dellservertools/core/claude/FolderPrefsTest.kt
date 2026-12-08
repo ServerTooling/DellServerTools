@@ -45,6 +45,11 @@ class FolderPrefsTest {
     @Test
     fun `hide, show and pin are offered only when the PC keeps the choice`() {
         assertFalse(FolderPrefsState().editable)
+        // Not read yet on an agent that keeps the choice: wait (no flash of every folder); unread or failed otherwise: show all.
+        assertTrue(FolderPrefsState().pending(hasFolderPrefs = true))
+        assertFalse(FolderPrefsState().pending(hasFolderPrefs = false))
+        assertFalse(FolderPrefsState(supported = true, failed = true).pending(hasFolderPrefs = true))
+        assertFalse(FolderPrefsState(supported = true, prefs = prefs()).pending(hasFolderPrefs = true))
         assertFalse(FolderPrefsState(supported = true).editable)
         assertTrue(FolderPrefsState(supported = true, prefs = prefs()).editable)
     }

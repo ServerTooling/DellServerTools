@@ -73,6 +73,7 @@ internal class FoldersActions(
 @Composable
 internal fun FoldersPage(
     split: FolderSplit, editable: Boolean, nowSeconds: Long, nav: DeckNavState, navigator: DeckNavigator, actions: FoldersActions,
+    loading: Boolean = false,
 ) {
     val hidden = editable && nav.tab == FoldersTab.HIDDEN
     val query = if (hidden) nav.hiddenQuery else nav.mineQuery
@@ -111,12 +112,13 @@ internal fun FoldersPage(
                 item(key = "deck/empty") {
                     Text(
                         when {
+                            loading -> "Loading your folders…"
                             query.isNotBlank() -> "No folder matches “${query.trim()}”."
                             hidden -> "No hidden folders. Hide a folder from its menu and it moves here."
                             split.hidden.isNotEmpty() -> "No folders in My folders. Show some from Hidden, or add one with +."
                             else -> "No folders in ~/repos yet. Clone one with +."
                         },
-                        color = Deck.dim, fontSize = BodySp, modifier = Modifier.padding(top = 8.dp).testTag("folders-empty"),
+                        color = Deck.dim, fontSize = BodySp, modifier = Modifier.padding(top = 8.dp).testTag(if (loading) "folders-loading" else "folders-empty"),
                     )
                 }
             }

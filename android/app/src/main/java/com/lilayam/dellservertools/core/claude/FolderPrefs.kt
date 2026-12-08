@@ -78,6 +78,12 @@ data class FolderPrefsState(
 ) {
     /** Hide, Show and pin are offered only when the PC keeps the choice. */
     val editable: Boolean get() = supported && prefs != null
+
+    /**
+     * The agent keeps the choice ([hasFolderPrefs] from its info) but it has not been read yet: showing every
+     * folder meanwhile would flash the ones the person hid, so the Folders page waits instead.
+     */
+    fun pending(hasFolderPrefs: Boolean): Boolean = hasFolderPrefs && prefs == null && !failed
 }
 
 /** The shown/pinned choice for one PC, refreshed with the deck and shared by the Android and Windows screens. */

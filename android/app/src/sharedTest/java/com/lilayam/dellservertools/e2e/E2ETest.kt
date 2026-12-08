@@ -191,6 +191,8 @@ abstract class E2ETest {
             if (hasTag("claude-folder-open")) deckTab("folders")  // already in a folder: the tab goes back to the list
         }
         waitForTag("claude-folders")
+        // The list waits for the PC's choice of shown folders; the hidden ones must not be looked for before it.
+        waitUntil { !hasTag("folders-loading") }
         if (!hasTag("folder-$name")) {
             // A hidden folder lives on the other tab.
             if (hasTag("folders-tab-hidden")) compose.onNodeWithTag("folders-tab-hidden").performClick()
