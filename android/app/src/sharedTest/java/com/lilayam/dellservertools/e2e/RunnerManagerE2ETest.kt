@@ -5,6 +5,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.printToString
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.lilayam.dellservertools.testing.FakeRunnerManager
 import org.junit.After
@@ -63,7 +64,14 @@ class RunnerManagerE2ETest : E2ETest() {
         tap("group-s-this-host")
         type("field-proxmox.max_runners", "3", replace = true)
         compose.onNodeWithTag("runners-save").performClick()
-        waitUntil { manager.runners.saves.get() == 1 }
+        try {
+            waitUntil { manager.runners.saves.get() == 1 }
+        } catch (e: androidx.compose.ui.test.ComposeTimeoutException) {
+            val screen = compose.onAllNodes(androidx.compose.ui.test.isRoot()).printToString(maxDepth = Int.MAX_VALUE)
+            val sent = generateSequence { manager.server.takeRequest(0, java.util.concurrent.TimeUnit.SECONDS) }
+                .map { "${it.method} ${it.path}" }.toList()
+            throw AssertionError("no save; refused=${manager.refused} sent=$sent\n$screen", e)
+        }
         assertEquals("3", manager.runners.lastSave!!["proxmox.max_runners"])
         // Every request after pairing was signed and accepted.
         assertTrue(manager.refused.isEmpty())
