@@ -137,8 +137,8 @@ class ClaudeUiTest {
             onNodeWithTag("msg-retry").assertDoesNotExist()
             onNodeWithText("error: line", substring = true).assertExists()
             assertTrue(agent.chat.sent.isEmpty())
-            // Folded to its first characters; "Show all" unfolds it.
-            onNodeWithTag("msg-expand").assertTextContains("Show all (4,800 characters)")
+            // Folded to its first characters; "Show all" unfolds it. The count is of the text as sent (trailing space trimmed).
+            onNodeWithTag("msg-expand").assertTextContains("Show all (4,799 characters)")
             onNodeWithTag("msg-expand").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
             onNodeWithText("error: line ".repeat(400).trimEnd(), substring = true).assertExists()
             onNodeWithTag("msg-expand").assertTextContains("Show less")
