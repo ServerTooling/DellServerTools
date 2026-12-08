@@ -274,6 +274,7 @@ class FakeClaudeChats {
         val fileIds = req.optJSONArray("files")?.let { a -> (0 until a.length()).map { a.getString(it) } }.orEmpty()
         val fileObjects = fileIds.map { files["${c.id}/$it"]?.first ?: throw Refused(400, "unknown_file", "unknown file") }
         val text = req.optString("text")
+        if (text.length > 100_000) throw Refused(400, "bad_request", "text: a string of at most 100000 characters")
         if (text.isEmpty() && fileIds.isEmpty()) throw Refused(400, "bad_request", "empty message")
         c.ids += id
         if (c.title.isEmpty()) c.title = text.take(60)

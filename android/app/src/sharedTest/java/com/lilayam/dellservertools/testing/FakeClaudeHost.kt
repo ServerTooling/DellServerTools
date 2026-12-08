@@ -68,6 +68,10 @@ class FakeClaudeHost : Closeable {
     var hasMoveToRemoteControl = false
     var hasRenameSession = false
 
+    /** `chat/send` bodies over this many bytes get the agent's 413; lower it to play an older agent (4096). */
+    @Volatile
+    var chatSendMaxBody = 12 * 100_000 + 16 * 1024
+
     /** With [hasChat]: an agent 1.6.3+ whose chats take emoji reactions (`reactions`, `chat/react`). */
     @Volatile
     var hasReactions = false
@@ -451,7 +455,8 @@ class FakeClaudeHost : Closeable {
                     if (f.mode != "app") return error(409, "not_in_app", "This folder runs Remote Control.")
                     json(200, JSONObject().put("chat", chat.start(folder, req.optBoolean("new"))))
                 }
-                route == "/api/v1/chat/send" && method == "POST" -> json(200, chat.send(req))
+                route == "/api/v1/chat/send" && method == "POST" ->
+                    if (body.size > chatSendMaxBody) error(413, "too_large", "request too large") else json(200, chat.send(req))
                 route == "/api/v1/chat/interrupt" && method == "POST" -> { chat.interrupt(req.optString("chat")); ok() }
                 route == "/api/v1/chat/stop" && method == "POST" -> { chat.stop(req.optString("chat")); ok() }
                 route == "/api/v1/chat/delete" && method == "POST" -> { chat.delete(req.optString("chat")); ok() }

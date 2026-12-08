@@ -98,6 +98,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.lilayam.dellservertools.core.ServerProfile
 import com.lilayam.dellservertools.core.claude.ChatFile
 import com.lilayam.dellservertools.core.claude.ChatItem
+import com.lilayam.dellservertools.core.claude.ChatSendFailure
+import com.lilayam.dellservertools.core.claude.LongMessage
 import com.lilayam.dellservertools.core.claude.ChatTime
 import com.lilayam.dellservertools.core.claude.ClaudeAssistant
 import com.lilayam.dellservertools.core.claude.Reactions
@@ -385,14 +387,29 @@ private fun UserBubble(m: ChatItem.Message, vm: ClaudeChatViewModel) {
                 .testTag("msg-user"),
         ) {
             m.files.forEach { f -> Text("📎 ${f.name} · ${size(f.size)}", color = c.text, fontFamily = BlueprintFonts.mono, fontSize = 12.sp) }
-            if (m.text.isNotBlank()) Text(m.text, color = c.text)
+            if (m.text.isNotBlank()) {
+                val folded = remember(m.text) { LongMessage.preview(m.text) }
+                var expanded by rememberSaveable(m.key) { mutableStateOf(false) }
+                Text(if (folded == null || expanded) m.text else folded, color = c.text)
+                if (folded != null) {
+                    TextButton(onClick = { expanded = !expanded }, modifier = Modifier.testTag("msg-expand")) {
+                        Text(if (expanded) "Show less" else LongMessage.showAllLabel(m.text))
+                    }
+                }
+            }
         }
         MessageTime(m.time, m.key)
         when {
             m.failed -> Row {
-                Text("Not sent", color = c.badText, fontSize = 12.sp, modifier = Modifier.padding(top = 12.dp))
-                TextButton(onClick = { vm.retry(m.key.removePrefix("o")) }, modifier = Modifier.testTag("msg-retry")) { Text("Retry") }
-                TextButton(onClick = { vm.discard(m.key.removePrefix("o")) }) { Text("Discard") }
+                // weight(fill = false): a long reason wraps instead of squeezing the buttons into one letter per line.
+                Column(Modifier.weight(1f, fill = false).padding(top = 12.dp, end = 8.dp)) {
+                    Text("Not sent", color = c.badText, fontSize = 12.sp)
+                    m.failReason?.let { Text(it, color = c.muted, fontSize = 12.sp, modifier = Modifier.testTag("msg-fail-reason")) }
+                }
+                if (ChatSendFailure.retryable(m.failReason)) {
+                    TextButton(onClick = { vm.retry(m.key.removePrefix("o")) }, modifier = Modifier.testTag("msg-retry")) { Text("Retry") }
+                }
+                TextButton(onClick = { vm.discard(m.key.removePrefix("o")) }, modifier = Modifier.testTag("msg-discard")) { Text("Discard") }
             }
             m.pending -> Text("Sending…", color = c.muted, fontSize = 11.sp, modifier = Modifier.testTag("msg-pending"))
         }

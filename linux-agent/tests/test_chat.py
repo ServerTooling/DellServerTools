@@ -393,6 +393,46 @@ class ChatTest(unittest.TestCase):
         self.assertEqual("acceptEdits", last[last.index("--permission-mode") + 1])
         self.assertIn("--resume", last)
 
+    def test_a_message_of_the_most_characters_is_sent_whole_even_at_the_worst_escaping(self):
+        cid = self.start()
+        for n, text in enumerate(("a" * chat.MAX_TEXT,                      # plain
+                                  "\x01" * chat.MAX_TEXT,                   # \u0001: 6 bytes each
+                                  "\U0001F600" * chat.MAX_TEXT,             # a surrogate pair: 12 bytes each
+                                  "\"" * chat.MAX_TEXT)):
+            raw = json.dumps({"chat": cid, "id": f"long-message-{n}", "text": text, "voice": False, "files": []}).encode()
+            self.assertLessEqual(len(raw), server.CHAT_SEND_MAX_BODY)
+            code, body = self.agent.signed("POST", "/api/v1/chat/send", raw=raw, secret=SECRET)
+            self.assertEqual(200, code, body)
+            self.events_until(cid, self.ended(n + 1))
+        users = [e["text"] for e in self.get(f"/api/v1/chat/events?chat={cid}&after=0&wait=0")[1]["events"]
+                 if e["type"] == "user"]
+        self.assertEqual(4, len(users))
+        self.assertEqual(chat.MAX_TEXT, len(users[2]))
+        self.assertTrue(all(len(u) == chat.MAX_TEXT for u in users))
+        heard = [e["data"] for e in fake_log() if e["kind"] == "stdin" and e["data"]["type"] == "user"]
+        self.assertIn("\U0001F600" * chat.MAX_TEXT, json.dumps(heard[-2], ensure_ascii=False))
+
+    def test_a_message_over_the_limit_is_a_400_and_other_endpoints_stay_at_4096_bytes(self):
+        cid = self.start()
+        code, body = self.post("/api/v1/chat/send", {"chat": cid, "id": "too-long-1", "text": "a" * (chat.MAX_TEXT + 1)})
+        self.assertEqual((400, "bad_request"), (code, body["code"]))
+        self.assertIn(str(chat.MAX_TEXT), body["error"])
+        # Past the body limit itself: 413 before anything is checked.
+        code, body = self.post("/api/v1/chat/send", {"chat": cid, "id": "too-long-2",
+                                                     "text": "\U0001F600" * chat.MAX_TEXT * 2})
+        self.assertEqual((413, "too_large"), (code, body["code"]))
+        # Everything else keeps 4096, chat endpoints included, and so do near misses of the send path.
+        for path in ("/api/v1/chat/react", "/api/v1/chat/send/x", "/api/v1/chat/sendx", "/api/v1/action", "/api/v1/mode"):
+            code, body = self.post(path, {"chat": cid, "text": "a" * 5000})
+            self.assertEqual((413, "too_large"), (code, body["code"]), path)
+
+    def test_chat_send_checks_come_in_the_same_order_whatever_the_size(self):
+        big = json.dumps({"chat": "0" * 16, "id": "long-message-x", "text": "a" * 50000}).encode()
+        # Not the owner: 403 before the body is read; no CSRF header: 400; unsigned: 401 (the body was read, no more).
+        self.assertEqual(403, self.agent.request("POST", "/api/v1/chat/send", raw=big, login="stranger@example.com")[0])
+        self.assertEqual(400, self.agent.request("POST", "/api/v1/chat/send", raw=big, headers={"X-Requested-With": None})[0])
+        self.assertEqual(401, self.agent.request("POST", "/api/v1/chat/send", raw=big)[0])
+
     def test_resending_the_same_id_does_not_duplicate(self):
         cid = self.start()
         mid, _ = self.send(cid, "once")

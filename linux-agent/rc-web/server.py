@@ -707,6 +707,11 @@ MEMORY_MAX_BODY = 4 * memory.BODY_MAX  # JSON escaping can inflate a body
 # The first-time choice names every folder in use in one request (up to folder_prefs.MAX_NAMES long names), far over
 # MAX_BODY; only that endpoint may be this big, and a signed owner request is the only way to reach it.
 FOLDER_PREFS_MAX_BODY = 1024 * 1024
+# chat/send: MAX_TEXT characters at the worst JSON escaping (12 bytes: a character outside the BMP as two \\uXXXX
+# escapes) plus its other fields (id, voice, up to MAX_FILES_PER_MESSAGE file ids). Only that endpoint may be this
+# big; the runner socket (chat_runner.MAX_REQUEST) must take what it forwards.
+CHAT_SEND_MAX_BODY = 12 * chat.MAX_TEXT + 16 * 1024
+CHAT_SEND_PATH = "/api/v1/chat/send"
 
 # X-App-Version: informational, so unsigned (API.md); anything else is ignored, never logged.
 APP_VERSION = re.compile(r"^[0-9A-Za-z][0-9A-Za-z.+_-]{0,39}$")
@@ -863,8 +868,9 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(400, {"error": "missing header", "code": "missing_header"})
         upload = urllib.parse.urlsplit(self.path).path == "/api/v1/upload"
         prefs = urllib.parse.urlsplit(self.path).path == "/api/v1/folder_prefs"
+        chat_send = urllib.parse.urlsplit(self.path).path == CHAT_SEND_PATH
         body = self._body(chat.MAX_CHUNK if upload else MEMORY_MAX_BODY if self._is_memory()
-                          else FOLDER_PREFS_MAX_BODY if prefs else MAX_BODY)
+                          else FOLDER_PREFS_MAX_BODY if prefs else CHAT_SEND_MAX_BODY if chat_send else MAX_BODY)
         if body is None:
             return self._json(413, {"error": "request too large", "code": "too_large"})
         if self.path == "/api/v1/pair":

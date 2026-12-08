@@ -13,7 +13,8 @@ Traffic is encrypted by Tailscale (WireGuard). Every request passes these checks
    `Tailscale-User-Login` header that `tailscale serve` adds must match this machine's Tailscale
    owner (or a login in `RC_WEB_ALLOW`, comma-separated), case-insensitively. Otherwise **403**.
 2. **POSTs** need `X-Requested-With: claude-rc-web`, otherwise **400** `missing_header`, and a body
-   of at most 4096 bytes (`POST /api/v1/upload`: 4 MiB; `POST /api/v1/folder_prefs`: 1 MiB), otherwise **413** `too_large`.
+   of at most 4096 bytes (`POST /api/v1/upload`: 4 MiB; `POST /api/v1/folder_prefs`: 1 MiB; `POST /api/v1/chat/send`:
+   1.3 MB, room for 100 000 characters at the worst JSON escaping), otherwise **413** `too_large`.
 3. **Signature.** Every `/api/v1/` request except `POST /api/v1/pair` must be signed by a paired
    device (below), otherwise **401** (or **429** `busy`).
 

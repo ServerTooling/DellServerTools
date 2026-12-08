@@ -3,6 +3,7 @@ package com.lilayam.dellservertools.integration
 import com.lilayam.dellservertools.core.claude.CachedChat
 import com.lilayam.dellservertools.core.claude.ChatCache
 import com.lilayam.dellservertools.core.claude.ChatEvent
+import com.lilayam.dellservertools.core.claude.ChatSendFailure
 import com.lilayam.dellservertools.core.claude.ChatSync
 import com.lilayam.dellservertools.core.claude.ChatTarget
 import com.lilayam.dellservertools.core.claude.ChatUploader
@@ -64,6 +65,23 @@ class ClaudeChatContractTest {
         assertTrue(c.info().hasChat)
         assertEquals(ClaudeMode.IN_APP, c.setMode("myproject", ClaudeMode.IN_APP).status.mode)
         return c.startChat("myproject").id
+    }
+
+    @Test
+    fun `a message of 100 000 characters at the worst escaping reaches Claude whole, and one more is refused`() {
+        val c = agent.client
+        val id = chat()
+        val sync = ChatSync(c.chatApi(), id, MemoryCache(), waitSeconds = 5)
+        sync.start(scope)
+        val long = "\uD83D\uDE00".repeat(100_000)  // 12 bytes each as JSON \uXXXX escapes: over a megabyte
+        sync.enqueue(long, voice = false)
+        waitFor("the long message to be answered") { sync.state.value.events.any { it is ChatEvent.Assistant } }
+        val user = sync.state.value.events.filterIsInstance<ChatEvent.User>().single()
+        assertEquals(long, user.text)
+        assertTrue(sync.state.value.outgoing.none { it.failed })
+        val tooLong = assertThrows<ClaudeApiException> { c.sendMessage(id, "toolongmsg1", long + "x", false, emptyList()) }
+        assertEquals(400 to "bad_request", tooLong.httpStatus to tooLong.code)
+        assertEquals(ChatSendFailure.TOO_LONG, ChatSendFailure.reason(tooLong))
     }
 
     @Test
