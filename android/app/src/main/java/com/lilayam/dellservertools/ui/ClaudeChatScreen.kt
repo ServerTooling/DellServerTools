@@ -401,14 +401,15 @@ private fun UserBubble(m: ChatItem.Message, vm: ClaudeChatViewModel) {
         MessageTime(m.time, m.key)
         when {
             m.failed -> Row {
-                Column(Modifier.padding(top = 12.dp, end = 8.dp)) {
+                // weight(fill = false): a long reason wraps instead of squeezing the buttons into one letter per line.
+                Column(Modifier.weight(1f, fill = false).padding(top = 12.dp, end = 8.dp)) {
                     Text("Not sent", color = c.badText, fontSize = 12.sp)
                     m.failReason?.let { Text(it, color = c.muted, fontSize = 12.sp, modifier = Modifier.testTag("msg-fail-reason")) }
                 }
                 if (ChatSendFailure.retryable(m.failReason)) {
                     TextButton(onClick = { vm.retry(m.key.removePrefix("o")) }, modifier = Modifier.testTag("msg-retry")) { Text("Retry") }
                 }
-                TextButton(onClick = { vm.discard(m.key.removePrefix("o")) }) { Text("Discard") }
+                TextButton(onClick = { vm.discard(m.key.removePrefix("o")) }, modifier = Modifier.testTag("msg-discard")) { Text("Discard") }
             }
             m.pending -> Text("Sending…", color = c.muted, fontSize = 11.sp, modifier = Modifier.testTag("msg-pending"))
         }

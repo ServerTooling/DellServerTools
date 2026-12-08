@@ -297,7 +297,8 @@ private fun UserBubble(m: ChatItem.Message, controller: ClaudeChatController) {
         MessageTime(m.time, m.key)
         when {
             m.failed -> Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.padding(end = 8.dp)) {
+                // weight(fill = false): a long reason wraps instead of squeezing the buttons into one letter per line.
+                Column(Modifier.weight(1f, fill = false).padding(end = 8.dp)) {
                     Text("Not sent", color = MaterialTheme.colorScheme.error, fontSize = 12.sp)
                     m.failReason?.let { Text(it, fontSize = 12.sp, modifier = Modifier.testTag("msg-fail-reason")) }
                 }
