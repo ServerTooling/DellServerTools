@@ -163,7 +163,8 @@ class ClaudeChatE2ETest : E2ETest() {
         compose.onNodeWithText("error: line", substring = true).assertExists()
         assertTrue(agent.chat.sent.isEmpty())
         // The long reason wraps beside Discard instead of squeezing it to one letter per line.
-        val discard = compose.onNodeWithTag("msg-discard").fetchSemanticsNode().boundsInRoot
+        // size, not boundsInRoot: the row can sit below Robolectric's small window, where bounds are clipped to zero.
+        val discard = compose.onNodeWithTag("msg-discard").fetchSemanticsNode().size
         assertTrue("Discard is squeezed: $discard", discard.width > discard.height)
         // The bubble is folded, so the reason sits right under it; "Show all" unfolds the whole text and back.
         compose.onNodeWithTag("msg-expand").assertTextEquals("Show all (500 lines)")
