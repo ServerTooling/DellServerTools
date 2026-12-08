@@ -18,6 +18,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performScrollTo
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.compose.ui.test.performTextInput
@@ -456,6 +457,51 @@ class ScreenshotTest : ProxmoxE2ETestBase() {
             shot("d6-deck-system")
         } finally {
             ClaudeChatViewModel.startService = true
+        }
+    }
+
+    /** The GitHub runner manager as its own device: Add tile, pairing form, its card, and its runners screens. */
+    @Test
+    fun runnerManagerScreens() {
+        val manager = com.lilayam.dellservertools.testing.FakeRunnerManager()
+        try {
+            launch()
+            waitForText("GitHub runner manager")
+            scrollListTo("Import .jnlp")
+            shot("m1-home-add-tiles")
+            compose.onNodeWithContentDescription("Help").performClick()
+            compose.onNodeWithText("Security").performScrollTo()
+            shot("m1a-about")
+            compose.onNodeWithText("OK").performClick()
+            tap("add-runner-manager")
+            waitForText("Add GitHub runner manager")
+            type("field-name", "Runner PC")
+            type("field-host", "mypc")
+            hideKeyboard()
+            shot("m2-pair-form")
+            type("field-host", "127.0.0.1", replace = true)
+            type("field-port", manager.port.toString(), replace = true)
+            type("field-pair-code", "123456")
+            tap("save")
+            waitForText("GitHub runner manager · 127.0.0.1:${manager.port}")
+            waitUntil(15_000) { compose.onAllNodesWithText("Paired with", substring = true).fetchSemanticsNodes().isEmpty() }
+            shot("m3-home-device")
+
+            compose.onAllNodesWithText("Runner PC").onLast().performClick()
+            waitForText("1 / 4 runners")
+            shot("m4-runners-overview")
+            compose.onNodeWithTag("runners-tab-Settings").performClick()
+            waitForTag("runners-settings")
+            compose.onNodeWithTag("runners-settings").performScrollToNode(hasTestTag("field-add-target"))
+            shot("m5-runners-settings")
+            back()
+            waitForText("GitHub runner manager · 127.0.0.1:${manager.port}")
+            compose.onNodeWithContentDescription("Edit Runner PC").performClick()
+            waitForText("Paired as", substring = true)
+            hideKeyboard()
+            shot("m6-edit-paired")
+        } finally {
+            manager.close()
         }
     }
 
