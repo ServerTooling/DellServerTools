@@ -198,4 +198,47 @@ class ClaudeAlertsUiTest {
             scope.cancel()
         }
     }
+
+    @Test
+    fun `a click on the alert of an in-app chat opens that chat, a gone session the deck`() = runComposeUiTest {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            FakeClaudeHost().use { agent ->
+                agent.hasChat = true
+                agent.hasSessions = true
+                agent.hasSessionState = true
+                val chat = agent.chat.start("myproject", false)
+                val session = chat.getString("session")
+                val s = Services.open(Files.createTempDirectory("dst-ui").toFile())
+                val shownAlerts = java.util.concurrent.CopyOnWriteArrayList<DesktopAlert>()
+                val alerts = NeedsYouPoller(scope, hosts = { NeedsYouPoller.pairedHosts(s) }, notify = { shownAlerts += it })
+                pair(s, agent, alerts)
+                onNodeWithTag("back").performClick()
+                shows("addLinuxPc")
+                agent.liveSessions += FakeClaudeHost.Live(session, "myproject", "Fix the login bug", "needs_you", "question", "Which branch?", 5.0)
+                alerts.pollOnce()
+                assertEquals(1, shownAlerts.size)
+                runOnIdle { assertTrue(!alerts.openLast { error("an in-app chat has no link") }) }
+                shows("chat-input")
+                assertEquals(listOf(chat.getString("id")), agent.starts.map { org.json.JSONObject(it).getString("chat") })
+                onNodeWithTag("back").performClick()
+                shows("deck-menu")
+
+                // A session that is gone: the deck, and nothing is started.
+                onNodeWithTag("back").performClick()
+                shows("addLinuxPc")
+                agent.liveSessions += FakeClaudeHost.Live("00000000-0000-4000-8000-ffffffffffff", "myproject", "Gone", "needs_you", "input", null, 6.0)
+                alerts.pollOnce()
+                runOnIdle { alerts.openLast { false } }
+                shows("deck-menu")
+                waitForIdle()
+                Thread.sleep(500)
+                waitForIdle()
+                assertTrue(absent("chat-input"))
+                assertEquals(1, agent.starts.size)
+            }
+        } finally {
+            scope.cancel()
+        }
+    }
 }

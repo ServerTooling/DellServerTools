@@ -127,7 +127,14 @@ data class AlertDecision(
 )
 
 /** One finished session in the batched "Finished" notification. */
-data class FinishedItem(val hostId: String, val host: String, val sessionId: String, val name: String, val atSeconds: Long)
+data class FinishedItem(
+    val hostId: String, val host: String, val sessionId: String, val name: String, val atSeconds: Long,
+    /** The listed folder it ran in, and the build's id when it was one (both null in items stored by older versions). */
+    val folder: String? = null, val run: String? = null,
+) {
+    /** What a tap on this session's alert carries to find it again. */
+    val ref: AlertRef get() = AlertRef(sessionId, folder, run)
+}
 
 /**
  * The "Finished" notification's contents: finished sessions pile up into one low-priority notification until the
@@ -146,6 +153,12 @@ data class FinishedBatch(val items: List<FinishedItem> = emptyList()) {
     /** The batch without [hostId]'s sessions (the user opened that PC's Control Deck). */
     fun without(hostId: String) = FinishedBatch(items.filter { it.hostId != hostId })
 
+    /** The batch without one session (opened directly from its alert). */
+    fun without(hostId: String, sessionId: String) = FinishedBatch(items.filter { !(it.hostId == hostId && it.sessionId == sessionId) })
+
+    /** The one finished session, or null when the batch holds none or several (a tap then opens the deck). */
+    val single: FinishedItem? get() = items.singleOrNull()
+
     val isEmpty: Boolean get() = items.isEmpty()
 
     val title: String
@@ -160,7 +173,10 @@ data class FinishedBatch(val items: List<FinishedItem> = emptyList()) {
 
     fun toJson(): JSONArray = JSONArray(items.map {
         JSONObject().put("hostId", it.hostId).put("host", it.host).put("sessionId", it.sessionId).put("name", it.name)
-            .put("at", it.atSeconds)
+            .put("at", it.atSeconds).apply {
+                it.folder?.let { f -> put("folder", f) }
+                it.run?.let { r -> put("run", r) }
+            }
     })
 
     companion object {
@@ -172,7 +188,7 @@ data class FinishedBatch(val items: List<FinishedItem> = emptyList()) {
             if (a == null) return FinishedBatch()
             return FinishedBatch((0 until a.length()).mapNotNull { a.optJSONObject(it) }.map {
                 FinishedItem(it.optString("hostId"), it.optString("host"), it.optString("sessionId"), it.optString("name"),
-                    it.optLong("at"))
+                    it.optLong("at"), it.optString("folder").ifEmpty { null }, it.optString("run").ifEmpty { null })
             })
         }
     }

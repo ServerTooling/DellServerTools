@@ -46,10 +46,11 @@ class MainActivity : ComponentActivity() {
 
     /** A viewer.jnlp opened with / shared to the app creates an iDRAC6 server entry. */
     private fun handleIntent(intent: Intent?) {
-        // A Claude alert without a Remote Control link: that PC's Control Deck.
+        // A Claude alert without a Remote Control link: that PC's Control Deck, or the session it is about.
         intent?.getStringExtra(NeedsYouNotifier.EXTRA_PROFILE)?.let { id ->
-            val p = servers.profile(id)
-            if (p != null && servers.state.value.screen != com.lilayam.dellservertools.ui.Screen.ClaudeHost(id)) servers.open(p)
+            // The deck remembers its page between visits: an alert lands on Now, where what happened is.
+            claude.nav.select(com.lilayam.dellservertools.core.claude.DeckPage.NOW)
+            servers.openAlert(id, NeedsYouNotifier.refOf(intent))
             return
         }
         // A reminder notification: the reminders list.

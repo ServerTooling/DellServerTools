@@ -99,6 +99,18 @@ abstract class E2ETest {
         s.moveToState(Lifecycle.State.RESUMED)
     }
 
+    /** The system Back button, as the running activity gets it. */
+    protected fun pressBack() {
+        (scenario ?: error("launch() first")).onActivity { it.onBackPressedDispatcher.onBackPressed() }
+    }
+
+    /** Delivers [intent] to the running activity, as a tap on a notification does when the app is open. */
+    protected fun newIntent(intent: Intent) {
+        (scenario ?: error("launch() first")).onActivity {
+            InstrumentationRegistry.getInstrumentation().callActivityOnNewIntent(it, intent.setClass(context, MainActivity::class.java))
+        }
+    }
+
     /** Rebuilds the activity, as a rotation or a theme change does (view models survive, screens compose again). */
     protected fun recreate() {
         (scenario ?: error("launch() first")).recreate()
