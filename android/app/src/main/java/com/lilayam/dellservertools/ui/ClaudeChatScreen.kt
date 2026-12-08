@@ -99,6 +99,7 @@ import com.lilayam.dellservertools.core.ServerProfile
 import com.lilayam.dellservertools.core.claude.ChatFile
 import com.lilayam.dellservertools.core.claude.ChatItem
 import com.lilayam.dellservertools.core.claude.ChatSendFailure
+import com.lilayam.dellservertools.core.claude.LongMessage
 import com.lilayam.dellservertools.core.claude.ChatTime
 import com.lilayam.dellservertools.core.claude.ClaudeAssistant
 import com.lilayam.dellservertools.core.claude.Reactions
@@ -386,7 +387,16 @@ private fun UserBubble(m: ChatItem.Message, vm: ClaudeChatViewModel) {
                 .testTag("msg-user"),
         ) {
             m.files.forEach { f -> Text("📎 ${f.name} · ${size(f.size)}", color = c.text, fontFamily = BlueprintFonts.mono, fontSize = 12.sp) }
-            if (m.text.isNotBlank()) Text(m.text, color = c.text)
+            if (m.text.isNotBlank()) {
+                val folded = remember(m.text) { LongMessage.preview(m.text) }
+                var expanded by rememberSaveable(m.key) { mutableStateOf(false) }
+                Text(if (folded == null || expanded) m.text else folded, color = c.text)
+                if (folded != null) {
+                    TextButton(onClick = { expanded = !expanded }, modifier = Modifier.testTag("msg-expand")) {
+                        Text(if (expanded) "Show less" else LongMessage.showAllLabel(m.text))
+                    }
+                }
+            }
         }
         MessageTime(m.time, m.key)
         when {

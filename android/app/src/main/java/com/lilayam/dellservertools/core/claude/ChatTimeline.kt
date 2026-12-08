@@ -290,3 +290,25 @@ object ChatTimeline {
         return ChatView(items, mode, open > 0 || outgoing.any { !it.failed && it.id !in confirmed }, openPermission)
     }
 }
+
+/**
+ * A long message of the user's own (a pasted log) shows folded: the first lines, then "Show all". The whole text is
+ * kept and sent as it is; only the bubble is shorter, so what follows it ("Not sent" and why) stays on screen.
+ */
+object LongMessage {
+    const val MAX_LINES = 12
+    const val MAX_CHARS = 600
+
+    /** The folded text, or null when [text] is short enough to show whole. */
+    fun preview(text: String): String? {
+        val lines = text.trimEnd().lines()
+        if (lines.size <= MAX_LINES && text.length <= MAX_CHARS) return null
+        return lines.take(MAX_LINES).joinToString("\n").take(MAX_CHARS).trimEnd() + "…"
+    }
+
+    /** "Show all (500 lines)" or, for one long line, "Show all (4,800 characters)". */
+    fun showAllLabel(text: String): String {
+        val lines = text.trimEnd().lines().size
+        return if (lines > MAX_LINES) "Show all ($lines lines)" else "Show all (${"%,d".format(java.util.Locale.ROOT, text.length)} characters)"
+    }
+}
