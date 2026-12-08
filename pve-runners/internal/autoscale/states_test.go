@@ -273,7 +273,7 @@ func TestStartedJobLeavesTheQueuedView(t *testing.T) {
 func TestRestartSeesBusyRunnerFromItsJournal(t *testing.T) {
 	now := time.Now()
 	h := newHarness(t, pve.Guest{VMID: 9003, Name: "gh-pve1-small-9003", Type: "lxc", Status: "running",
-		RawTags: strings.Join(append(provision.Tags("small", "example-org", "ephemeral", 8000, now.Add(-time.Hour)),
+		RawTags: strings.Join(append(provision.Tags("small", "example-org", "ephemeral", "8000", now.Add(-time.Hour)),
 			"scaleset-1", "runnerid-7"), ";")})
 	logs := withLog(h)
 	h.svc.AddRunner("gh-pve1-small-9003", 7)

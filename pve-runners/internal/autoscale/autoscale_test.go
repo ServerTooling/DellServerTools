@@ -50,7 +50,7 @@ func newHarness(t *testing.T, guests ...pve.Guest) *harness {
 	h := &harness{svc: svc, pve: f, public: map[string]bool{}}
 	h.l = &Listener{Service: client, Target: org, PoolName: "small", Pool: pool, GroupID: 1, HostID: "pve1",
 		HostMax: cfg.Proxmox.MaxRunners, Host: host,
-		Prov: &provision.Provisioner{Cfg: cfg, Host: host, TmpDir: t.TempDir(), Now: time.Now},
+		Prov: &provision.Provisioner{Cfg: cfg, Host: &provision.PVE{Host: host}, TmpDir: t.TempDir(), Now: time.Now},
 		Private: func(_ context.Context, owner, repo string) (bool, error) {
 			h.mu.Lock()
 			defer h.mu.Unlock()
@@ -175,13 +175,13 @@ func TestRestartAdoptsExistingRunners(t *testing.T) {
 	h := newHarness(t,
 		// Still running its job.
 		pve.Guest{VMID: 9003, Type: "lxc", Status: "running", RawTags: strings.Join(append(
-			provision.Tags("small", "example-org", "ephemeral", 8000, now.Add(-time.Hour)), "scaleset-1"), ";")},
+			provision.Tags("small", "example-org", "ephemeral", "8000", now.Add(-time.Hour)), "scaleset-1"), ";")},
 		// Finished: reconcile will destroy it, so it doesn't count.
 		pve.Guest{VMID: 9004, Type: "lxc", Status: "stopped", RawTags: strings.Join(append(
-			provision.Tags("small", "example-org", "ephemeral", 8000, now.Add(-time.Hour)), "scaleset-1"), ";")},
+			provision.Tags("small", "example-org", "ephemeral", "8000", now.Add(-time.Hour)), "scaleset-1"), ";")},
 		// Another org's scale set 1.
 		pve.Guest{VMID: 9005, Type: "lxc", Status: "running", RawTags: strings.Join(append(
-			provision.Tags("small", "other-org", "ephemeral", 8000, now.Add(-time.Hour)), "scaleset-1"), ";")})
+			provision.Tags("small", "other-org", "ephemeral", "8000", now.Add(-time.Hour)), "scaleset-1"), ";")})
 	h.svc.Assigned = 1
 	h.start(t)
 	eventually(t, "session", func() bool { return h.svc.Sessions() == 1 })
@@ -300,7 +300,7 @@ func TestWarmSpareStaysAfterAJobThenLeaves(t *testing.T) {
 func TestBusyRunnerIsNeverRemoved(t *testing.T) {
 	now := time.Now()
 	tags := func(created time.Time, id string) string {
-		return strings.Join(append(provision.Tags("small", "example-org", "ephemeral", 8000, created),
+		return strings.Join(append(provision.Tags("small", "example-org", "ephemeral", "8000", created),
 			"scaleset-1", "runnerid-"+id), ";")
 	}
 	h := newHarness(t,

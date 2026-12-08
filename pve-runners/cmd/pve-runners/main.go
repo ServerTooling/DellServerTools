@@ -492,14 +492,17 @@ func provisioner(ctx context.Context, cfg *config.Config) (*provision.Provisione
 	if err != nil {
 		return nil, err
 	}
-	p := &provision.Provisioner{Cfg: cfg, Host: host(cfg), GitHub: githubFor(cfg), Now: time.Now, TmpDir: os.TempDir(),
+	p := &provision.Provisioner{Cfg: cfg, Host: &provision.PVE{Host: host(cfg)}, GitHub: githubFor(cfg), Now: time.Now, TmpDir: os.TempDir(),
 		NoLinkedClones: full}
 	if len(imageRefs(cfg)) > 0 {
 		m, err := imageManager(ctx, cfg)
 		if err != nil {
 			return nil, err
 		}
-		p.Templates = func(ctx context.Context, image string) (int, error) { return m.Ensure(ctx, images.ParseRef(image)) }
+		p.Templates = func(ctx context.Context, image string) (string, error) {
+			id, err := m.Ensure(ctx, images.ParseRef(image))
+			return strconv.Itoa(id), err
+		}
 	}
 	return p, nil
 }

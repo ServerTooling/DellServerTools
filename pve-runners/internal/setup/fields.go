@@ -20,6 +20,7 @@ type field struct {
 	Options []string
 	get     func(c *config.Config) string
 	set     func(c *config.Config, v string) error
+	only    string // a backend (config.BackendProxmox/BackendDocker) the field belongs to; empty for both
 }
 
 type section struct {
@@ -79,6 +80,48 @@ func idRange(name, label, help string, p func(c *config.Config) *[2]int) field {
 		}}
 }
 
+// pveOnly and pcOnly mark settings that mean something on one backend only; the other's page leaves
+// them out, and a save keeps their stored values.
+func pveOnly(f field) field { f.only = config.BackendProxmox; return f }
+func pcOnly(f field) field  { f.only = config.BackendDocker; return f }
+
+func backendOf(c *config.Config) string {
+	if c.Docker() {
+		return config.BackendDocker
+	}
+	return config.BackendProxmox
+}
+
+// hostFieldsFor are the sections and fields shown for c's backend; sections left empty are dropped.
+func hostFieldsFor(c *config.Config) []section {
+	var out []section
+	b := backendOf(c)
+	for _, sec := range hostFields() {
+		var fs []field
+		for _, f := range sec.Fields {
+			if f.only == "" || f.only == b {
+				fs = append(fs, f)
+			}
+		}
+		if len(fs) > 0 {
+			out = append(out, section{sec.Title, fs})
+		}
+	}
+	return out
+}
+
+// poolFieldsFor are the pool settings shown for c's backend.
+func poolFieldsFor(c *config.Config) []poolField {
+	var out []poolField
+	b := backendOf(c)
+	for _, f := range poolFields() {
+		if f.only == "" || f.only == b {
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
 func choice(f field, options ...string) field {
 	f.Kind, f.Options = "select", options
 	return f
@@ -90,29 +133,50 @@ func hostFields() []section {
 		{"This host", []field{
 			text("host_id", "Host ID", "Names this host in runner names, so several hosts can serve the same orgs.",
 				func(c *config.Config) *string { return &c.HostID }),
-			text("proxmox.node", "Proxmox node", "", func(c *config.Config) *string { return &c.Proxmox.Node }),
-			number("proxmox.max_runners", "Max runners", "Most runners at once on this host, across all pools.",
-				func(c *config.Config) *int { return &c.Proxmox.MaxRunners }),
-			idRange("proxmox.vmid_range", "Runner guest IDs", "Only tagged guests in this range are ever changed or destroyed.",
-				func(c *config.Config) *[2]int { return &c.Proxmox.VMIDRange }),
-			text("proxmox.pool", "Proxmox resource pool", "", func(c *config.Config) *string { return &c.Proxmox.Pool }),
-			text("proxmox.storage", "Container storage", "Empty picks one that can hold containers.",
-				func(c *config.Config) *string { return &c.Proxmox.Storage }),
-			number("proxmox.min_free_memory_mb", "Min free memory (MB)", "No runner starts if it would leave less free.",
-				func(c *config.Config) *int { return &c.Proxmox.MinFreeMemoryMB }),
-			text("proxmox.bridge", "Network bridge", "Runner NICs attach here; a pool can override it.",
-				func(c *config.Config) *string { return &c.Proxmox.Bridge }),
+			pveOnly(text("proxmox.node", "Proxmox node", "", func(c *config.Config) *string { return &c.Proxmox.Node })),
+			pveOnly(number("proxmox.max_runners", "Max runners", "Most runners at once on this host, across all pools.",
+				func(c *config.Config) *int { return &c.Proxmox.MaxRunners })),
+			pveOnly(idRange("proxmox.vmid_range", "Runner guest IDs", "Only tagged guests in this range are ever changed or destroyed.",
+				func(c *config.Config) *[2]int { return &c.Proxmox.VMIDRange })),
+			pveOnly(text("proxmox.pool", "Proxmox resource pool", "", func(c *config.Config) *string { return &c.Proxmox.Pool })),
+			pveOnly(text("proxmox.storage", "Container storage", "Empty picks one that can hold containers.",
+				func(c *config.Config) *string { return &c.Proxmox.Storage })),
+			pveOnly(number("proxmox.min_free_memory_mb", "Min free memory (MB)", "No runner starts if it would leave less free.",
+				func(c *config.Config) *int { return &c.Proxmox.MinFreeMemoryMB })),
+			pveOnly(text("proxmox.bridge", "Network bridge", "Runner NICs attach here; a pool can override it.",
+				func(c *config.Config) *string { return &c.Proxmox.Bridge })),
+			pcOnly(number("machine.max_runners", "Max runners", "Most runners at once on this PC; 0 works it out from "+
+				"the shares below (one runner per 8 GB).", func(c *config.Config) *int { return &c.Machine.MaxRunners })),
+			pcOnly(number("machine.cpu_percent", "Share of cores for runners (%)", "Pools with 0 cores split this share.",
+				func(c *config.Config) *int { return &c.Machine.CPUPercent })),
+			pcOnly(number("machine.memory_percent", "Share of memory for runners (%)", "Pools with 0 memory split this share.",
+				func(c *config.Config) *int { return &c.Machine.MemoryPercent })),
+			pcOnly(number("machine.min_free_memory_mb", "Min free memory (MB)", "No runner starts if it would leave less free.",
+				func(c *config.Config) *int { return &c.Machine.MinFreeMemoryMB })),
+			pcOnly(idRange("machine.id_range", "Runner IDs", "Runner containers are named gh-runner-<id>; only those "+
+				"with an ID in this range are ever changed or removed.", func(c *config.Config) *[2]int { return &c.Machine.IDRange })),
 			boolean("autoscale.enabled", "Autoscale", "Start a runner for each queued job.",
 				func(c *config.Config) *bool { return &c.Autoscale.Enabled }),
 			duration("autoscale.start_grace", "Runner start grace", "How long a new runner may take to connect to "+
 				"GitHub before it is replaced (default 3m).", func(c *config.Config) *time.Duration { return &c.Autoscale.StartGrace }),
 		}},
+		{"Availability", []field{
+			pcOnly(choice(text("machine.availability", "Take jobs", "always: whenever there is room. idle: not while "+
+				"the PC is busy with other work. hours: only inside the hours below.",
+				func(c *config.Config) *string { return &c.Machine.Availability }), "always", "idle", "hours")),
+			pcOnly(text("machine.hours", "Hours", "Daily window in the PC's time, such as 22:00-07:00.",
+				func(c *config.Config) *string { return &c.Machine.Hours })),
+			pcOnly(number("machine.busy_cpu_percent", "Busy above CPU (%)", "With idle: CPU use outside the runners that counts as busy.",
+				func(c *config.Config) *int { return &c.Machine.BusyCPUPercent })),
+			pcOnly(number("machine.busy_memory_percent", "Busy above memory (%)", "With idle: memory use outside the runners that counts as busy.",
+				func(c *config.Config) *int { return &c.Machine.BusyMemoryPercent })),
+		}},
 		{"Network", []field{
-			optBool("network.isolate", "Isolate runners from the LAN", "Needs the datacenter firewall on.",
-				func(c *config.Config) **bool { return &c.Network.Isolate }),
-			strList("network.blocked", "Blocked ranges", "Comma-separated CIDRs runners cannot reach.",
-				func(c *config.Config) *[]string { return &c.Network.Blocked }),
-			{Name: "network.allow", Label: "LAN exceptions", Kind: "text",
+			pveOnly(optBool("network.isolate", "Isolate runners from the LAN", "Needs the datacenter firewall on.",
+				func(c *config.Config) **bool { return &c.Network.Isolate })),
+			pveOnly(strList("network.blocked", "Blocked ranges", "Comma-separated CIDRs runners cannot reach.",
+				func(c *config.Config) *[]string { return &c.Network.Blocked })),
+			{only: config.BackendProxmox, Name: "network.allow", Label: "LAN exceptions", Kind: "text",
 				Help: "proto/port or proto/port@dest, comma-separated, such as udp/53, tcp/53@192.0.2.1.",
 				get:  func(c *config.Config) string { return fmtAllow(c.Network.Allow) },
 				set: func(c *config.Config, v string) (err error) {
@@ -132,10 +196,10 @@ func hostFields() []section {
 			number("images.retention_days", "Keep images (days)", "The newest, pinned and in-use images are always kept.",
 				func(c *config.Config) *int { return &c.Images.RetentionDays }),
 			text("images.repo", "Image repository", "", func(c *config.Config) *string { return &c.Images.Repo }),
-			idRange("images.vmid_range", "Template guest IDs", "Must not overlap the runner guest IDs.",
-				func(c *config.Config) *[2]int { return &c.Images.VMIDRange }),
-			text("images.cache_storage", "Image cache storage", "", func(c *config.Config) *string { return &c.Images.CacheStorage }),
-			number("images.rootfs_gb", "Template disk (GB)", "", func(c *config.Config) *int { return &c.Images.RootfsGB }),
+			pveOnly(idRange("images.vmid_range", "Template guest IDs", "Must not overlap the runner guest IDs.",
+				func(c *config.Config) *[2]int { return &c.Images.VMIDRange })),
+			pveOnly(text("images.cache_storage", "Image cache storage", "", func(c *config.Config) *string { return &c.Images.CacheStorage })),
+			pveOnly(number("images.rootfs_gb", "Template disk (GB)", "", func(c *config.Config) *int { return &c.Images.RootfsGB })),
 			duration("images.check_interval", "Check for new images every", "",
 				func(c *config.Config) *time.Duration { return &c.Images.CheckInterval }),
 			strList("images.docker_images", "Docker images in templates",
@@ -188,6 +252,7 @@ type poolField struct {
 	Options          []string
 	get              func(p *config.Pool) string
 	set              func(p *config.Pool, v string) error
+	only             string // as field.only
 }
 
 func poolFields() []poolField {
@@ -204,9 +269,10 @@ func poolFields() []poolField {
 	mode := str("mode", "Mode", func(p *config.Pool) *string { return &p.Mode })
 	// Permanent runners are planned; config validation refuses them until then, so the page does not offer them.
 	mode.Kind, mode.Options = "select", []string{"ephemeral"}
+	pve := func(f poolField) poolField { f.only = config.BackendProxmox; return f }
 	return []poolField{
 		str("image", "Image (empty to use a template ID)", func(p *config.Pool) *string { return &p.Image }),
-		num("template", "Template ID (when no image)", func(p *config.Pool) *int { return &p.Template }),
+		pve(num("template", "Template ID (when no image)", func(p *config.Pool) *int { return &p.Template })),
 		mode,
 		{Key: "labels", Label: "Labels (comma-separated)", Kind: "text",
 			get: func(p *config.Pool) string { return strings.Join(p.Labels, ", ") },
@@ -232,7 +298,7 @@ func poolFields() []poolField {
 		{Key: "cache", Label: "Shared cache (tools and packages kept between jobs)", Kind: "bool",
 			get: func(p *config.Pool) string { return strconv.FormatBool(p.Cache) },
 			set: func(p *config.Pool, v string) error { p.Cache = checked(v); return nil }},
-		{Key: "full_clone", Label: "Full clones", Kind: "bool",
+		{only: config.BackendProxmox, Key: "full_clone", Label: "Full clones", Kind: "bool",
 			get: func(p *config.Pool) string { return strconv.FormatBool(p.FullClone) },
 			set: func(p *config.Pool, v string) error { p.FullClone = checked(v); return nil }},
 		{Key: "max_lifetime", Label: "Max lifetime (empty for none)", Kind: "text",
@@ -241,8 +307,8 @@ func poolFields() []poolField {
 				p.MaxLifetime, err = parseDur("max_lifetime", v)
 				return err
 			}},
-		str("bridge", "Bridge (empty for the host's)", func(p *config.Pool) *string { return &p.Bridge }),
-		num("vlan", "VLAN (0 for none)", func(p *config.Pool) *int { return &p.VLAN }),
+		pve(str("bridge", "Bridge (empty for the host's)", func(p *config.Pool) *string { return &p.Bridge })),
+		pve(num("vlan", "VLAN (0 for none)", func(p *config.Pool) *int { return &p.VLAN })),
 		str("scale_set", "Scale set (empty for the first label)", func(p *config.Pool) *string { return &p.ScaleSet }),
 	}
 }

@@ -6,6 +6,7 @@ package cache
 import (
 	"context"
 	"fmt"
+	"github.com/ServerTooling/DellServerTools/pve-runners/internal/guest"
 	"strconv"
 	"strings"
 
@@ -47,7 +48,7 @@ const (
 )
 
 // Run measures each owner's folder and empties the ones mode picks, unless runners are using them.
-func Run(ctx context.Context, cfg *config.Config, h *pve.Host, mode Mode) ([]Result, error) {
+func Run(ctx context.Context, cfg *config.Config, h guest.Host, mode Mode) ([]Result, error) {
 	runners, err := h.Runners(ctx)
 	if err != nil {
 		return nil, err

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/ServerTooling/DellServerTools/pve-runners/internal/config"
+	"github.com/ServerTooling/DellServerTools/pve-runners/internal/pairing"
 )
 
 // In the service the server is the JSON API the DellServerTools app uses for status, settings and
@@ -35,6 +36,15 @@ type Service struct {
 	Actions []Action
 	// Ctx ends running actions when the service stops.
 	Ctx context.Context
+
+	// Signed, when set, replaces Check (the GitHub runner manager on a PC): the app pairs once with a
+	// code from `gh-runner-manager pair` and signs every request (internal/pairing). Owner then names the
+	// machine's Tailscale owner, and every request, pages included, must come through tailscale serve on
+	// loopback carrying that Tailscale-User-Login.
+	Signed *pairing.Store
+	Owner  func(ctx context.Context) (string, error)
+	// Info is what GET /api/v1/info and a pairing answer carry besides the device name.
+	Info func() map[string]any
 }
 
 // oldSessionFile held the logins of the browser settings page this replaced; nothing reads it now.
@@ -48,6 +58,10 @@ func (s *Server) serviceHandler(mux *http.ServeMux) http.Handler {
 	mux.HandleFunc("GET /app/new", s.newAppFromLink)
 	api := s.apiHandler()
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if s.Service.Signed != nil && !s.tailscaleOwner(r) {
+			apiCodeError(w, http.StatusForbidden, "not_owner", "only this machine's Tailscale owner, through tailscale serve")
+			return
+		}
 		if strings.HasPrefix(r.URL.Path, "/api/") {
 			api.ServeHTTP(w, r)
 			return
@@ -91,7 +105,7 @@ func (s *Server) apply(form url.Values) (*config.Config, error) {
 		return nil, err
 	}
 	var errs []error
-	for _, sec := range hostFields() {
+	for _, sec := range hostFieldsFor(c) {
 		for _, f := range sec.Fields {
 			errs = append(errs, f.set(c, strings.TrimSpace(form.Get(f.Name))))
 		}
@@ -101,7 +115,7 @@ func (s *Server) apply(form url.Values) (*config.Config, error) {
 			delete(c.Pools, name)
 			continue
 		}
-		for _, f := range poolFields() {
+		for _, f := range poolFieldsFor(c) {
 			errs = append(errs, f.set(c.Pools[name], strings.TrimSpace(form.Get("pool."+name+"."+f.Key))))
 		}
 	}

@@ -95,6 +95,9 @@ type Server struct {
 	runs   map[string]*actionRun // latest run of each action
 	apiOK  map[string]time.Time  // app credentials Proxmox accepted lately: SHA-256 -> until
 	links  map[string]appLink    // one-time links to add an org or account, by key
+	// owner is the Tailscale owner login (Service.Owner), cached until ownerUntil.
+	owner      string
+	ownerUntil time.Time
 }
 
 func NewServer(cfg *config.Config, configPath string) (*Server, error) {

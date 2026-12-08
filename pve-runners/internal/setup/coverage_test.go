@@ -13,6 +13,8 @@ import (
 // notOnThePage are config keys the app sets another way, or deliberately leaves alone.
 var notOnThePage = map[string]string{
 	"version":                    "written by config migration",
+	"backend":                    "chosen by the installer: pve-runners is proxmox, gh-runner-manager docker",
+	"machine.docker_host":        "set by setup.sh to the runner user's rootless Docker socket",
 	"docker":                     "left by builds with docker pools; read and dropped",
 	"notify.webhook_url_file":    "the page takes the URL itself and writes the file",
 	"logs.token_file":            "the page takes the token itself and writes the file",
@@ -90,38 +92,47 @@ func TestEveryConfigSettingIsOnThePage(t *testing.T) {
 // changed is a valid value different from the default for each field, so saving proves the field
 // reaches the config file and comes back on the page.
 var changed = map[string]string{
-	"host_id":                    "pve-b",
-	"proxmox.node":               "pve2",
-	"proxmox.max_runners":        "9",
-	"proxmox.vmid_range":         "8000-8099",
-	"proxmox.pool":               "ci",
-	"proxmox.storage":            "local-zfs",
-	"proxmox.min_free_memory_mb": "3072",
-	"proxmox.bridge":             "vmbr4",
-	"network.blocked":            "192.0.2.0/24, 198.51.100.0/24",
-	"network.allow":              "udp/53@192.0.2.1, tcp/443",
-	"network.dns":                "192.0.2.53",
-	"images.docker_images":       "postgres:16, nginx:alpine",
-	"cache.dir":                  "/srv/runner-cache",
-	"cache.max_gb":               "20",
-	"images.retention_days":      "7",
-	"images.repo":                "example-org/images",
-	"images.vmid_range":          "9600-9699",
-	"images.cache_storage":       "nfs-iso",
-	"images.rootfs_gb":           "24",
-	"images.check_interval":      "2h",
-	"update.channel":             "stable",
-	"update.interval":            "3h",
-	"update.repo":                "example-org/pve-runners",
-	"notify.format":              "slack",
-	"logs.url":                   "https://logs.example.com",
-	"logs.user":                  "42",
-	"logs.interval":              "30s",
-	"autoscale.start_grace":      "5m",
-	"github.api_url":             "https://github.example.com/api/v3",
-	"github.runner_version":      "2.330.0",
-	"github.runner_sha256":       strings.Repeat("ab", 32),
-	"web.listen":                 "127.0.0.1:9443",
+	"host_id":                     "pve-b",
+	"proxmox.node":                "pve2",
+	"proxmox.max_runners":         "9",
+	"proxmox.vmid_range":          "8000-8099",
+	"proxmox.pool":                "ci",
+	"proxmox.storage":             "local-zfs",
+	"proxmox.min_free_memory_mb":  "3072",
+	"proxmox.bridge":              "vmbr4",
+	"network.blocked":             "192.0.2.0/24, 198.51.100.0/24",
+	"network.allow":               "udp/53@192.0.2.1, tcp/443",
+	"network.dns":                 "192.0.2.53",
+	"images.docker_images":        "postgres:16, nginx:alpine",
+	"cache.dir":                   "/srv/runner-cache",
+	"cache.max_gb":                "20",
+	"images.retention_days":       "7",
+	"images.repo":                 "example-org/images",
+	"images.vmid_range":           "9600-9699",
+	"images.cache_storage":        "nfs-iso",
+	"images.rootfs_gb":            "24",
+	"images.check_interval":       "2h",
+	"update.channel":              "stable",
+	"update.interval":             "3h",
+	"update.repo":                 "example-org/pve-runners",
+	"notify.format":               "slack",
+	"logs.url":                    "https://logs.example.com",
+	"logs.user":                   "42",
+	"logs.interval":               "30s",
+	"autoscale.start_grace":       "5m",
+	"github.api_url":              "https://github.example.com/api/v3",
+	"github.runner_version":       "2.330.0",
+	"github.runner_sha256":        strings.Repeat("ab", 32),
+	"web.listen":                  "127.0.0.1:9443",
+	"machine.max_runners":         "4",
+	"machine.cpu_percent":         "60",
+	"machine.memory_percent":      "40",
+	"machine.min_free_memory_mb":  "2048",
+	"machine.id_range":            "7000-7049",
+	"machine.availability":        "hours",
+	"machine.hours":               "22:00-07:00",
+	"machine.busy_cpu_percent":    "50",
+	"machine.busy_memory_percent": "75",
 }
 
 var changedPool = map[string]string{
@@ -146,11 +157,17 @@ var changedPool = map[string]string{
 // Every field on the page is changed and saved at once; each must land in the config file and show
 // on the page again as it was entered.
 func TestEveryFieldSavesAndShowsAgain(t *testing.T) {
-	s, srv, saved, path := settingsServer(t)
+	for _, b := range []string{config.BackendProxmox, config.BackendDocker} {
+		t.Run(b, func(t *testing.T) { everyFieldSavesAndShowsAgain(t, b) })
+	}
+}
+
+func everyFieldSavesAndShowsAgain(t *testing.T, backend string) {
+	s, srv, saved, path := settingsServerFor(t, backend)
 	before := s.Cfg
 	form := currentValues(before)
 	want := map[string]string{}
-	for _, sec := range hostFields() {
+	for _, sec := range hostFieldsFor(before) {
 		for _, f := range sec.Fields {
 			if f.Kind == "bool" {
 				// Flip every switch.
@@ -174,7 +191,7 @@ func TestEveryFieldSavesAndShowsAgain(t *testing.T) {
 		}
 	}
 	// Turning network isolation on needs the firewall, which only matters when spawning; saving is fine.
-	for _, f := range poolFields() {
+	for _, f := range poolFieldsFor(before) {
 		name := "pool.default." + f.Key
 		if f.Kind == "bool" {
 			want[name] = map[string]string{"true": "false", "false": "true"}[f.get(before.Pools["default"])]
@@ -182,6 +199,9 @@ func TestEveryFieldSavesAndShowsAgain(t *testing.T) {
 			continue
 		}
 		v, ok := changedPool[f.Key]
+		if f.Key == "image" && backend == config.BackendDocker {
+			v = "ubuntu-latest@template-ubuntu-latest-20261201-7" // a PC has no template IDs
+		}
 		if !ok {
 			t.Errorf("no test value for pool field %s; add one to changedPool", f.Key)
 			continue
@@ -200,14 +220,14 @@ func TestEveryFieldSavesAndShowsAgain(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, sec := range hostFields() {
+	for _, sec := range hostFieldsFor(before) {
 		for _, f := range sec.Fields {
 			if v := f.get(got); v != want[f.Name] {
 				t.Errorf("%s saved as %q, want %q", f.Name, v, want[f.Name])
 			}
 		}
 	}
-	for _, f := range poolFields() {
+	for _, f := range poolFieldsFor(before) {
 		if v := f.get(got.Pools["default"]); v != want["pool.default."+f.Key] {
 			t.Errorf("pool.default.%s saved as %q, want %q", f.Key, v, want["pool.default."+f.Key])
 		}

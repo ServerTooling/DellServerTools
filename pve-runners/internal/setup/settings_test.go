@@ -19,13 +19,13 @@ import (
 // currentValues is what the app sends back unchanged: every field's current value.
 func currentValues(c *config.Config) url.Values {
 	v := url.Values{}
-	for _, sec := range hostFields() {
+	for _, sec := range hostFieldsFor(c) {
 		for _, f := range sec.Fields {
 			v.Set(f.Name, f.get(c))
 		}
 	}
 	for _, name := range c.PoolNames() {
-		for _, f := range poolFields() {
+		for _, f := range poolFieldsFor(c) {
 			v.Set("pool."+name+"."+f.Key, f.get(c.Pools[name]))
 		}
 	}
@@ -37,9 +37,17 @@ func currentValues(c *config.Config) url.Values {
 
 // settingsServer is the service with a config holding one org; goodToken passes its credential check.
 func settingsServer(t *testing.T) (*Server, *httptest.Server, *int, string) {
+	return settingsServerFor(t, config.BackendProxmox)
+}
+
+// settingsServerFor is settingsServer for a backend; with docker it is the GitHub runner manager's.
+func settingsServerFor(t *testing.T, backend string) (*Server, *httptest.Server, *int, string) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "config.yaml")
 	cfg := config.Initial("pve1")
+	if backend == config.BackendDocker {
+		cfg = config.InitialPC("mypc")
+	}
 	cfg.Targets = []config.Target{{Org: "example-org", AppID: 1, InstallationID: 2, Pools: []string{"default"}}}
 	if err := cfg.Save(path); err != nil {
 		t.Fatal(err)
