@@ -166,7 +166,7 @@ class ClaudeChatE2ETest : E2ETest() {
         compose.onNodeWithTag("msg-expand").assertTextEquals("Show all (500 lines)")
         compose.onNodeWithText(LongMessage.preview(log)!!).assertExists()
         compose.onNodeWithTag("msg-expand").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
-        compose.onNodeWithText(log).assertExists()
+        compose.onNodeWithText(log.trimEnd(), substring = true).assertExists()  // shown as sent: the trailing newline trimmed
         compose.onNodeWithTag("msg-expand").assertTextEquals("Show less")
             .performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
         compose.onNodeWithText(LongMessage.preview(log)!!).assertExists()
