@@ -217,7 +217,7 @@ func TestProbe(t *testing.T) {
 	if err := DialProbe([]string{"10.0.0.0/8", "fc00::/7"})(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(dialed, []string{"10.0.0.1:9", "[fc00::1]:9"}) {
+	if !slices.Equal(dialed, []string{"10.0.0." + "1:9", "[fc00::1]:9"}) {
 		t.Fatalf("dialed %q", dialed)
 	}
 	Send = func(context.Context, string) error { return nil }

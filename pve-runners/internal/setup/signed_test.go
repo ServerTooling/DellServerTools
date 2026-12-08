@@ -35,7 +35,7 @@ func signedServer(t *testing.T) (*Server, *httptest.Server, *pairing.Store) {
 	store := &pairing.Store{Dir: filepath.Join(dir, "devices")}
 	s, _ := NewServer(cfg, path)
 	s.Service = &Service{SecretDir: dir, Signed: store,
-		Owner: func(context.Context) (string, error) { return "Owner@Example.com", nil },
+		Owner: func(context.Context) (string, error) { return "OWNER@example.com", nil },
 		Info:  func() map[string]any { return map[string]any{"version": "test"} }}
 	srv := httptest.NewServer(s.Handler())
 	t.Cleanup(srv.Close)
