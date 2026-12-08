@@ -6,7 +6,7 @@ import stat
 import threading
 import unittest
 
-from helpers import HOME, ROOT, Running, server
+from helpers import HOME, OWNER, ROOT, Running, server
 
 SECRET = "ab" * 32
 FILE = HOME / ".config" / "claude-control" / "folder-prefs.json"
@@ -152,7 +152,22 @@ class FolderPrefsTest(unittest.TestCase):
 
     def test_other_endpoints_keep_the_small_limit_and_prefs_has_its_own_cap(self):
         self.assertEqual(413, self.agent.signed("POST", "/api/v1/action", {"folder": "pa", "action": "x" * 5000}, secret=SECRET)[0])
-        self.assertEqual(413, self.post({"show": ["a" * (2 * 1024 * 1024)]})[0])
+        self.assertEqual(413, self.oversized_post("/api/v1/folder_prefs", 2 * 1024 * 1024))
+
+    def oversized_post(self, path, length):
+        """Only the headers of a too-big body: the agent refuses on Content-Length without reading it, so a client
+        still writing a real 2 MiB body could get a broken pipe instead of the 413."""
+        import http.client
+        conn = http.client.HTTPConnection("127.0.0.1", self.agent.port, timeout=30)
+        try:
+            conn.putrequest("POST", path)
+            for k, v in {"Tailscale-User-Login": OWNER, "X-Requested-With": "claude-rc-web",
+                         "Content-Type": "application/json", "Content-Length": str(length)}.items():
+                conn.putheader(k, v)
+            conn.endheaders()
+            return conn.getresponse().status
+        finally:
+            conn.close()
 
     def test_a_failing_lock_setup_does_not_hang_later_requests(self):
         import unittest.mock
