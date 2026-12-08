@@ -56,7 +56,7 @@ class RunnerManagerE2ETest : E2ETest() {
         // Its card opens the runners screens directly.
         compose.onNodeWithText("Runner PC").performClick()
         waitForText("1 / 4 runners")
-        waitForText("GH-RUNNER-MANAGER · PVE1 · BUILD-30")
+        waitForText("gh-runner-manager · pve1 · build-30")
 
         compose.onNodeWithTag("runners-tab-Settings").performClick()
         compose.onNodeWithTag("runners-settings").performScrollToNode(hasTestTag("group-s-this-host"))
