@@ -8,6 +8,7 @@ import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.runComposeUiTest
@@ -136,6 +137,14 @@ class ClaudeUiTest {
             onNodeWithTag("msg-retry").assertDoesNotExist()
             onNodeWithText("error: line", substring = true).assertExists()
             assertTrue(agent.chat.sent.isEmpty())
+            // The long reason wraps beside Discard instead of squeezing it to one letter per line.
+            val discard = onNodeWithTag("msg-discard").fetchSemanticsNode().boundsInRoot
+            assertTrue(discard.width > discard.height, "Discard is squeezed: $discard")
+            // Folded to its first characters; "Show all" unfolds it. The count is of the text as sent (trailing space trimmed).
+            onNodeWithTag("msg-expand").assertTextContains("Show all (4,799 characters)")
+            onNodeWithTag("msg-expand").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+            onNodeWithText("error: line ".repeat(400).trimEnd(), substring = true).assertExists()
+            onNodeWithTag("msg-expand").assertTextContains("Show less")
         }
     }
 

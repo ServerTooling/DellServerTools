@@ -57,6 +57,7 @@ import com.lilayam.dellservertools.core.ServerProfile
 import com.lilayam.dellservertools.core.claude.ChatFile
 import com.lilayam.dellservertools.core.claude.ChatItem
 import com.lilayam.dellservertools.core.claude.ChatSendFailure
+import com.lilayam.dellservertools.core.claude.LongMessage
 import com.lilayam.dellservertools.core.claude.ChatTarget
 import com.lilayam.dellservertools.core.claude.ChatTime
 import com.lilayam.dellservertools.core.claude.ClaudeAssistant
@@ -282,12 +283,22 @@ private fun UserBubble(m: ChatItem.Message, controller: ClaudeChatController) {
                 .padding(12.dp).testTag("msg-user"),
         ) {
             m.files.forEach { f -> Text("📎 ${f.name} · ${size(f.size)}", fontFamily = FontFamily.Monospace, fontSize = 12.sp) }
-            if (m.text.isNotBlank()) Text(m.text)
+            if (m.text.isNotBlank()) {
+                val folded = remember(m.text) { LongMessage.preview(m.text) }
+                var expanded by remember(m.key) { mutableStateOf(false) }
+                Text(if (folded == null || expanded) m.text else folded)
+                if (folded != null) {
+                    TextButton(onClick = { expanded = !expanded }, modifier = Modifier.testTag("msg-expand")) {
+                        Text(if (expanded) "Show less" else LongMessage.showAllLabel(m.text))
+                    }
+                }
+            }
         }
         MessageTime(m.time, m.key)
         when {
             m.failed -> Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.padding(end = 8.dp)) {
+                // weight(fill = false): a long reason wraps instead of squeezing the buttons into one letter per line.
+                Column(Modifier.weight(1f, fill = false).padding(end = 8.dp)) {
                     Text("Not sent", color = MaterialTheme.colorScheme.error, fontSize = 12.sp)
                     m.failReason?.let { Text(it, fontSize = 12.sp, modifier = Modifier.testTag("msg-fail-reason")) }
                 }

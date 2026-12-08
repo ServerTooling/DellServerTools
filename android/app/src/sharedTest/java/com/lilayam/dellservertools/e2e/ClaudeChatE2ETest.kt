@@ -27,6 +27,7 @@ import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.longClick
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.lilayam.dellservertools.core.claude.LongMessage
 import com.lilayam.dellservertools.core.claude.ChatTime
 import com.lilayam.dellservertools.testing.FakeClaudeHost
 import com.lilayam.dellservertools.core.voice.VoiceName
@@ -161,6 +162,18 @@ class ClaudeChatE2ETest : E2ETest() {
         assertTrue(compose.onAllNodes(hasTestTag("msg-retry")).fetchSemanticsNodes().isEmpty())
         compose.onNodeWithText("error: line", substring = true).assertExists()
         assertTrue(agent.chat.sent.isEmpty())
+        // The long reason wraps beside Discard instead of squeezing it to one letter per line.
+        // size, not boundsInRoot: the row can sit below Robolectric's small window, where bounds are clipped to zero.
+        val discard = compose.onNodeWithTag("msg-discard").fetchSemanticsNode().size
+        assertTrue("Discard is squeezed: $discard", discard.width > discard.height)
+        // The bubble is folded, so the reason sits right under it; "Show all" unfolds the whole text and back.
+        compose.onNodeWithTag("msg-expand").assertTextEquals("Show all (500 lines)")
+        compose.onNodeWithText(LongMessage.preview(log)!!).assertExists()
+        compose.onNodeWithTag("msg-expand").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+        compose.onNodeWithText(log.trimEnd(), substring = true).assertExists()  // shown as sent: the trailing newline trimmed
+        compose.onNodeWithTag("msg-expand").assertTextEquals("Show less")
+            .performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+        compose.onNodeWithText(LongMessage.preview(log)!!).assertExists()
     }
 
     @Test
