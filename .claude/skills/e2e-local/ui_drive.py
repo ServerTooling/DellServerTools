@@ -7,7 +7,7 @@ contract_agent.py, counts loopback callers as the Tailscale owner: the emulator'
 That is test-harness only; the product's checks are untouched. It issues a one-time pairing code, which this
 script types into the app (never printed).
 
-Flow: open app -> add "Linux PC (Claude)" (10.0.2.2:<port>, code) -> open the PC -> Chat on myproject -> type a
+Flow: open app -> add "Linux PC (Claude)" (10.0.2.2:<port>, code) -> open the PC -> Folders -> myproject -> Chat -> type a
 message -> wait for Claude's reply on screen. Prints PASS/FAIL per step; screenshots to $E2E_OUT on failure.
 
 Usage: ui_drive.py [--message "hello from the emulator"] [--real-claude [--model haiku]]
@@ -149,6 +149,13 @@ def main():
         card = find(re.escape(f"10.0.2.2:{agent.port}"), timeout=30)
         step("paired: PC card on home", card is not None and len(agent.store.all()) == 1)
         tap(card)
+        # The deck opens on Now; the folder is under Folders (first time with no sessions: every folder shown).
+        folders_tab = find(r"^Folders$", timeout=30, scroll=False)
+        step("deck: Folders tab", folders_tab is not None)
+        tap(folders_tab)
+        row = find(r"^myproject$", timeout=30)
+        step("deck: myproject listed under Folders", row is not None)
+        tap(row)
         chat = find(r"^(Chat|CHAT)$", timeout=30)
         step("deck: Chat button on myproject", chat is not None)
         tap(chat)

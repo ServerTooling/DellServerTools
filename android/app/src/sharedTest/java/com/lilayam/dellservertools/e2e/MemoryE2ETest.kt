@@ -66,20 +66,12 @@ class MemoryE2ETest : E2ETest() {
 
     private fun openDeck() {
         compose.onNodeWithText("Workstation").performClick()
-        waitForText("Agent 1.0.0 · API v1")
+        waitForDeck()
     }
 
-    /** Scrolls the deck to [tag] and clicks it through its action (a snackbar may cover the list's bottom). */
-    private fun tapInDeck(tag: String) {
-        waitForTag("claude-folders")
-        compose.onNodeWithTag("claude-folders").performScrollToNode(hasTestTag(tag))
-        compose.onNodeWithTag(tag).performSemanticsAction(SemanticsActions.OnClick)
-    }
+    private fun tapInDeck(tag: String) = deckTap(tag)
 
-    private fun showInDeck(tag: String) {
-        waitForTag("claude-folders")
-        compose.onNodeWithTag("claude-folders").performScrollToNode(hasTestTag(tag))
-    }
+    private fun showInDeck(tag: String) = deckShow(tag)
 
     /** Clicks through the action: a button at the very edge of the small test screen can miss a touch. */
     private fun press(tag: String) {
@@ -121,14 +113,12 @@ class MemoryE2ETest : E2ETest() {
         compose.onNodeWithText("Sessions").performSemanticsAction(SemanticsActions.OnClick)
         compose.onNodeWithTag("usage-who-1").assertTextContains("fedc9876", substring = true)
 
-        // The API-key warning is inserted above the card on refresh, shifting its position in the list.
+        // A refresh (which also brings the API-key warning, on Now) keeps the toggle where it was.
         agent.apiKeyPresent = true
         press("claude-refresh")
-        waitUntil {
-            runCatching { compose.onNodeWithTag("claude-folders").performScrollToNode(hasTestTag("claude-api-key-warning")) }.isSuccess
-        }
         showInDeck("usage-card")
         compose.onNodeWithTag("usage-who-1").assertTextContains("fedc9876", substring = true)
+        showInDeck("claude-api-key-warning")
     }
 
     @Test
@@ -137,10 +127,9 @@ class MemoryE2ETest : E2ETest() {
         agent.hasMemory = false
         pair()
         openDeck()
-        waitForTag("claude-folders")
-        waitForText("Host health")
+        showInDeck("host-health")
         assertFalse(has("usage-card"))
-        assertFalse(has("memory-card"))
+        assertFalse(has("open-memory"))
         assertFalse(has("remember-this"))
     }
 

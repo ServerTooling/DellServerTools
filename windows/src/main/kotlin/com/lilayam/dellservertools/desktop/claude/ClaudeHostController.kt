@@ -11,6 +11,8 @@ import com.lilayam.dellservertools.core.claude.ClaudeKey
 import com.lilayam.dellservertools.core.claude.ClaudeMode
 import com.lilayam.dellservertools.core.claude.ClaudeStats
 import com.lilayam.dellservertools.core.claude.ClaudeUsage
+import com.lilayam.dellservertools.core.claude.DeckInputs
+import com.lilayam.dellservertools.core.claude.FolderPrefsWatch
 import com.lilayam.dellservertools.core.claude.ClaudeUpdateCheck
 import com.lilayam.dellservertools.core.claude.LiveSessionsWatch
 import kotlinx.coroutines.CoroutineScope
@@ -75,6 +77,12 @@ class ClaudeHostController(
     /** The "Needs you" panel: live sessions waiting for an answer (agents with `session_state`). */
     val live = LiveSessionsWatch(scope) { client }
 
+    /** Which folders are shown and pinned (agents with `folder_prefs`), kept on the PC so every device agrees. */
+    val prefs = FolderPrefsWatch(scope) { client }
+
+    /** What the Now and Folders pages are made from. */
+    fun inputs(): DeckInputs = _state.value.let { DeckInputs(it.folders, it.chats, live.state.value) }
+
     /** The Home assistant's connections view. */
     val connections = com.lilayam.dellservertools.core.claude.AssistantConnections(scope) { client }
 
@@ -113,6 +121,8 @@ class ClaudeHostController(
                         defaults = folders.defaults, chats = chats ?: it.chats)
                 }
                 live.refresh(info)
+                prefs.refresh(info, ::inputs)
+                if (info.hasAssistant) connections.peek()
             }.onFailure(::fail)
         }
         refreshStats()
@@ -151,6 +161,7 @@ class ClaudeHostController(
                     s.copy(error = null, folders = kept, defaults = f.defaults)
                 }
                 live.refresh(_state.value.info)
+                prefs.refresh(_state.value.info, ::inputs)
             }.onFailure(::fail)
         }
         refreshStats()
@@ -218,9 +229,11 @@ class ClaudeHostController(
             if (c !== client) return@launch
             result.onSuccess { r ->
                 _state.update { s ->
-                    s.copy(creating = false, createOutput = r.output + "\nPress Start on its card to begin a Remote Control session.",
+                    s.copy(creating = false, createOutput = r.output + "\nOpen it from Folders and press Start to begin a Remote Control session.",
                         folders = s.folders.withStatus(r.status).sortedBy { it.name })
                 }
+                // The PC starts a folder made here shown; read that back.
+                prefs.refresh(_state.value.info, ::inputs)
             }.onFailure { e -> _state.update { it.copy(creating = false, createError = ClaudeErrors.describe(e)) } }
         }
     }

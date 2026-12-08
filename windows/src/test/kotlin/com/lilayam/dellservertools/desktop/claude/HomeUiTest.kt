@@ -25,10 +25,7 @@ import kotlin.test.assertEquals
 class HomeUiTest {
     private fun ComposeUiTest.shows(tag: String) = pollUntil("tag $tag to show") { onNodeWithTag(tag).assertIsDisplayed(); true }
 
-    private fun ComposeUiTest.clickInDeck(tag: String) {
-        pollUntil("deck item $tag") { onNodeWithTag("claude-folders").performScrollToNode(hasTestTag(tag)); true }
-        onNodeWithTag(tag).performClick()
-    }
+    private fun ComposeUiTest.clickInDeck(tag: String) = with(DeckTest) { tap(tag) }
 
     private fun ComposeUiTest.pair(agent: FakeClaudeHost) {
         val s = Services.open(Files.createTempDirectory("dst-home").toFile())
@@ -39,7 +36,7 @@ class HomeUiTest {
         onNodeWithTag("field:port").performTextReplacement(agent.port.toString())
         onNodeWithTag("field:pairCode").performTextInput("123456")
         onNodeWithTag("savePc").performClick()
-        shows("claude-folders")
+        shows("deck-menu")
     }
 
     private fun ComposeUiTest.send(agent: FakeClaudeHost, text: String) {
@@ -109,8 +106,9 @@ class HomeUiTest {
     fun `an older agent has no Home`() = runComposeUiTest {
         FakeClaudeHost().use { agent ->
             pair(agent)
-            shows("host-health")
+            shows("claude-now")
             onNodeWithTag("home-card").assertDoesNotExist()
+            onNodeWithTag("home-open").assertDoesNotExist()
         }
     }
 }

@@ -54,18 +54,6 @@ import com.lilayam.dellservertools.core.claude.SpecApproval
 import com.lilayam.dellservertools.desktop.Services
 import com.lilayam.dellservertools.desktop.rememberControllerScope
 
-/** The Control Deck's way to the Builds screen. */
-@Composable
-internal fun BuildsCard(onOpen: () -> Unit) {
-    Card(Modifier.fillMaxWidth().testTag("builds-card")) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("BUILDS", style = MaterialTheme.typography.labelLarge)
-            Text("Designs to approve, and Claude building them in a separate copy of the project.", fontFamily = FontFamily.Monospace, fontSize = 12.sp)
-            OutlinedButton(onClick = onOpen, modifier = Modifier.testTag("open-builds")) { Text("Open builds") }
-        }
-    }
-}
-
 /** Specs to read and approve, and the builds started from them (the Android BuildsScreen); [runId] opens one build. */
 @Composable
 fun BuildsScreen(services: Services, profile: ServerProfile, runId: String?, onBack: () -> Unit) {

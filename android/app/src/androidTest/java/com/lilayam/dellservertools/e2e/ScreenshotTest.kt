@@ -121,19 +121,19 @@ class ScreenshotTest : ProxmoxE2ETestBase() {
         shot("1-home")
 
         compose.onAllNodesWithText("mypc").onLast().performClick()
-        waitForText("Agent 1.0.0 · API v1")
-        waitUntil { compose.onAllNodes(hasTestTag("host-health")).fetchSemanticsNodes().isNotEmpty() }
-        shot("4-claude")
-        compose.onNodeWithTag("claude-folders").performScrollToNode(hasTestTag("folder-myproject"))
+        waitForDeck()
+        shot("4-claude-now")
+        deckGo("host-health")
+        shot("4a-claude-system")
+        deckGo("folder-myproject")
         shot("5-claude-folders")
+        openDeckFolder("myproject")
         // Log opens the folder's output; a second tap folds it away.
-        compose.onNodeWithTag("claude-folders").performScrollToNode(hasTestTag("log-myproject"))
-        tap("log-myproject")
+        deckTap("log-myproject")
         waitForTag("output-myproject")
-        compose.onNodeWithTag("claude-folders").performScrollToNode(hasTestTag("output-myproject"))
+        deckGo("output-myproject")
         shot("5a-claude-log-open")
-        compose.onNodeWithTag("claude-folders").performScrollToNode(hasTestTag("log-myproject"))
-        tap("log-myproject")
+        deckTap("log-myproject")
         waitUntil { compose.onAllNodes(hasTestTag("output-myproject")).fetchSemanticsNodes().isEmpty() }
         shot("5b-claude-log-folded")
         back()
@@ -181,7 +181,7 @@ class ScreenshotTest : ProxmoxE2ETestBase() {
             waitUntil(15_000) { compose.onAllNodesWithText("Paired with", substring = true).fetchSemanticsNodes().isEmpty() }
             compose.onAllNodesWithText("mypc").onLast().performClick()
             waitForText("Claude · Linux PC")
-            compose.onNodeWithTag("claude-folders").performScrollToNode(hasTestTag("mode-app-myproject"))
+            deckGo("mode-app-myproject")
             shot("7-claude-mode-switch")
 
             compose.onNodeWithTag("mode-app-myproject").performClick()
@@ -277,10 +277,10 @@ class ScreenshotTest : ProxmoxE2ETestBase() {
             waitUntil(15_000) { compose.onAllNodesWithText("Paired with", substring = true).fetchSemanticsNodes().isEmpty() }
             compose.onAllNodesWithText("mypc").onLast().performClick()
             waitForText("Claude · Linux PC")
-            compose.onNodeWithTag("claude-folders").performScrollToNode(hasTestTag("sessions-myproject"))
+            deckGo("sessions-myproject")
             shot("20-folder-sessions")
 
-            compose.onNodeWithTag("chat-myproject").performClick()
+            deckTap("chat-myproject")
             waitForTag("start-chat-dialog")
             shot("21-start-chat-question")
             compose.onNodeWithTag("start-new").performClick()
@@ -332,7 +332,7 @@ class ScreenshotTest : ProxmoxE2ETestBase() {
             waitUntil(15_000) { compose.onAllNodesWithText("Paired with", substring = true).fetchSemanticsNodes().isEmpty() }
             compose.onAllNodesWithText("mypc").onLast().performClick()
             waitForText("Claude · Linux PC")
-            compose.onNodeWithTag("claude-folders").performScrollToNode(hasTestTag("sessions-myproject"))
+            deckGo("sessions-myproject")
             // The move's snackbar can cover the button, so click through semantics rather than a touch.
             compose.onNodeWithTag("sessions-myproject").performSemanticsAction(SemanticsActions.OnClick)
             waitForTag("session-$tailscale")
@@ -353,7 +353,7 @@ class ScreenshotTest : ProxmoxE2ETestBase() {
             // The chat screen leaves after the move; wait until it is gone so the tap reaches the host screen.
             waitUntil { compose.onAllNodes(hasTestTag("chat-sessions")).fetchSemanticsNodes().isEmpty() }
             compose.waitForIdle()
-            compose.onNodeWithTag("claude-folders").performScrollToNode(hasTestTag("sessions-myproject"))
+            deckGo("sessions-myproject")
             // The move's snackbar can cover the button, so click through semantics rather than a touch.
             compose.onNodeWithTag("sessions-myproject").performSemanticsAction(SemanticsActions.OnClick)
             waitForTag("session-$tailscale")
@@ -388,7 +388,7 @@ class ScreenshotTest : ProxmoxE2ETestBase() {
             waitUntil(15_000) { compose.onAllNodesWithText("Paired with", substring = true).fetchSemanticsNodes().isEmpty() }
             compose.onAllNodesWithText("mypc").onLast().performClick()
             waitForText("Claude · Linux PC")
-            compose.onNodeWithTag("claude-folders").performScrollToNode(hasTestTag("sessions-myproject"))
+            deckGo("sessions-myproject")
             compose.onNodeWithTag("sessions-myproject").performClick()
             waitForTag("session-rename-$tailscale")
             shot("29-sessions-rename-button")

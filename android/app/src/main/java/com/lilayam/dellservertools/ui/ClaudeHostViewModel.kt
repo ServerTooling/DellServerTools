@@ -14,6 +14,9 @@ import com.lilayam.dellservertools.core.claude.ClaudeKey
 import com.lilayam.dellservertools.core.claude.ClaudeMode
 import com.lilayam.dellservertools.core.claude.ClaudeStats
 import com.lilayam.dellservertools.core.claude.ClaudeUsage
+import com.lilayam.dellservertools.core.claude.DeckInputs
+import com.lilayam.dellservertools.core.claude.DeckNavigator
+import com.lilayam.dellservertools.core.claude.FolderPrefsWatch
 import com.lilayam.dellservertools.core.claude.ClaudeUpdateCheck
 import com.lilayam.dellservertools.core.claude.LiveSessionsWatch
 import java.net.ConnectException
@@ -71,6 +74,15 @@ class ClaudeHostViewModel : ViewModel() {
     /** The "Needs you" panel: live sessions waiting for an answer (agents with `session_state`). */
     val live = LiveSessionsWatch(viewModelScope) { client }
 
+    /** Where the user is on the deck: it outlives the screen, so a chat or Builds opened from a folder comes back to it. */
+    val nav = DeckNavigator()
+
+    /** Which folders are shown and pinned (agents with `folder_prefs`), kept on the PC so every device agrees. */
+    val prefs = FolderPrefsWatch(viewModelScope) { client }
+
+    /** What the Now and Folders pages are made from. */
+    fun inputs(): DeckInputs = _state.value.let { DeckInputs(it.folders, it.chats, live.state.value) }
+
     /** The Home assistant's connections view. */
     val connections = AssistantConnections(viewModelScope) { client }
 
@@ -84,9 +96,11 @@ class ClaudeHostViewModel : ViewModel() {
             // The kept list is from the last visit: read it again so the deck shows (and marks seen) what is now.
             live.refresh(_state.value.info)
             refreshChats()
+            prefs.refresh(_state.value.info, ::inputs)
             return
         }
         this.client = client
+        nav.reset()
         _state.value = ClaudeHostUiState(loading = true)
         live.clear()
         reload()
@@ -111,6 +125,8 @@ class ClaudeHostViewModel : ViewModel() {
                         defaults = folders.defaults, chats = chats ?: it.chats)
                 }
                 live.refresh(info)
+                prefs.refresh(info, ::inputs)
+                if (info.hasAssistant) connections.peek()
             }.onFailure { e -> fail(e) }
         }
         refreshStats()
@@ -149,6 +165,7 @@ class ClaudeHostViewModel : ViewModel() {
                     s.copy(error = null, folders = kept, defaults = f.defaults)
                 }
                 live.refresh(_state.value.info)
+                prefs.refresh(_state.value.info, ::inputs)
             }.onFailure { e -> fail(e) }
         }
         refreshStats()
@@ -231,9 +248,11 @@ class ClaudeHostViewModel : ViewModel() {
             if (c !== client) return@launch
             result.onSuccess { r ->
                 _state.update { s ->
-                    s.copy(creating = false, createOutput = r.output + "\nPress Start on its card to begin a Remote Control session.",
+                    s.copy(creating = false, createOutput = r.output + "\nOpen it from Folders and press Start to begin a Remote Control session.",
                         folders = s.folders.withStatus(r.status).sortedBy { it.name })
                 }
+                // The PC starts a folder made here shown; read that back.
+                prefs.refresh(_state.value.info, ::inputs)
             }.onFailure { e -> _state.update { it.copy(creating = false, createError = describe(e)) } }
         }
     }

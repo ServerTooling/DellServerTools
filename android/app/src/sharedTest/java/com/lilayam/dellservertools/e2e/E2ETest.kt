@@ -17,6 +17,7 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
@@ -149,4 +150,94 @@ abstract class E2ETest {
     }
 
     protected fun hasTextExactly(text: String): SemanticsMatcher = hasText(text, substring = false)
+
+    // ------------------------------------------------------------------ the Claude Control Deck (Now, Folders, System)
+
+    private val deckLists = listOf("claude-now", "claude-folders", "claude-system", "claude-folder-open")
+    private val deckSystemTag = Regex("^(open-(memory|search|builds)|remember-this|usage-.*|meter-.*|host-.*|claude-agent-version|claude-(update|check-update).*|home-connections|claude-paired)$")
+    private val deckNowTag = Regex("^(needs-you.*|now-.*|running-.*|fav-.*|home-(open|speak|quick|card)|claude-api-key-warning)$")
+    private val deckFoldersTag = Regex("^(claude-new-node|claude-(kind|create).*|claude-new-.*|folders-.*|show-.*|folder-(?!waiting-|answer-|open-menu$).+)$")
+    private val deckMenuTag = Regex("^(restart|log|autostart|autostart-item|move|rename|pin|unpin|hide)-(.+)$")
+    private val deckFolderTag = Regex(
+        "^(chat|speak|sessions|start|stop|key-[a-z0-9]+|mode-[a-z]+|inapp-untrusted|inapp|feed-toggle|feed|disk|worktrees|health|stats|output|open|rc|" +
+            "folder-waiting-[^-]+|folder-answer-[^-]+)-(.+)$",
+    )
+
+    protected fun hasTag(tag: String) = compose.onAllNodes(hasTestTag(tag)).fetchSemanticsNodes().isNotEmpty()
+
+    protected fun waitForTag(tag: String, timeoutMs: Long = 20_000) {
+        try {
+            waitUntil(timeoutMs) { hasTag(tag) }
+        } catch (e: androidx.compose.ui.test.ComposeTimeoutException) {
+            val screen = compose.onAllNodes(androidx.compose.ui.test.isRoot()).printToString(maxDepth = 12)
+            throw AssertionError("\"$tag\" never showed. Screen:\n$screen", e)
+        }
+    }
+
+    /** The deck's bottom bar is on screen: the PC answered and its page is up. */
+    protected fun waitForDeck() = waitForTag("deck-bar")
+
+    protected fun deckTab(name: String) {
+        waitForDeck()
+        compose.onNodeWithTag("deck-tab-$name").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+    }
+
+    /** Opens [name] from the Folders page (a search is not needed: the list is scrolled to it). */
+    protected fun openDeckFolder(name: String) {
+        waitForDeck()
+        if (hasTag("folder-open-menu") && hasTag("claude-folder-open") && compose.onAllNodes(hasText(name)).fetchSemanticsNodes().isNotEmpty()) return
+        if (!hasTag("claude-folders")) {
+            deckTab("folders")
+            if (hasTag("claude-folder-open")) deckTab("folders")  // already in a folder: the tab goes back to the list
+        }
+        waitForTag("claude-folders")
+        if (!hasTag("folder-$name")) {
+            // A hidden folder lives on the other tab.
+            if (hasTag("folders-tab-hidden")) compose.onNodeWithTag("folders-tab-hidden").performClick()
+        }
+        waitUntil {
+            runCatching { compose.onNodeWithTag("claude-folders").performScrollToNode(hasTestTag("folder-$name")) }
+            hasTag("folder-$name")
+        }
+        compose.onNodeWithTag("folder-$name").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+        waitForTag("claude-folder-open")
+    }
+
+    /** Brings the node tagged [tag] on screen: the right page, the right folder, scrolled to. */
+    protected fun deckGo(tag: String) {
+        waitForDeck()
+        val folderPart = deckFolderTag.matchEntire(tag)?.groupValues?.get(2)
+        val menuPart = deckMenuTag.matchEntire(tag)?.groupValues?.get(2)
+        when {
+            hasTag(tag) -> {}
+            deckSystemTag.matches(tag) -> deckTab("system")
+            deckNowTag.matches(tag) -> deckTab("now")
+            deckFoldersTag.matches(tag) -> if (!hasTag("claude-folders")) { deckTab("folders"); if (hasTag("claude-folder-open")) deckTab("folders") }
+            menuPart != null -> {
+                openDeckFolder(menuPart)
+                if (!hasTag(tag)) compose.onNodeWithTag("folder-open-menu").performClick()
+            }
+            folderPart != null -> openDeckFolder(folderPart)
+        }
+        // A lazy list composes only what is near the screen: scroll to the item until it exists.
+        try {
+            waitUntil(20_000) {
+                deckLists.firstOrNull { hasTag(it) && it != tag }?.let { list ->
+                    runCatching { compose.onNodeWithTag(list).performScrollToNode(hasTestTag(tag)) }
+                }
+                hasTag(tag)
+            }
+        } catch (e: androidx.compose.ui.test.ComposeTimeoutException) {
+            val screen = compose.onAllNodes(androidx.compose.ui.test.isRoot()).printToString(maxDepth = 12)
+            throw AssertionError("\"$tag\" never showed on the deck. Screen:\n$screen", e)
+        }
+    }
+
+    protected fun deckShow(tag: String) = deckGo(tag)
+
+    /** Through its click action rather than a touch at its position (a snackbar can cover the bottom of the list). */
+    protected fun deckTap(tag: String) {
+        deckGo(tag)
+        compose.onNodeWithTag(tag).performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+    }
 }

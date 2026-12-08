@@ -76,14 +76,7 @@ class ClaudeChatE2ETest : E2ETest() {
 
     private val realMicGranted = ClaudeChatViewModel.micGranted
 
-    private fun waitForTag(tag: String, timeoutMs: Long = 20_000) =
-        waitUntil(timeoutMs) { compose.onAllNodes(hasTestTag(tag)).fetchSemanticsNodes().isNotEmpty() }
-
-    private fun tapInDeck(tag: String) {
-        waitForTag("claude-folders")
-        compose.onNodeWithTag("claude-folders").performScrollToNode(hasTestTag(tag))
-        compose.onNodeWithTag(tag).performSemanticsAction(SemanticsActions.OnClick)
-    }
+    private fun tapInDeck(tag: String) = deckTap(tag)
 
     private fun pairAndOpen() {
         launch()
@@ -373,7 +366,7 @@ class ClaudeChatE2ETest : E2ETest() {
     @Test
     fun anOlderAgentHasNoHome() {
         pairAndOpen()
-        waitForTag("claude-folders")
+        waitForDeck()
         assertTrue(compose.onAllNodes(hasTestTag("home-card")).fetchSemanticsNodes().isEmpty())
     }
 
@@ -545,8 +538,8 @@ class ClaudeChatE2ETest : E2ETest() {
         agent.startRemoteControl("myproject")
         pairAndOpen()
         // Below the fold on Robolectric's small screen: the lazy list composes the row only once scrolled to.
-        waitForTag("claude-folders")
-        compose.onNodeWithTag("claude-folders").performScrollToNode(hasTestTag("inapp-myproject"))
+        waitForDeck()
+        deckGo("sessions-myproject")
         assertTrue(compose.onAllNodes(hasTestTag("mode-app-myproject")).fetchSemanticsNodes().isEmpty())
         tapInDeck("chat-myproject")
         waitForTag("start-chat-dialog")
@@ -582,6 +575,11 @@ class ClaudeChatE2ETest : E2ETest() {
         assertEquals(true, org.json.JSONObject(agent.starts.last()).optBoolean("new"))
         // Back on the deck the new session counts: no question while it is open.
         compose.onNodeWithContentDescription("Back").performClick()
+        // The folder page reloads its sessions on return; wait for it before tapping Chat.
+        waitUntil {
+            deckGo("sessions-myproject")
+            compose.onAllNodes(hasTestTag("sessions-myproject") and hasText("1 chat in the app", substring = true)).fetchSemanticsNodes().isNotEmpty()
+        }
         tapInDeck("chat-myproject")
         waitForTag("chat-input")
         assertEquals(2, agent.chat.ids().size)
@@ -707,12 +705,12 @@ class ClaudeChatE2ETest : E2ETest() {
         tapTag("chat-move-rc")
         tapTag("move-rc-yes")
         // Back on the PC screen: Remote Control runs on that conversation, and the card no longer counts the chat.
-        waitForTag("claude-folders")
+        waitForDeck()
         assertEquals(session, agent.chat.rcSession("myproject"))
         assertTrue("myproject start $session" in agent.actions)
-        compose.onNodeWithTag("claude-folders").performScrollToNode(hasTestTag("inapp-myproject"))
+        deckGo("sessions-myproject")
         waitUntil {
-            compose.onAllNodes(hasTestTag("inapp-myproject") and hasText("IN-APP · NONE YET")).fetchSemanticsNodes().isNotEmpty()
+            compose.onAllNodes(hasTestTag("sessions-myproject") and hasText("No chats in the app yet", substring = true)).fetchSemanticsNodes().isNotEmpty()
         }
 
         // Its row says so; opening it offers to move it back into the app, which stops Remote Control.
@@ -736,9 +734,9 @@ class ClaudeChatE2ETest : E2ETest() {
         agent.chat.openSession("myproject", old)
         agent.chat.archive("myproject", old, true)
         pairAndOpen()
-        compose.onNodeWithTag("claude-folders").performScrollToNode(hasTestTag("inapp-myproject"))
+        deckGo("sessions-myproject")
         waitUntil {
-            compose.onAllNodes(hasTestTag("inapp-myproject") and hasText("IN-APP · 1 SESSION")).fetchSemanticsNodes().isNotEmpty()
+            compose.onAllNodes(hasTestTag("sessions-myproject") and hasText("1 chat in the app", substring = true)).fetchSemanticsNodes().isNotEmpty()
         }
         tapInDeck("sessions-myproject")
         waitForText("Fix the login bug")

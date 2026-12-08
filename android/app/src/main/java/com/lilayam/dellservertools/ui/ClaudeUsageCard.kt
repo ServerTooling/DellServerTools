@@ -44,28 +44,28 @@ fun UsageCard(usage: ClaudeUsage) {
     Card(Modifier.fillMaxWidth().testTag("usage-card")) {
         Column(Modifier.padding(16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Claude use", color = c.text, fontFamily = BlueprintFonts.mono, fontWeight = FontWeight.SemiBold, fontSize = 13.sp,
+                Text("Claude use", color = c.text, fontFamily = BlueprintFonts.mono, fontWeight = FontWeight.SemiBold, fontSize = 14.sp,
                     modifier = Modifier.weight(1f))
                 StatusBadge("Estimate", Tone.NEUTRAL, Modifier.testTag("usage-estimate"))
             }
             ClaudeUsageFormat.gauges(usage).forEach { Gauge(it) }
-            Text(ClaudeUsageFormat.caveat(usage), color = c.muted, fontFamily = BlueprintFonts.mono, fontSize = 11.sp,
+            Text(ClaudeUsageFormat.caveat(usage), color = c.muted, fontFamily = BlueprintFonts.mono, fontSize = 14.sp,
                 modifier = Modifier.padding(top = 10.dp).testTag("usage-caveat"))
             val rows = ClaudeUsageFormat.who(usage, bySession)
             if (usage.folders.isNotEmpty() || usage.sessions.isNotEmpty()) {
                 Row(Modifier.padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text("Who spent it", color = c.text, fontFamily = BlueprintFonts.mono, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
+                    Text("Who spent it", color = c.text, fontFamily = BlueprintFonts.mono, fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
                         modifier = Modifier.weight(1f))
                     SegmentedFilter(
                         listOf("folder" to "Folders", "session" to "Sessions"), if (bySession) "session" else "folder",
-                        { bySession = it == "session" }, Modifier.testTag("usage-who-toggle"),
+                        { bySession = it == "session" }, Modifier.testTag("usage-who-toggle"), minHeight = 48.dp, fontSize = 14.sp,
                     )
                 }
                 rows.forEachIndexed { i, r ->
                     Column(Modifier.padding(top = 8.dp).semantics(mergeDescendants = true) {}.testTag("usage-who-$i")) {
-                        Text(r.label, color = c.text, fontFamily = BlueprintFonts.mono, fontSize = 12.sp)
+                        Text(r.label, color = c.text, fontFamily = BlueprintFonts.mono, fontSize = 14.sp)
                         SegmentedMeter(r.share, Modifier.fillMaxWidth().padding(top = 3.dp))
-                        Text(r.text, color = c.muted, fontFamily = BlueprintFonts.mono, fontSize = 11.sp, modifier = Modifier.padding(top = 2.dp))
+                        Text(r.text, color = c.muted, fontFamily = BlueprintFonts.mono, fontSize = 14.sp, modifier = Modifier.padding(top = 2.dp))
                     }
                 }
             }
@@ -79,34 +79,18 @@ private fun Gauge(g: UsageGauge) {
     val tag = g.title.lowercase()
     Column(Modifier.padding(top = 12.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(g.title.uppercase(), color = c.text, fontFamily = BlueprintFonts.mono, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
+            Text(g.title.uppercase(), color = c.text, fontFamily = BlueprintFonts.mono, fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.width(64.dp))
             SegmentedMeter(g.elapsed, Modifier.weight(1f).testTag("usage-$tag-bar"))
         }
-        Text(g.headline, color = c.text, fontFamily = BlueprintFonts.mono, fontSize = 13.sp,
+        Text(g.headline, color = c.text, fontFamily = BlueprintFonts.mono, fontSize = 14.sp,
             modifier = Modifier.padding(start = 64.dp, top = 3.dp).testTag("usage-$tag-total"))
         g.parts?.let {
-            Text(it, color = c.muted, fontFamily = BlueprintFonts.mono, fontSize = 11.sp,
+            Text(it, color = c.muted, fontFamily = BlueprintFonts.mono, fontSize = 14.sp,
                 modifier = Modifier.padding(start = 64.dp).testTag("usage-$tag-parts"))
         }
-        Text(g.reset, color = c.muted, fontFamily = BlueprintFonts.mono, fontSize = 11.sp,
+        Text(g.reset, color = c.muted, fontFamily = BlueprintFonts.mono, fontSize = 14.sp,
             modifier = Modifier.padding(start = 64.dp).testTag("usage-$tag-reset"))
     }
 }
 
-/** The Control Deck's memory shortcuts: open the Memory screen, or save a thought right away. */
-@Composable
-fun MemoryCard(count: Int?, onOpen: () -> Unit, onRemember: () -> Unit) {
-    Card(Modifier.fillMaxWidth().testTag("memory-card")) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text(
-                "Long-term notes Claude sessions on this PC can read." + (count?.let { " $it saved." } ?: ""),
-                color = Blueprint.colors.muted, fontFamily = BlueprintFonts.mono, fontSize = 12.sp,
-            )
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = onRemember, modifier = Modifier.testTag("remember-this")) { Text("Remember this") }
-                OutlinedButton(onClick = onOpen, modifier = Modifier.testTag("open-memory")) { Text("Memory") }
-            }
-        }
-    }
-}

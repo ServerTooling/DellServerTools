@@ -37,7 +37,7 @@ class SearchUiTest {
         onNodeWithTag("field:port").performTextReplacement(agent.port.toString())
         onNodeWithTag("field:pairCode").performTextInput("123456")
         onNodeWithTag("savePc").performClick()
-        shows("claude-folders")
+        shows("deck-menu")
     }
 
     private fun agent(session: String): FakeClaudeHost = FakeClaudeHost().apply {
@@ -55,8 +55,7 @@ class SearchUiTest {
 
     private fun ComposeUiTest.openSearch(a: FakeClaudeHost) {
         pair(a)
-        pollUntil { onNodeWithTag("claude-folders").performScrollToNode(hasTestTag("open-search")); true }
-        onNodeWithTag("open-search").performClick()
+        with(DeckTest) { tap("open-search") }
         shows("search-input")
     }
 
@@ -106,8 +105,8 @@ class SearchUiTest {
     fun `an older agent shows no search`() = runComposeUiTest {
         FakeClaudeHost().use { a ->
             pair(a)
-            shows("host-health")
-            assertFalse(has("search-card"))
+            with(DeckTest) { go("host-health") }
+            assertFalse(has("open-search"))
         }
     }
 }

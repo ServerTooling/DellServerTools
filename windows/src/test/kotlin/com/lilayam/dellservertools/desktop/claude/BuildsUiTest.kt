@@ -25,8 +25,9 @@ import kotlin.test.assertEquals
 @OptIn(ExperimentalTestApi::class)
 class BuildsUiTest {
     private fun ComposeUiTest.click(tag: String, list: String? = null) {
+        if (list == "deck") with(DeckTest) { go(tag) }
         pollUntil("$tag to show") {
-            if (list != null) onNodeWithTag(list).performScrollToNode(hasTestTag(tag))
+            if (list != null && list != "deck") onNodeWithTag(list).performScrollToNode(hasTestTag(tag))
             onNodeWithTag(tag).assertIsDisplayed().assertIsEnabled() // off while an earlier click is on its way
             true
         }
@@ -45,7 +46,7 @@ class BuildsUiTest {
         onNodeWithTag("field:port").performTextReplacement(agent.port.toString())
         onNodeWithTag("field:pairCode").performTextInput("123456")
         onNodeWithTag("savePc").performClick()
-        pollUntil("the deck") { onNodeWithTag("claude-folders").assertIsDisplayed(); true }
+        pollUntil("the deck") { onNodeWithTag("deck-menu").assertIsDisplayed(); true }
     }
 
     @Test
@@ -55,7 +56,7 @@ class BuildsUiTest {
             agent.builds.specs += FakeAgentBuilds.Spec("myproject", "2026-01-31-dark-mode-design.md", "Dark mode",
                 "# Dark mode\n<!-- a comment -->\n## Goal\nA dark look.\n")
             pair(agent)
-            click("open-builds", "claude-folders")
+            click("open-builds", "deck")
             click("spec-2026-01-31-dark-mode-design.md", "builds-list")
             says("spec-text", "<!-- a comment -->")
             onNodeWithTag("spec-approve").assertDoesNotExist()
@@ -93,7 +94,7 @@ class BuildsUiTest {
             agent.builds.runs += run
             agent.liveSessions += FakeClaudeHost.Live("s1", null, "Build: Dark mode", "needs_you", "input", "It took too long.", 1.5, run = run.id)
             pair(agent)
-            click("needs-you-run-${run.id}", "claude-folders")
+            click("needs-you-run-${run.id}", "deck")
             says("run-error", "It took too long.")
             says("run-status", "Timed out · 2 of 3 steps")
             click("run-dismiss", "run-detail")
@@ -105,8 +106,8 @@ class BuildsUiTest {
     fun `an older agent has no builds`() = runComposeUiTest {
         FakeClaudeHost().use { agent ->
             pair(agent)
-            pollUntil("the PC's health") { onNodeWithTag("host-health").assertIsDisplayed(); true }
-            onNodeWithTag("builds-card").assertDoesNotExist()
+            with(DeckTest) { go("host-health") }
+            onNodeWithTag("open-builds").assertDoesNotExist()
         }
     }
 }

@@ -60,6 +60,8 @@ data class ClaudeFolder(
     val mode: ClaudeMode = ClaudeMode.REMOTE_CONTROL,
     /** Claude's folder trust was accepted here; in-app mode needs it. */
     val trusted: Boolean = false,
+    /** Epoch seconds of the newest write to one of its conversations (`lastUsed`); null when none, or an older agent. */
+    val lastUsed: Long? = null,
 ) {
     /**
      * True when [link] goes to a running conversation. Otherwise it is the folder's Remote Control link
@@ -112,6 +114,9 @@ data class ClaudeHostInfo(
 
     /** Specs to approve and the builds started from them (`runs`). */
     val hasRuns: Boolean get() = "runs" in features
+
+    /** Which folders are shown and pinned, kept on the PC (`folder_prefs`); without it every folder is shown. */
+    val hasFolderPrefs: Boolean get() = "folder_prefs" in features
 
     /** `GET search`: literal text search over conversations and memory notes (feature `search`). */
     val hasSearch: Boolean get() = "search" in features
@@ -173,6 +178,13 @@ class ClaudeHostClient(
 
     fun newFolder(name: String): ClaudeCreateResult =
         ClaudeHostJson.create(JSONObject(request("POST", "/api/v1/create", JSONObject().put("kind", "new").put("name", name.trim()))))
+
+    /** Which folders are shown and pinned; only when [ClaudeHostInfo.hasFolderPrefs]. */
+    fun folderPrefs(): FolderPrefs = FolderPrefsJson.prefs(JSONObject(request("GET", "/api/v1/folder_prefs")))
+
+    /** Applies [change] on the PC (under its lock, so another device's change is never lost) and returns the result. */
+    fun changeFolderPrefs(change: FolderPrefsChange): FolderPrefs =
+        FolderPrefsJson.prefs(JSONObject(request("POST", "/api/v1/folder_prefs", FolderPrefsJson.change(change))))
 
     fun checkUpdate(): ClaudeUpdateCheck = ClaudeHostJson.updateCheck(JSONObject(request("GET", "/api/v1/update")))
 
@@ -515,6 +527,7 @@ object ClaudeHostJson {
         screen = o.optString("screen"),
         mode = ClaudeMode.of(o.optString("mode")),
         trusted = o.optBoolean("trusted"),
+        lastUsed = if (o.has("lastUsed") && !o.isNull("lastUsed")) o.optLong("lastUsed") else null,
     )
 
     fun info(o: JSONObject) = ClaudeHostInfo(

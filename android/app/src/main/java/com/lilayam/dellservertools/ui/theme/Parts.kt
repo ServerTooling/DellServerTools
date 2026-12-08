@@ -39,6 +39,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -269,6 +270,10 @@ fun SegmentedFilter(
     selected: String,
     onSelect: (String) -> Unit,
     modifier: Modifier = Modifier,
+    /** When set, each option gets the test tag "<tagPrefix>-<key>". */
+    tagPrefix: String? = null,
+    minHeight: androidx.compose.ui.unit.Dp = 40.dp,
+    fontSize: androidx.compose.ui.unit.TextUnit = 13.sp,
 ) {
     val c = Blueprint.colors
     val shape = MaterialTheme.shapes.small
@@ -284,9 +289,10 @@ fun SegmentedFilter(
             val on = key == selected
             Box(
                 Modifier
-                    .heightIn(min = 40.dp)
+                    .heightIn(min = minHeight)
                     .background(if (on) c.text else Color.Transparent)
                     .selectable(selected = on, role = Role.Tab, onClick = { onSelect(key) })
+                    .then(if (tagPrefix != null) Modifier.testTag("$tagPrefix-$key") else Modifier)
                     .padding(horizontal = 14.dp),
                 contentAlignment = Alignment.Center,
             ) {
@@ -294,7 +300,7 @@ fun SegmentedFilter(
                     label,
                     fontFamily = BlueprintFonts.mono,
                     fontWeight = FontWeight.Medium,
-                    fontSize = 13.sp,
+                    fontSize = fontSize,
                     color = if (on) c.background else c.text,
                     maxLines = 1,
                 )

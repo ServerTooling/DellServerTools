@@ -103,16 +103,3 @@ fun SearchScreen(profile: ServerProfile, vms: AppViewModels) {
     }
 }
 
-/** The deck's shortcut to Search (shown only when the agent has the `search` feature). */
-@Composable
-fun SearchCard(onOpen: () -> Unit) {
-    Card(Modifier.fillMaxWidth().testTag("search-card")) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text(
-                "Find text in this PC's Claude conversations and memory notes.",
-                color = Blueprint.colors.muted, fontFamily = BlueprintFonts.mono, fontSize = 12.sp,
-            )
-            OutlinedButton(onClick = onOpen, modifier = Modifier.testTag("open-search")) { Text("Search") }
-        }
-    }
-}

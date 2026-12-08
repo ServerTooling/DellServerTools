@@ -241,8 +241,24 @@ data class LiveSessionsState(
     val known: Boolean = false,
     /** Grows with every successful read and never goes back, so a screen can tell a fresh list from one it found. */
     val generation: Long = 0,
+    /** Sessions that were working or waiting at an earlier read and are idle or gone now: the deck's "finished" line. */
+    val finished: List<String> = emptyList(),
 ) {
     val needsYou: List<LiveSession> get() = sessions.filter { it.needsYou }
+}
+
+private const val MAX_FINISHED = 10
+
+/** The deck's "finished" line: what was working or waiting at one read and is idle or gone at the next. */
+object FinishedSessions {
+    fun after(before: LiveSessionsState, now: List<LiveSession>): List<String> {
+        val by = now.associateBy { it.sessionId }
+        val done = before.sessions.filter { it.state == LiveState.WORKING || it.state == LiveState.NEEDS_YOU }
+            .filter { by[it.sessionId]?.state.let { s -> s == null || s == LiveState.IDLE || s == LiveState.GONE } }
+            .map { it.folder ?: it.name }
+        val busyAgain = now.filter { it.state == LiveState.WORKING || it.state == LiveState.NEEDS_YOU }.map { it.folder ?: it.name }.toSet()
+        return (before.finished.filter { it !in busyAgain } + done).distinct().takeLast(MAX_FINISHED)
+    }
 }
 
 /** The Control Deck's "Needs you" panel data, refreshed with the deck. Shared by the Android and Windows screens. */
@@ -265,10 +281,17 @@ class LiveSessionsWatch(private val scope: CoroutineScope, private val client: (
             val result = runCatching { c.sessionsState() }
             if (c !== client()) return@launch
             synchronized(this@LiveSessionsWatch) {
-                result.onSuccess { _state.value = LiveSessionsState(true, it, known = true, generation = ++generation) }
+                result.onSuccess { _state.value = LiveSessionsState(true, it, known = true, generation = ++generation,
+                    finished = FinishedSessions.after(_state.value, it)) }
                     .onFailure { if (!_state.value.supported) _state.value = LiveSessionsState(true, generation = generation) }
             }
         }
+    }
+
+    /** Forgets the finished line (the user dismissed it). */
+    @Synchronized
+    fun dismissFinished() {
+        _state.value = _state.value.copy(finished = emptyList())
     }
 
     @Synchronized

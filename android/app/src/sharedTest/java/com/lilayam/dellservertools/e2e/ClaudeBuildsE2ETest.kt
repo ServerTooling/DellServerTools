@@ -63,7 +63,7 @@ class ClaudeBuildsE2ETest : E2ETest() {
         tap("save")
         waitForText("Linux · Claude · 127.0.0.1:${agent.port}")
         compose.onNodeWithText("Workstation").performClick()
-        scrollTo("claude-folders", "claude-agent-version")
+        waitForDeck()
     }
 
     @Test
@@ -72,7 +72,7 @@ class ClaudeBuildsE2ETest : E2ETest() {
         agent.builds.specs += FakeAgentBuilds.Spec("myproject", "2026-01-31-dark-mode-design.md", "Dark mode",
             "# Dark mode\n<!-- a comment -->\n## Goal\nA dark look.\n")
         pairAndOpen()
-        scrollTo("claude-folders", "open-builds")
+        deckGo("open-builds")
         press("open-builds")
         scrollTo("builds-list", "spec-2026-01-31-dark-mode-design.md")
         press("spec-2026-01-31-dark-mode-design.md")
@@ -111,7 +111,7 @@ class ClaudeBuildsE2ETest : E2ETest() {
         agent.builds.runs += run
         agent.liveSessions += FakeClaudeHost.Live("s1", null, "Build: Dark mode", "needs_you", "input", "It took too long.", 1.5, run = run.id)
         pairAndOpen()
-        scrollTo("claude-folders", "needs-you-run-${run.id}")
+        deckGo("needs-you-run-${run.id}")
         press("needs-you-run-${run.id}")
         waitUntil { shown("run-error") }
         compose.onNodeWithTag("run-status").assertTextContains("Timed out · 2 of 3 steps", substring = true)
@@ -124,6 +124,7 @@ class ClaudeBuildsE2ETest : E2ETest() {
     @Test
     fun anOlderAgentHasNoBuilds() {
         pairAndOpen()
-        assertTrue(!shown("builds-card"))
+        deckGo("claude-agent-version")  // System: the PC answered, and has no Builds row
+        assertTrue(!shown("open-builds"))
     }
 }

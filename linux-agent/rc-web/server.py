@@ -41,6 +41,7 @@ import chat  # noqa: E402
 import chat_runner  # noqa: E402
 import claude_env  # noqa: E402
 import devices  # noqa: E402
+import folder_prefs  # noqa: E402
 import memory  # noqa: E402
 import runs  # noqa: E402
 import search  # noqa: E402
@@ -189,6 +190,15 @@ def log_link(path):
     return (sessions or links or [None])[-1]
 
 
+def last_used(path):
+    """When Claude last wrote to one of the folder's conversations (epoch seconds), or None: what "recent use" means."""
+    try:
+        times = [f.stat().st_mtime for f in chat.project_dir(path).glob("*.jsonl") if f.is_file()]
+    except OSError:
+        return None
+    return int(max(times)) if times else None
+
+
 def status(name, path):
     if chat.in_app(path):
         code = 3
@@ -204,10 +214,10 @@ def status(name, path):
     if chat.in_app(path):
         return {"name": name, "path": str(path), "health": "down", "detail": f"In-app · {short}",
                 "autostart": autostart_on(path), "link": None, "screen": "", "mode": "app",
-                "trusted": chat.trusted(path)}
+                "trusted": chat.trusted(path), "lastUsed": last_used(path)}
     return {"name": name, "path": str(path), "health": health, "detail": detail,
             "autostart": autostart_on(path), "link": link, "screen": screen[-1500:], "mode": "rc",
-            "trusted": chat.trusted(path)}
+            "trusted": chat.trusted(path), "lastUsed": last_used(path)}
 
 
 def claude_defaults():
@@ -224,7 +234,7 @@ def agent_info(user=None):
             "hostname": socket.gethostname(), "defaults": claude_defaults(), "user": user,
             "features": ["chat", "permission_mode", "sessions", "move_to_remote_control", "rename_session",
                          "reactions", "auto_compact", "memory", "session_state", "assistant", "quick_question", "runs",
-                         "search"],
+                         "search", "folder_prefs"],
             "capabilities": chat_runner.capabilities(),
             # An API key in the agent's environment: Claude children never see it (claude_env.py), but the app warns.
             "apiKeyPresent": claude_env.api_key_present()}
@@ -323,6 +333,10 @@ def create_folder(req):
         if kind == "new" and path.exists() and not any(p for p in path.iterdir() if p.name != ".git"):
             subprocess.run(["rm", "-rf", "--", str(path)])
         return 400, {"error": out or "failed", "code": "failed"}
+    try:
+        folder_prefs.note_created(name)
+    except Exception:  # the folder exists: a preferences file that can't be written must not turn that into an error
+        pass
     msg = f"Cloned {url} into {path}" if kind == "clone" else f"Created {path} (git init, branch main)"
     return 200, {"output": msg, "status": status(name, path)}
 
@@ -690,6 +704,9 @@ class PairLimiter:
 
 MAX_BODY = 4096
 MEMORY_MAX_BODY = 4 * memory.BODY_MAX  # JSON escaping can inflate a body
+# The first-time choice names every folder in use in one request (up to folder_prefs.MAX_NAMES long names), far over
+# MAX_BODY; only that endpoint may be this big, and a signed owner request is the only way to reach it.
+FOLDER_PREFS_MAX_BODY = 1024 * 1024
 
 # X-App-Version: informational, so unsigned (API.md); anything else is ignored, never logged.
 APP_VERSION = re.compile(r"^[0-9A-Za-z][0-9A-Za-z.+_-]{0,39}$")
@@ -835,6 +852,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(200, host_stats())
         if url.path == "/api/v1/usage":
             return self._json(200, USAGE.snapshot())
+        if url.path == "/api/v1/folder_prefs":
+            return self._json(200, folder_prefs.get(folders()))
         return self._json(404, {"error": "not found", "code": "not_found"})
 
     def do_POST(self):
@@ -843,7 +862,9 @@ class Handler(BaseHTTPRequestHandler):
         if self.headers.get("X-Requested-With") != "claude-rc-web":
             return self._json(400, {"error": "missing header", "code": "missing_header"})
         upload = urllib.parse.urlsplit(self.path).path == "/api/v1/upload"
-        body = self._body(chat.MAX_CHUNK if upload else MEMORY_MAX_BODY if self._is_memory() else MAX_BODY)
+        prefs = urllib.parse.urlsplit(self.path).path == "/api/v1/folder_prefs"
+        body = self._body(chat.MAX_CHUNK if upload else MEMORY_MAX_BODY if self._is_memory()
+                          else FOLDER_PREFS_MAX_BODY if prefs else MAX_BODY)
         if body is None:
             return self._json(413, {"error": "request too large", "code": "too_large"})
         if self.path == "/api/v1/pair":
@@ -865,6 +886,13 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(*create_folder(req))
         if self.path == "/api/v1/update":
             return self._json(*run_update())
+        if self.path == "/api/v1/folder_prefs":
+            try:
+                return self._json(200, folder_prefs.change(folders(), req))
+            except folder_prefs.PrefsError as e:
+                return self._json(e.status, {"error": str(e), "code": e.code})
+            except OSError:  # the preferences folder can't be written: say so rather than dropping the connection
+                return self._json(500, {"error": "preferences could not be saved", "code": "internal"})
         try:
             if self.path == "/api/v1/mode":
                 return self._json(*set_mode(req))

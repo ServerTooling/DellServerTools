@@ -33,24 +33,12 @@ class ClaudeHostE2ETest : E2ETest() {
     @After
     fun stopAgent() = agent.close()
 
-    /**
-     * Scrolls the deck's list to [tag] and clicks it. Through its click action rather than a touch at its position:
-     * the "Paired with…" snackbar can still cover the bottom of the list.
-     */
-    private fun tapInDeck(tag: String) {
-        compose.onNodeWithTag("claude-folders").performScrollToNode(hasTestTag(tag))
-        compose.onNodeWithTag(tag).performSemanticsAction(SemanticsActions.OnClick)
-    }
+    private fun tapInDeck(tag: String) = deckTap(tag)
 
-    private fun waitForTag(tag: String) = waitUntil { compose.onAllNodes(hasTestTag(tag)).fetchSemanticsNodes().isNotEmpty() }
+    private fun showInDeck(tag: String) = deckShow(tag)
 
-    /** Waits until no card shows WORKING, i.e. every action's answer has been shown (buttons are enabled again). */
+    /** Waits until no folder shows WORKING, i.e. every action's answer has been shown (buttons are enabled again). */
     private fun waitIdle() = waitUntil { compose.onAllNodes(androidx.compose.ui.test.hasText("WORKING")).fetchSemanticsNodes().isEmpty() }
-
-    private fun showInDeck(tag: String) {
-        waitUntil { compose.onAllNodes(hasTestTag("claude-folders")).fetchSemanticsNodes().isNotEmpty() }
-        compose.onNodeWithTag("claude-folders").performScrollToNode(hasTestTag(tag))
-    }
 
     private fun addAndPair() {
         launch()
@@ -81,10 +69,14 @@ class ClaudeHostE2ETest : E2ETest() {
         addAndPair()
         compose.onNodeWithText("Workstation").performClick()
 
+        // An older agent (no folder preferences): Now opens first, and Folders lists every folder.
+        waitForDeck()
+        waitForTag("needs-you-folder-waiting-one")
+        showInDeck("claude-agent-version")
         waitForText("Agent 1.0.0 · API v1")
         compose.onNodeWithText("New sessions: model Sonnet 5.5 · effort high").assertExists()
 
-        // Host health: meters, uptime and headroom (waiting-one runs, at 2 GiB; 80 % of 24 GiB free fits 9 more).
+        // PC health on System: meters, uptime and headroom (waiting-one runs, at 2 GiB; 80 % of 24 GiB free fits 9 more).
         waitForTag("host-health")
         compose.onNodeWithTag("meter-cpu-detail").assertTextEquals("12% · 16 cores · load 0.52 0.40 0.31")
         compose.onNodeWithTag("meter-ram-detail").assertTextEquals("8.0 GB of 32 GB · 24 GB free")
@@ -93,76 +85,86 @@ class ClaudeHostE2ETest : E2ETest() {
         compose.onNodeWithTag("host-headroom").assertTextEquals("1 running · room for ~9 more at 2.0 GB each (by RAM)")
         compose.onNodeWithTag("host-folders").assertTextEquals("Folders 10 GB · worktrees 7.5 GB in 6")
 
+        // The older agent has no Hide, Show or pin: one list of every folder.
+        deckTab("folders")
+        waitForTag("folder-myproject")
+        assertTrue(!hasTag("folders-tabs"))
+        assertTrue(!hasTag("folder-menu-myproject"))
+
         // Folder disk use; tapping it lists the worktrees, biggest first, the stale one last.
+        openDeckFolder("myproject")
         showInDeck("disk-myproject")
-        compose.onNodeWithTag("disk-myproject").assertTextEquals("Disk 10 GB · 6 worktrees 7.5 GB · 1 prunable · clean up?  ▸")
-        showInDeck("disk-waiting-one")
-        compose.onNodeWithTag("disk-waiting-one").assertTextEquals("Disk 512 MB")
+        compose.onNodeWithTag("disk-myproject").assertTextContains("Disk 10 GB · 6 worktrees 7.5 GB · 1 prunable · clean up?", substring = true)
         tapInDeck("disk-myproject")
-        waitForTag("worktrees-myproject")
+        showInDeck("worktrees-myproject")
         compose.onNodeWithText("fix-1 · 1.5 GB · .claude/worktrees/agent-1").assertExists()
         compose.onNodeWithText("fix-6 · gone · .claude/worktrees/agent-6").assertExists()
-        showInDeck("folder-myproject")
-        compose.onNodeWithTag("health-myproject").assertExists()
+        showInDeck("health-myproject")
         waitForText("OFFLINE")
 
-        // Start: the card turns Online and offers the session link.
+        // Start: the folder turns Online and offers the session link.
         tapInDeck("start-myproject")
         waitUntil { "myproject start" in agent.actions }
         waitIdle()
-        waitForTag("open-myproject")
+        showInDeck("open-myproject")
         waitForText("ONLINE")
-        compose.onNodeWithTag("open-myproject").assertTextEquals("OPEN SESSION ↗")
+        compose.onNodeWithTag("open-myproject").assertTextEquals("Open session ↗")
 
         // Its conversation archived: still Online, and the button says it starts a new conversation.
         agent.endSession("myproject")
-        compose.onNodeWithTag("claude-refresh").performClick()
-        waitForText("NEW SESSION +")
-        compose.onNodeWithTag("open-myproject").assertTextEquals("NEW SESSION +")
+        compose.onNodeWithTag("claude-refresh").assertDoesNotExist()  // the folder's page has no refresh: the deck's own poll does it
+        waitForText("New session +", timeoutMs = 40_000)
+        compose.onNodeWithTag("open-myproject").assertTextEquals("New session +")
         // The refresh also read what the now-running session uses, and its age.
-        waitForTag("stats-myproject")
+        showInDeck("stats-myproject")
         compose.onNodeWithTag("stats-myproject").assertTextEquals("CPU 0.3% · RAM 2.0 GB · 42 procs · up 2h 5m")
 
-        // Auto start on reboot.
+        // Auto start on reboot, in the folder's menu.
+        deckGo("autostart-myproject")
         compose.onNodeWithTag("autostart-myproject").assertIsOff()
         tapInDeck("autostart-myproject")
         waitUntil { "myproject autostart true" in agent.actions }
         waitIdle()
+        deckGo("autostart-myproject")
         compose.onNodeWithTag("autostart-myproject").assertIsOn()
 
         // Log shows its output, and a second tap folds it away again.
         tapInDeck("log-myproject")
         waitForText("line one\nline two")
-        compose.onNodeWithTag("log-myproject").assertTextEquals("HIDE LOG")
+        deckGo("log-myproject")
+        compose.onNodeWithTag("log-myproject").assertTextEquals("Hide log")
         tapInDeck("log-myproject")
         waitUntil { compose.onAllNodes(hasTestTag("output-myproject")).fetchSemanticsNodes().isEmpty() }
-        compose.onNodeWithTag("log-myproject").assertTextEquals("LOG")
+        deckGo("log-myproject")
+        compose.onNodeWithTag("log-myproject").assertTextEquals("Show full log")
         // Another action's output replaces the log, so Log fetches it again rather than folding.
         tapInDeck("log-myproject")
         waitForText("line one\nline two")
         tapInDeck("restart-myproject")
         waitIdle()
-        compose.onNodeWithTag("log-myproject").assertTextEquals("LOG")
+        deckGo("log-myproject")
+        compose.onNodeWithTag("log-myproject").assertTextEquals("Show full log")
 
         // A waiting folder shows its terminal and the answer buttons.
+        openDeckFolder("waiting-one")
         showInDeck("feed-waiting-one")
         waitForText("Do you trust the files in this folder?", substring = true)
         tapInDeck("key-y-waiting-one")
         waitUntil { "waiting-one key y" in agent.actions }
         waitIdle()
 
-        // New node: clone owner/repo.
+        // New folder: clone owner/repo.
         tapInDeck("claude-new-node")
         tapInDeck("claude-kind-clone")
-        compose.onNodeWithTag("claude-folders").performScrollToNode(hasTestTag("claude-create-input"))
         type("claude-create-input", "owner/newrepo")
         tapInDeck("claude-create")
         waitUntil { "newrepo create clone" in agent.actions }
         waitForTag("claude-create-output")
+        tapInDeck("claude-new-close")
         showInDeck("folder-newrepo")
 
-        // Agent update.
-        compose.onNodeWithTag("claude-folders").performScrollToNode(hasTestTag("claude-check-update"))
+        // Agent update, on System.
+        deckGo("claude-check-update")
         compose.onNodeWithTag("claude-check-update").performClick()
         waitForText("Update to 1.1.0")
         // A slow restart: the agent still answers as 1.0.0 twice; the app keeps asking instead of showing 1.0.0.
@@ -176,7 +178,7 @@ class ClaudeHostE2ETest : E2ETest() {
         assertEquals(0, agent.staleInfoAfterUpdate)
         waitForText("Agent 1.1.0 · API v1")
         // The result shows under the button, not only in a snackbar.
-        compose.onNodeWithTag("claude-folders").performScrollToNode(hasTestTag("claude-check-update"))
+        deckGo("claude-check-update")
         compose.onNodeWithTag("claude-check-update").performClick()
         waitForText("Agent 1.1.0 is up to date.")
         compose.onNodeWithTag("claude-update-status").assertTextEquals("Agent 1.1.0 is up to date.")
@@ -191,11 +193,14 @@ class ClaudeHostE2ETest : E2ETest() {
         launch()
         waitForText("Workstation")
         compose.onNodeWithText("Workstation").performClick()
+        waitForDeck()
+        showInDeck("claude-agent-version")
         waitForText("Agent 1.0.0 · API v1")
 
         // `claude-rc devices revoke` on the PC.
         // An agent older than 1.1.0 has no stats: the card goes away instead of showing an error.
         agent.hasStats = false
+        deckTab("system")
         compose.onNodeWithTag("claude-refresh").performClick()
         waitUntil { compose.onAllNodes(hasTestTag("host-health")).fetchSemanticsNodes().isEmpty() }
         compose.onNodeWithTag("claude-error").assertDoesNotExist()
@@ -211,6 +216,8 @@ class ClaudeHostE2ETest : E2ETest() {
         tap("save")
         waitUntil { agent.devices.size == 1 }
         // Back on the deck, working again with the new secret.
+        waitForDeck()
+        showInDeck("claude-agent-version")
         waitForText("Agent 1.0.0 · API v1")
     }
 }

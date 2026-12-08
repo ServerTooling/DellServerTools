@@ -143,7 +143,79 @@ class FakeClaudeHost : Closeable {
         var sessionEnded: Boolean = false,
         var mode: String = "rc",
         var trusted: Boolean = true,
+        var lastUsed: Long? = null,
     )
+
+    /** An agent with `folder_prefs` (which folders are shown and pinned, kept on the PC), as linux-agent/API.md says. */
+    @Volatile
+    var hasFolderPrefs = false
+
+    /** What the PC holds; changed only through `POST folder_prefs` (or [addFolder] and a create), like the real agent. */
+    @Volatile
+    var prefsConfigured = false
+    val shown = CopyOnWriteArrayList<String>()
+    val pinned = CopyOnWriteArrayList<String>()
+
+    @Volatile
+    var prefsRevision = 0L
+
+    /** Every `POST folder_prefs` body, to assert what the app sent. */
+    val prefsPosts = CopyOnWriteArrayList<JSONObject>()
+
+    /** When set, `folder_prefs` answers this status (a failing PC). */
+    @Volatile
+    var prefsFailure: Int? = null
+
+    /** Makes a folder exist on the PC, as if cloned there by hand: it starts hidden (not shown) like the real agent's. */
+    fun addFolder(name: String, lastUsed: Long? = null, health: String = "down") {
+        folders[name] = Folder(health, false, if (health == "ok") "Remote Control active: https://claude.ai/code/session_$name" else "", lastUsed = lastUsed)
+    }
+
+    /** [n] folders `proj-001`…, none used lately. */
+    fun addFolders(n: Int) {
+        for (i in 1..n) addFolder("proj-" + i.toString().padStart(3, '0'))
+    }
+
+    fun setLastUsed(name: String, epochSeconds: Long?) {
+        folders.getValue(name).lastUsed = epochSeconds
+    }
+
+    fun setHealth(name: String, health: String) {
+        folders.getValue(name).apply {
+            this.health = health
+            screen = when (health) {
+                "ok" -> "Remote Control active: https://claude.ai/code/session_$name"
+                "waiting" -> "Do you trust the files in this folder?\n 1. Yes\n 2. No\n(y/n)?"
+                else -> ""
+            }
+        }
+    }
+
+    private fun prefsJson(): JSONObject {
+        val live = folders.keys
+        val sh = shown.filter { it in live }
+        val pin = pinned.filter { it in live }
+        return JSONObject().put("configured", prefsConfigured).put("shown", JSONArray(sh + pin.filter { it !in sh }))
+            .put("pinned", JSONArray(pin)).put("revision", prefsRevision)
+    }
+
+    private fun prefsChange(req: JSONObject): MockResponse {
+        fun names(key: String): List<String>? = req.optJSONArray(key)?.let { a -> (0 until a.length()).map { a.optString(it) } }
+        val init = req.optJSONObject("init")?.let { o -> o.optJSONArray("shown")?.let { a -> (0 until a.length()).map { a.optString(it) } } }
+        val all = listOfNotNull(init, names("show"), names("hide"), names("pin"), names("unpin")).flatten()
+        if (all.any { it !in folders }) return error(400, "unknown_folder", "unknown folder")
+        prefsPosts += req
+        if (init != null && !prefsConfigured) {
+            init.forEach { if (it !in shown) shown += it }
+            prefsConfigured = true
+        }
+        names("show")?.forEach { if (it !in shown) shown += it }
+        names("hide")?.forEach { shown.remove(it); pinned.remove(it) }
+        names("pin")?.forEach { if (it !in pinned) pinned += it; if (it !in shown) shown += it }
+        names("unpin")?.forEach { pinned.remove(it) }
+        prefsRevision++
+        return json(200, prefsJson())
+    }
 
     /** Marks a folder untrusted (Claude Code's trust dialog never accepted there). */
     fun untrust(name: String) {
@@ -209,6 +281,8 @@ class FakeClaudeHost : Closeable {
             })
             path == "/api/v1/folders" -> json(200, JSONObject().put("folders", JSONArray(folders.keys.map(::status)))
                 .put("user", "Me").put("defaults", defaults()))
+            path == "/api/v1/folder_prefs" && hasFolderPrefs -> prefsFailure?.let { error(it, "failed", "failed") }
+                ?: if (r.method == "GET") json(200, prefsJson()) else prefsChange(req)
             path == "/api/v1/action" && r.method == "POST" -> action(req)
             path == "/api/v1/create" && r.method == "POST" -> create(req)
             path == "/api/v1/update" && r.method == "GET" ->
@@ -493,6 +567,10 @@ class FakeClaudeHost : Closeable {
                 val features = optJSONArray("features") ?: JSONArray().also { put("features", it) }
                 features.put("search")
             }
+            if (hasFolderPrefs) {
+                val features = optJSONArray("features") ?: JSONArray().also { put("features", it) }
+                features.put("folder_prefs")
+            }
         }
 
     private fun status(name: String): JSONObject {
@@ -511,6 +589,7 @@ class FakeClaudeHost : Closeable {
                 else -> "https://claude.ai/code/session_$name"
             })
             .put("screen", f.screen)
+            .apply { f.lastUsed?.let { put("lastUsed", it) } ?: put("lastUsed", JSONObject.NULL) }
             .apply { if (hasChat) put("mode", f.mode).put("trusted", f.trusted) }
     }
 
@@ -557,6 +636,7 @@ class FakeClaudeHost : Closeable {
         }
         if (name in folders) return error(409, "exists", "$name already exists in /home/me/repos")
         folders[name] = Folder("down", false, "")
+        if (hasFolderPrefs && name !in shown) shown += name  // a folder made from the app starts shown
         actions += "$name create ${req.optString("kind")}"
         return json(200, JSONObject().put("output", "Created /home/me/repos/$name").put("status", status(name)))
     }
