@@ -207,12 +207,12 @@ func TestFreeMemory(t *testing.T) {
 }
 
 func TestProbe(t *testing.T) {
-	old := Dial
-	t.Cleanup(func() { Dial = old })
+	old := Send
+	t.Cleanup(func() { Send = old })
 	var dialed []string
-	Dial = func(_ context.Context, _, addr string) (net.Conn, error) {
+	Send = func(_ context.Context, addr string) error {
 		dialed = append(dialed, addr)
-		return nil, &net.OpError{Op: "dial", Err: syscall.EPERM}
+		return &net.OpError{Op: "write", Err: syscall.EPERM}
 	}
 	if err := DialProbe([]string{"10.0.0.0/8", "fc00::/7"})(context.Background()); err != nil {
 		t.Fatal(err)
@@ -220,11 +220,9 @@ func TestProbe(t *testing.T) {
 	if !slices.Equal(dialed, []string{"10.0.0.1:9", "[fc00::1]:9"}) {
 		t.Fatalf("dialed %q", dialed)
 	}
-	Dial = func(context.Context, string, string) (net.Conn, error) {
-		return nil, &net.OpError{Op: "dial", Err: syscall.ECONNREFUSED}
-	}
+	Send = func(context.Context, string) error { return nil }
 	if err := DialProbe([]string{"192.168.0.0/16"})(context.Background()); err == nil {
-		t.Fatal("a refusal from a LAN host means packets left the PC")
+		t.Fatal("a datagram that left means the rule is missing")
 	}
 	h, _ := newHost(t)
 	if err := h.Isolate(context.Background(), config.Network{Blocked: []string{"192.168.0.0/16"}}); err == nil {

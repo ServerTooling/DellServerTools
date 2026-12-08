@@ -86,6 +86,7 @@ func startAutoscale(ctx context.Context, cfg *config.Config, n *notify.Notifier,
 	if !cfg.Autoscale.Enabled || len(cfg.Targets) == 0 {
 		return &autoscaler{cancel: func() {}}, nil
 	}
+	cfg = resolved(cfg)
 	prov, err := provisioner(ctx, cfg)
 	if err != nil {
 		return nil, err

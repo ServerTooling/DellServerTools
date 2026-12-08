@@ -93,8 +93,9 @@ jobs:
                 -X github.com/ServerTooling/DellServerTools/pve-runners/internal/buildinfo.RunnerSHA256=${!sha_var}" \
               -o dist/pve-runners-linux-$arch ./cmd/pve-runners
           done
-          cp install.sh dist/
-          (cd dist && sha256sum pve-runners-linux-amd64 pve-runners-linux-arm64 install.sh > SHA256SUMS)
+          # gh-runner-manager-setup.sh sets up a Linux PC; the manager is this same binary under that name.
+          cp install.sh gh-runner-manager-setup.sh dist/
+          (cd dist && sha256sum pve-runners-linux-amd64 pve-runners-linux-arm64 install.sh gh-runner-manager-setup.sh > SHA256SUMS)
           scripts/sign-release.sh dist/SHA256SUMS
 
       - name: Remove signing key files

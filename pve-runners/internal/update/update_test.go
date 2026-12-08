@@ -451,3 +451,28 @@ func TestCommittedReleaseKeyParses(t *testing.T) {
 		t.Fatalf("committed key is %T, want the app's RSA key", k)
 	}
 }
+
+// The GitHub runner manager is a user service: the verifier and restart go to the user's systemd.
+func TestInstallAsUserService(t *testing.T) {
+	f := newFixture(t)
+	f.publish("pve-runners-build-2", 100, "new-binary", false)
+	ctx := context.Background()
+	u := f.updater
+	u.User, u.Unit = true, "gh-runner-manager.service"
+	r, _ := u.Latest(ctx)
+	bin, err := u.Download(ctx, r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := u.Install(ctx, r.Tag, bin); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		"systemctl --user stop pve-runners-update-verify.timer",
+		"systemd-run --user --unit=pve-runners-update-verify --collect --on-active=90 " + u.BinPath + ".prev update verify pve-runners-build-2",
+		"systemctl --user --no-block restart gh-runner-manager.service",
+	}
+	if strings.Join(f.cmds, "|") != strings.Join(want, "|") {
+		t.Fatalf("commands %q", f.cmds)
+	}
+}

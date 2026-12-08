@@ -136,6 +136,43 @@ fresh container.
   them. The list stays in your host's config; the published images don't change. Changing it makes a
   new template. If a pull fails, the template is made anyway and jobs pull what is missing.
 
+## GitHub runner manager (Linux PC)
+
+The same runners, without Proxmox: on a Linux PC the binary is installed as `gh-runner-manager` and runs
+every runner as a container of a dedicated user's own **rootless Docker** daemon. It boots the same
+signed `ubuntu-latest` image (imported with `docker import`), and keeps every feature: scale sets,
+labels and pools, warm spares, reuse per repo, the shared cache, preloaded Docker images, Loki logs and
+usage, and self-update. Only private repositories are served, as on Proxmox.
+
+**One-time setup** (the only step that needs root; it is idempotent, so run it again to repair):
+
+```bash
+curl -fsSLO https://github.com/ServerTooling/DellServerTools/releases/download/<pve-runners-build-N>/gh-runner-manager-setup.sh
+sudo bash gh-runner-manager-setup.sh --check   # what is missing; changes nothing
+sudo bash gh-runner-manager-setup.sh --pair    # set up, then print a pairing code for the app
+```
+
+It installs only missing packages (rootless Docker extras, uidmap, slirp4netns, zstd, nftables),
+creates the `ghrunner` user (never in `sudo`, `docker`, `lxd` or `kvm`) with its own subordinate IDs,
+keeps its services running without a login, starts its rootless dockerd, and loads an nftables table
+(`inet gh_runner_egress`, next to ufw) that drops everything that user sends to the LAN, the tailnet,
+link-local and multicast addresses (DNS stays allowed). Then it installs the manager in
+`~ghrunner/.local/bin`, writes `~ghrunner/.config/gh-runner-manager/config.yaml` and starts the user
+service `gh-runner-manager`. `--uninstall` removes all of it; `--uninstall --purge` also deletes the user.
+
+**Safety.** Before every spawn the manager sends a datagram into each blocked range from its own
+process; the rule makes the kernel refuse it (EPERM), and if it doesn't, spawning stops. Everything runs
+as `ghrunner`: the manager, its Docker daemon and the runners. `--privileged` in a runner is confined to
+that user's namespace, so a job never gets root on the PC.
+
+**The app.** The manager listens on `127.0.0.1:8788` only; `tailscale serve` shares it on the tailnet.
+In the app, Devices > Add > **GitHub runner manager**, enter the host and the code from
+`gh-runner-manager pair`. The app then signs every request (the claude-rc agent's scheme), and only the
+machine's Tailscale owner gets through. The runners screens are the same as for Proxmox, with the PC's own
+settings: **max runners** (0 = automatic: half the cores and memory, one runner per 8 GB), the shares of
+cores and memory, and **availability**: always, idle (no new jobs while the PC is busy with other work),
+or set hours. Running jobs always finish.
+
 ## Settings in the app
 
 After setup, the service's status, settings and actions live in the

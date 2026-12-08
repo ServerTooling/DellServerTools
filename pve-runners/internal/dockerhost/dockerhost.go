@@ -88,16 +88,9 @@ func (h *Host) DockerCmd(args ...string) pve.Cmd {
 	return pve.Cmd{Name: "docker", Args: args}
 }
 
+// run runs c; pve.ExecRunner's error already names the command and carries its stderr.
 func (h *Host) run(ctx context.Context, c pve.Cmd) ([]byte, error) {
-	out, err := h.R.Run(ctx, c.Name, c.Args...)
-	if err != nil {
-		msg := strings.TrimSpace(string(out))
-		if msg != "" {
-			return out, fmt.Errorf("%s: %w: %s", c, err, msg)
-		}
-		return out, fmt.Errorf("%s: %w", c, err)
-	}
-	return out, nil
+	return h.R.Run(ctx, c.Name, c.Args...)
 }
 
 func (h *Host) Output(ctx context.Context, c pve.Cmd) ([]byte, error) { return h.run(ctx, c) }
