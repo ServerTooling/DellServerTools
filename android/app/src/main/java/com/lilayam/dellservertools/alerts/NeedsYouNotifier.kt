@@ -15,6 +15,8 @@ import androidx.core.content.ContextCompat
 import com.lilayam.dellservertools.MainActivity
 import com.lilayam.dellservertools.core.ServerProfile
 import com.lilayam.dellservertools.core.claude.AlertMemory
+import com.lilayam.dellservertools.core.claude.AlertRef
+import com.lilayam.dellservertools.core.claude.AlertRouting
 import com.lilayam.dellservertools.core.claude.ClaudeFolder
 import com.lilayam.dellservertools.core.claude.ClaudeHostClient
 import com.lilayam.dellservertools.core.claude.FinishedBatch
@@ -29,8 +31,8 @@ import org.json.JSONObject
  * answered) and "Finished" (low priority, one batched notification). What to post comes from the shared
  * [SessionAlerts]; this only remembers it between polls and talks to Android.
  *
- * A tap opens the session through its folder's Remote Control link in the Claude app (or this app's Control Deck when
- * there is none). The app never answers for the user.
+ * A tap opens the session: through its folder's Remote Control link in the Claude app, else (resolved when tapped, see
+ * [AlertRouting]) its in-app chat or build, else this app's Control Deck. The app never answers for the user.
  */
 class NeedsYouNotifier(
     private val context: Context,
@@ -60,7 +62,7 @@ class NeedsYouNotifier(
         d.notify.forEach { post(profile, host, it, SessionAlerts.link(it, folders)) }
         updateFinished { batch ->
             if (d.finished.isEmpty()) batch
-            else batch.add(d.finished.map { FinishedItem(profile.id, host, it.sessionId, it.name, nowSeconds()) })
+            else batch.add(d.finished.map { FinishedItem(profile.id, host, it.sessionId, it.name, nowSeconds(), it.folder, it.run) })
         }
     }
 
@@ -73,6 +75,11 @@ class NeedsYouNotifier(
         saveMemory(profileId, memory(profileId).seen(shown))
         shown.filter { it.needsYou }.forEach { nm.cancel(SessionAlerts.key(profileId, it.sessionId), ID_NEEDS_YOU) }
         updateFinished { it.without(profileId) }
+    }
+
+    /** [sessionId]'s alert was opened straight into its session: it is read, the rest of the batch stays. */
+    fun opened(profileId: String, sessionId: String) = synchronized(LOCK) {
+        updateFinished { it.without(profileId, sessionId) }
     }
 
     private fun saveMemory(profileId: String, m: AlertMemory) {
@@ -111,7 +118,7 @@ class NeedsYouNotifier(
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setCategory(NotificationCompat.CATEGORY_REMINDER)
             .setAutoCancel(true)
-            .setContentIntent(openIntent(key, profile.id, link))
+            .setContentIntent(openIntent(key, profile.id, link, AlertRef(s.sessionId, s.folder, s.run), s.sessionId))
             .apply { s.waitingSince?.let { setWhen((it * 1000).toLong()).setShowWhen(true) } }
             .build()
         notify(key, ID_NEEDS_YOU, n)
@@ -129,7 +136,7 @@ class NeedsYouNotifier(
             .setOnlyAlertOnce(true)
             .setAutoCancel(true)
             .setNumber(batch.items.size)
-            .setContentIntent(openIntent(TAG_FINISHED, batch.items.last().hostId, null))
+            .setContentIntent(openIntent(TAG_FINISHED, batch.items.last().hostId, null, batch.single?.ref, null))
             .build()
         notify(TAG_FINISHED, ID_FINISHED, n)
     }
@@ -142,15 +149,31 @@ class NeedsYouNotifier(
         }
     }
 
-    private fun openIntent(key: String, profileId: String, link: String?): PendingIntent {
+    /**
+     * [ref] says which session a tap should open (the deck then finds it, see [AlertRouting]); without it the tap opens
+     * the PC's Control Deck. Extras don't make PendingIntents distinct, so each session's alert has its own data URI
+     * ([sessionId]), and the one "Finished" notification a fixed one, renewed with every change of its batch.
+     */
+    private fun openIntent(key: String, profileId: String, link: String?, ref: AlertRef?, sessionId: String?): PendingIntent {
         val intent = if (link != null) {
             Intent(Intent.ACTION_VIEW, Uri.parse(link)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         } else {
             Intent(context, MainActivity::class.java).putExtra(EXTRA_PROFILE, profileId)
+                .setData(Uri.Builder().scheme("dellservertools").authority("claude-alert").appendPath(profileId)
+                    .appendPath(sessionId ?: "finished").build())
+                .apply {
+                    if (ref != null) {
+                        putExtra(EXTRA_SESSION, ref.sessionId)
+                        ref.folder?.let { putExtra(EXTRA_FOLDER, it) }
+                        ref.run?.let { putExtra(EXTRA_RUN, it) }
+                    }
+                }
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
         }
-        return PendingIntent.getActivity(context, key.hashCode(), intent,
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        // The "Finished" one is re-posted with a changing batch under one key: cancel the old PendingIntent so no extras of
+        // an earlier batch (a session it no longer is about) survive in it.
+        val flag = if (sessionId == null) PendingIntent.FLAG_CANCEL_CURRENT else PendingIntent.FLAG_UPDATE_CURRENT
+        return PendingIntent.getActivity(context, key.hashCode(), intent, PendingIntent.FLAG_IMMUTABLE or flag)
     }
 
     companion object {
@@ -158,6 +181,10 @@ class NeedsYouNotifier(
         const val CHANNEL_FINISHED = "claude_finished"
         /** On the app's launch intent: open this Linux PC's Control Deck. */
         const val EXTRA_PROFILE = "com.lilayam.dellservertools.CLAUDE_PROFILE"
+        /** With [EXTRA_PROFILE]: the session to open (its conversation id), with [EXTRA_FOLDER] and, for a build, [EXTRA_RUN]. */
+        const val EXTRA_SESSION = "com.lilayam.dellservertools.CLAUDE_SESSION"
+        const val EXTRA_FOLDER = "com.lilayam.dellservertools.CLAUDE_FOLDER"
+        const val EXTRA_RUN = "com.lilayam.dellservertools.CLAUDE_RUN"
         const val TAG_FINISHED = "claude-finished"
         const val ID_NEEDS_YOU = 1
         const val ID_FINISHED = 2
@@ -166,6 +193,11 @@ class NeedsYouNotifier(
         private val LOCK = Any()
         private const val KEY_FINISHED = "finished"
         private fun memoryKey(profileId: String) = "memory:$profileId"
+
+        /** The session an alert tap carries, or null when it carries none (it opens the PC's Control Deck). */
+        fun refOf(intent: Intent): AlertRef? = intent.getStringExtra(EXTRA_SESSION)?.takeIf { it.isNotEmpty() }?.let {
+            AlertRef(it, intent.getStringExtra(EXTRA_FOLDER), intent.getStringExtra(EXTRA_RUN))
+        }
 
         /**
          * One background poll of one PC: only an agent that advertises `session_state` is asked. The folders are read

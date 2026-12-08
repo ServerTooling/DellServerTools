@@ -12,6 +12,7 @@ import androidx.compose.runtime.setValue
 import com.lilayam.dellservertools.core.ServerProfile
 import com.lilayam.dellservertools.core.ServerType
 import com.lilayam.dellservertools.desktop.claude.ClaudeAccess
+import com.lilayam.dellservertools.desktop.claude.ClaudeDeckNavs
 import com.lilayam.dellservertools.desktop.claude.ClaudeChatScreen
 import com.lilayam.dellservertools.desktop.claude.ClaudeHostScreen
 import com.lilayam.dellservertools.desktop.claude.LinuxPcEditScreen
@@ -50,7 +51,7 @@ fun App(
     if (alerts != null) {
         val open by alerts.openRequest.collectAsState()
         LaunchedEffect(open) {
-            open?.let { id -> if (services.profile(id) != null) screen = Screen.ClaudeHost(id) }
+            open?.let { req -> openFromAlert(services, req, alerts, { screen }, { screen = it }) }
             alerts.consumeOpen()
         }
     }
@@ -116,4 +117,38 @@ fun App(
             }
         }
     }
+}
+
+/**
+ * A click on a tray alert: the PC's Control Deck at its Now page first (back from a chat or Builds goes there), then,
+ * for an alert about one session, what [AlertRouting] finds: its in-app chat, its build or its Remote Control link in
+ * the browser. Anything else, or any failure, leaves the deck showing. Never starts or takes over a session.
+ */
+private suspend fun openFromAlert(
+    services: Services,
+    req: com.lilayam.dellservertools.desktop.claude.NeedsYouPoller.OpenRequest,
+    alerts: com.lilayam.dellservertools.desktop.claude.NeedsYouPoller,
+    current: () -> Screen,
+    show: (Screen) -> Unit,
+) {
+    val p = services.profile(req.profileId) ?: return
+    val deck = Screen.ClaudeHost(p.id)
+    ClaudeDeckNavs.of(p.id).select(com.lilayam.dellservertools.core.claude.DeckPage.NOW)
+    show(deck)
+    val client = ClaudeAccess.client(services, p)
+    val ref = req.ref
+    if (ref == null || client == null) return
+    val target = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        com.lilayam.dellservertools.core.claude.AlertRouting.open(client, ref)
+    }
+    // The user went elsewhere while the PC answered: leave them there.
+    if (current() != deck) return
+    when (target) {
+        com.lilayam.dellservertools.core.claude.AlertOpen.Deck -> return
+        is com.lilayam.dellservertools.core.claude.AlertOpen.Chat ->
+            show(Screen.ClaudeChat(p.id, target.folder, com.lilayam.dellservertools.core.claude.ChatTarget.Chat(target.chatId)))
+        is com.lilayam.dellservertools.core.claude.AlertOpen.Build -> show(Screen.Builds(p.id, target.runId))
+        is com.lilayam.dellservertools.core.claude.AlertOpen.Link -> if (!ExternalLinks.open(target.url)) return
+    }
+    alerts.opened(p.id, ref.sessionId)
 }
