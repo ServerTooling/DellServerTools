@@ -36,7 +36,7 @@ class RunnerManagerE2ETest : E2ETest() {
         waitForText("GitHub runner manager")
         tap("add-runner-manager")
         waitForText("Add GitHub runner manager")
-        compose.onNodeWithText("gh-runner-manager pair", substring = true).assertExists()
+        compose.onNodeWithText("then run `gh-runner-manager pair` there", substring = true).assertExists()
         type("field-name", "Runner PC")
         type("field-host", "127.0.0.1")
         // The manager's own port is the default, not the Claude agent's.
