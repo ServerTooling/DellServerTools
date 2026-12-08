@@ -85,10 +85,13 @@ class RunnerFailurePoller(
     }
 
     companion object {
-        /** Watched Proxmox hosts whose password or API token the app has stored. */
+        /** Watched Proxmox hosts whose password or API token the app has stored, and paired GitHub runner managers. */
         fun hosts(services: Services, store: RunnerWatchStore): List<Pair<ServerProfile, RunnersClient>> {
             val watched = store.watch()
-            return services.profiles.value.filter { it.type == ServerType.PROXMOX && watched.watching(it.id) }.mapNotNull { p ->
+            val managers = services.profiles.value.filter { watched.watching(it.id) }.mapNotNull { p ->
+                com.lilayam.dellservertools.desktop.claude.ClaudeAccess.managerClient(services, p)?.let { p to it }
+            }
+            return managers + services.profiles.value.filter { it.type == ServerType.PROXMOX && watched.watching(it.id) }.mapNotNull { p ->
                 val secret = services.storedSecret(p) ?: return@mapNotNull null
                 val creds = if (p.usesApiToken) ProxmoxCredentials.ApiToken(p.apiTokenId.trim(), secret)
                 else ProxmoxCredentials.Password(p.proxmoxUser, secret)

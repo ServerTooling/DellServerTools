@@ -9,6 +9,11 @@ enum class ServerType(val label: String) {
     PROXMOX("Proxmox VE"),
     /** A Linux PC running the claude-rc agent (linux-agent/), reached over Tailscale; no Proxmox involved. */
     LINUX_CLAUDE("Linux · Claude"),
+    /**
+     * pve-runners' GitHub runner manager on a Linux PC (`gh-runner-manager`), reached over Tailscale and paired like
+     * [LINUX_CLAUDE], with its own pairing: the same runners screens as on Proxmox, without Proxmox.
+     */
+    RUNNER_MANAGER("GitHub runner manager"),
 }
 
 /**
@@ -39,10 +44,13 @@ data class ServerProfile(
     val webPort: Int = 443,
     /** Proxmox only: port of the pve-runners service on the host (its `web.listen`). */
     val runnersPort: Int = DEFAULT_RUNNERS_PORT,
-    /** Linux PC only: the name this phone paired with (the agent's X-CC-Device); blank until paired. */
+    /** Linux PC and runner manager: the name this phone paired with (X-CC-Device); blank until paired. */
     val deviceName: String = "",
 ) {
     val displayName: String get() = name.ifBlank { host }
+
+    /** Reached over Tailscale with a paired secret (no username or password). */
+    val isPaired: Boolean get() = type == ServerType.LINUX_CLAUDE || type == ServerType.RUNNER_MANAGER
 
     /** Proxmox API user, e.g. `root@pam`. */
     val proxmoxUser: String
@@ -72,11 +80,13 @@ data class ServerProfile(
     companion object {
         const val DEFAULT_RUNNERS_PORT = 8765
         const val DEFAULT_CLAUDE_AGENT_PORT = 8787
+        const val DEFAULT_RUNNER_MANAGER_PORT = 8788
 
         fun defaultPort(type: ServerType): Int = when (type) {
             ServerType.IDRAC6 -> 22
             ServerType.PROXMOX -> 8006
             ServerType.LINUX_CLAUDE -> DEFAULT_CLAUDE_AGENT_PORT
+            ServerType.RUNNER_MANAGER -> DEFAULT_RUNNER_MANAGER_PORT
         }
 
         fun fromJson(json: JSONObject): ServerProfile? {

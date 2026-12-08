@@ -26,7 +26,7 @@ sealed interface Screen {
     data class Proxmox(val profileId: String) : Screen
     data class Runners(val profileId: String) : Screen
     /** Add (null) or edit a Linux PC running the claude-rc agent, pairing it. */
-    data class LinuxPcEdit(val profileId: String?) : Screen
+    data class LinuxPcEdit(val profileId: String?, val type: ServerType = ServerType.LINUX_CLAUDE) : Screen
     data class ClaudeHost(val profileId: String) : Screen
     data class Memory(val profileId: String, val open: String? = null) : Screen
     data class Search(val profileId: String) : Screen
@@ -61,16 +61,22 @@ fun App(
                 Screen.Profiles -> ProfilesScreen(
                     services,
                     onAdd = { screen = Screen.Edit(null) },
-                    onEdit = { id -> screen = if (services.profile(id)?.type == ServerType.LINUX_CLAUDE) Screen.LinuxPcEdit(id) else Screen.Edit(id) },
+                    onEdit = { id ->
+                        val p = services.profile(id)
+                        screen = if (p != null && p.isPaired) Screen.LinuxPcEdit(id, p.type) else Screen.Edit(id)
+                    },
                     onOpen = { p ->
                         screen = when (p.type) {
                             ServerType.PROXMOX -> Screen.Proxmox(p.id)
                             // Unpaired: pair first.
                             ServerType.LINUX_CLAUDE -> if (ClaudeAccess.isPaired(services, p)) Screen.ClaudeHost(p.id) else Screen.LinuxPcEdit(p.id)
+                            ServerType.RUNNER_MANAGER ->
+                                if (ClaudeAccess.isPaired(services, p)) Screen.Runners(p.id) else Screen.LinuxPcEdit(p.id, p.type)
                             else -> Screen.Terminal(p.id)
                         }
                     },
                     onAddLinuxPc = { screen = Screen.LinuxPcEdit(null) },
+                    onAddRunnerManager = { screen = Screen.LinuxPcEdit(null, ServerType.RUNNER_MANAGER) },
                     onReminders = { screen = Screen.Reminders },
                     onPreview = { screen = Screen.IdracPreview(it) },
                     onImport = { screen = Screen.Edit(it.profile.id.takeIf { _ -> it.existing }, it.profile.takeIf { _ -> !it.existing }, it.message) },
@@ -83,11 +89,22 @@ fun App(
                 is Screen.Proxmox -> services.profile(s.profileId)?.let {
                     ProxmoxScreen(services, it, back, onShell = { cmd -> screen = Screen.Terminal(it.id, cmd) }, onRunners = { screen = Screen.Runners(it.id) })
                 } ?: back()
-                is Screen.Runners -> services.profile(s.profileId)?.let { RunnersScreen(services, it, onBack = { screen = Screen.Proxmox(s.profileId) }) } ?: back()
-                is Screen.LinuxPcEdit -> LinuxPcEditScreen(services, s.profileId) { message ->
+                is Screen.Runners -> services.profile(s.profileId)?.let {
+                    if (it.type == ServerType.RUNNER_MANAGER) {
+                        RunnersScreen(services, it, onBack = back, onEdit = { screen = Screen.LinuxPcEdit(it.id, it.type) })
+                    } else {
+                        RunnersScreen(services, it, onBack = { screen = Screen.Proxmox(s.profileId) })
+                    }
+                } ?: back()
+                is Screen.LinuxPcEdit -> LinuxPcEditScreen(services, s.profileId, s.type) { message ->
                     val p = s.profileId?.let(services::profile) ?: services.profiles.value.lastOrNull()
                     // Just paired: straight to the PC; otherwise back to the list.
-                    screen = if (message != null && p != null && p.type == ServerType.LINUX_CLAUDE) Screen.ClaudeHost(p.id) else Screen.Profiles
+                    screen = when {
+                        message == null || p == null -> Screen.Profiles
+                        p.type == ServerType.LINUX_CLAUDE -> Screen.ClaudeHost(p.id)
+                        p.type == ServerType.RUNNER_MANAGER -> Screen.Runners(p.id)
+                        else -> Screen.Profiles
+                    }
                 }
                 is Screen.ClaudeHost -> services.profile(s.profileId)?.let { p ->
                     ClaudeHostScreen(services, p, back, onEdit = { screen = Screen.LinuxPcEdit(p.id) }, alerts = alerts,

@@ -31,6 +31,8 @@ import com.lilayam.dellservertools.core.claude.ClaudeApiException
 import com.lilayam.dellservertools.core.claude.ClaudeHostClient
 import com.lilayam.dellservertools.core.claude.ClaudeHostInfo
 import com.lilayam.dellservertools.core.claude.ClaudeSigner
+import com.lilayam.dellservertools.core.proxmox.RunnersApiException
+import com.lilayam.dellservertools.core.proxmox.RunnersClient
 import com.lilayam.dellservertools.desktop.Services
 import com.lilayam.dellservertools.desktop.rememberControllerScope
 import com.lilayam.dellservertools.desktop.storage.SecretKind
@@ -64,6 +66,15 @@ object ClaudeAccess {
         return ClaudeHostClient(profile.host, profile.port, profile.deviceName, secret, appVersion = BuildInfo.version)
     }
 
+    /** A signing client for a paired GitHub runner manager, or null when it isn't paired (yet). */
+    fun managerClient(services: Services, profile: ServerProfile): RunnersClient? {
+        if (profile.type != ServerType.RUNNER_MANAGER || profile.deviceName.isBlank()) return null
+        val secret = secret(services, profile) ?: return null
+        return RunnersClient.signed(profile.host, profile.port, profile.deviceName, secret)
+    }
+
+    fun pairCommand(type: ServerType) = if (type == ServerType.RUNNER_MANAGER) "gh-runner-manager pair" else "claude-rc pair"
+
     /** E.g. `WORKSTATION-a1b2`: readable in `claude-rc devices list`, unique enough not to replace another device. */
     fun newDeviceName(computerName: String = localComputerName()): String {
         val base = computerName.replace(Regex("[^A-Za-z0-9._-]+"), "-").trim('-', '.', '_').take(50).ifBlank { "windows" }
@@ -76,12 +87,18 @@ object ClaudeAccess {
 
 data class PairingState(val busy: Boolean = false, val error: String? = null)
 
-/** Saves a Linux PC, pairing it first when a `claude-rc pair` code is given (ServersViewModel.saveLinuxPc). */
+/**
+ * Saves a Linux PC or a GitHub runner manager, pairing it first when a `claude-rc pair` / `gh-runner-manager pair`
+ * code is given (ServersViewModel.saveLinuxPc).
+ */
 class ClaudePairingController(
     private val scope: CoroutineScope,
     private val services: Services,
     private val pair: (host: String, port: Int, deviceName: String, secret: String, code: String) -> ClaudeHostInfo =
         { h, p, d, s, c -> ClaudeHostClient.pair(h, p, d, s, c, appVersion = BuildInfo.version) },
+    /** Pairs with a runner manager; answers its host ID. */
+    private val pairManager: (host: String, port: Int, deviceName: String, secret: String, code: String) -> String =
+        { h, p, d, s, c -> RunnersClient.pair(h, p, d, s, c) },
     private val deviceName: () -> String = { ClaudeAccess.newDeviceName() },
 ) {
     private val _state = MutableStateFlow(PairingState())
@@ -95,7 +112,7 @@ class ClaudePairingController(
     fun save(profile: ServerProfile, code: String, onDone: (String?) -> Unit) {
         if (code.isBlank()) {
             if (!ClaudeAccess.isPaired(services, profile)) {
-                _state.value = PairingState(error = "Enter the code from `claude-rc pair` on the PC.")
+                _state.value = PairingState(error = "Enter the code from `${ClaudeAccess.pairCommand(profile.type)}` on the PC.")
                 return
             }
             services.save(profile, null)
@@ -107,12 +124,15 @@ class ClaudePairingController(
         val secret = ClaudeSigner.newSecret()
         _state.value = PairingState(busy = true)
         scope.launch(Dispatchers.IO) {
-            runCatching { pair(profile.host, profile.port, name, secret, code.trim()) }
-                .onSuccess { info ->
+            runCatching {
+                if (profile.type == ServerType.RUNNER_MANAGER) pairManager(profile.host, profile.port, name, secret, code.trim())
+                else pair(profile.host, profile.port, name, secret, code.trim()).hostname
+            }
+                .onSuccess { hostname ->
                     services.secrets.save(profile.id, SecretKind.CLAUDE_DEVICE, secret)
                     services.save(profile.copy(deviceName = name), null)
                     _state.value = PairingState()
-                    onDone("Paired with ${info.hostname.ifBlank { profile.host }} as $name.")
+                    onDone("Paired with ${hostname.ifBlank { profile.host }} as $name.")
                 }
                 .onFailure { e -> _state.value = PairingState(error = describePairing(e, profile)) }
         }
@@ -120,16 +140,26 @@ class ClaudePairingController(
 
     private fun describePairing(e: Throwable, profile: ServerProfile): String {
         val causes = generateSequence(e) { it.cause }.toList()
+        val (status, code) = when (e) {
+            is ClaudeApiException -> e.httpStatus to e.code
+            is RunnersApiException -> e.httpStatus to e.code
+            else -> 0 to ""
+        }
+        val installer = if (profile.type == ServerType.RUNNER_MANAGER) {
+            "the runner manager set up (pve-runners/gh-runner-manager-setup.sh)"
+        } else {
+            "the agent installed (linux-agent/install.sh)"
+        }
         return when {
-            e is ClaudeApiException && e.code == "bad_code" ->
-                "Wrong or expired code. Run `claude-rc pair` on the PC again and enter the new code."
-            e is ClaudeApiException && e.code == "rate_limited" -> "Too many tries. Wait a minute, then try again."
-            e is ClaudeApiException && e.httpStatus == 403 ->
+            code == "bad_code" ->
+                "Wrong or expired code. Run `${ClaudeAccess.pairCommand(profile.type)}` on the PC again and enter the new code."
+            code == "rate_limited" -> "Too many tries. Wait a minute, then try again."
+            status == 403 ->
                 "The PC refused this computer's Tailscale account. Sign in to Tailscale as the PC's owner."
             e is ClaudeApiException -> e.message ?: "The agent refused (${e.code})."
+            e is RunnersApiException -> e.message ?: "The runner manager refused (${e.code})."
             causes.any { it is UnknownHostException || it is ConnectException } ->
-                "Can't reach ${profile.host}:${profile.port}. Is Tailscale on (here and on the PC), and is the agent " +
-                    "installed (linux-agent/install.sh)?"
+                "Can't reach ${profile.host}:${profile.port}. Is Tailscale on (here and on the PC), and is $installer?"
             causes.any { it is SocketTimeoutException } -> "${profile.host} didn't answer in time."
             else -> e.message ?: e.javaClass.simpleName
         }
@@ -141,10 +171,17 @@ class ClaudePairingController(
  * password: the agent trusts the PC owner's Tailscale identity plus the secret made when pairing.
  */
 @Composable
-fun LinuxPcEditScreen(services: Services, profileId: String?, onDone: (message: String?) -> Unit) {
+fun LinuxPcEditScreen(
+    services: Services,
+    profileId: String?,
+    type: ServerType = ServerType.LINUX_CLAUDE,
+    onDone: (message: String?) -> Unit,
+) {
     val original = remember(profileId) {
-        profileId?.let(services::profile) ?: ServerProfile(type = ServerType.LINUX_CLAUDE, name = "", host = "", username = "")
+        profileId?.let(services::profile) ?: ServerProfile(type = type, name = "", host = "", username = "")
     }
+    val manager = original.type == ServerType.RUNNER_MANAGER
+    val pairCommand = ClaudeAccess.pairCommand(original.type)
     val scope = rememberControllerScope()
     val controller = remember { ClaudePairingController(scope, services) }
     val pairing by controller.state.collectAsState()
@@ -161,11 +198,21 @@ fun LinuxPcEditScreen(services: Services, profileId: String?, onDone: (message: 
         Modifier.fillMaxSize().padding(16.dp).verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Text(if (profileId == null) "Add Linux PC (Claude)" else "Edit ${original.displayName}", style = MaterialTheme.typography.headlineSmall)
         Text(
-            "Manages Claude Code Remote Control and in-app chats on a Linux PC running the claude-rc agent " +
-                "(linux-agent/ in this app's repository), over Tailscale. On the PC, run `claude-rc pair` and enter " +
-                "the code it prints.",
+            if (profileId != null) "Edit ${original.displayName}"
+            else if (manager) "Add GitHub runner manager" else "Add Linux PC (Claude)",
+            style = MaterialTheme.typography.headlineSmall,
+        )
+        Text(
+            if (manager) {
+                "Ephemeral GitHub Actions runners for your private repositories on a Linux PC, like the Proxmox runners, " +
+                    "over Tailscale. Set the PC up once with gh-runner-manager-setup.sh (pve-runners/ in this app's " +
+                    "repository), then run `gh-runner-manager pair` there and enter the code it prints."
+            } else {
+                "Manages Claude Code Remote Control and in-app chats on a Linux PC running the claude-rc agent " +
+                    "(linux-agent/ in this app's repository), over Tailscale. On the PC, run `claude-rc pair` and enter " +
+                    "the code it prints."
+            },
             style = MaterialTheme.typography.bodySmall,
         )
         OutlinedTextField(name, { name = it }, label = { Text("Name (optional)") }, singleLine = true,
@@ -181,7 +228,7 @@ fun LinuxPcEditScreen(services: Services, profileId: String?, onDone: (message: 
             label = { Text(if (paired) "Pairing code (only to pair again)" else "Pairing code") },
             supportingText = {
                 Text(if (paired) "Paired as ${original.deviceName}. Leave empty to keep it."
-                else "From `claude-rc pair` on the PC; works once, for 5 minutes.")
+                else "From `$pairCommand` on the PC; works once, for 5 minutes.")
             },
             isError = !codeValid,
             singleLine = true,
@@ -203,7 +250,7 @@ fun LinuxPcEditScreen(services: Services, profileId: String?, onDone: (message: 
         if (profileId != null) {
             Text(
                 "Deleting the PC here removes this computer's pairing secret. To revoke it on the PC too, run " +
-                    "`claude-rc devices revoke ${original.deviceName.ifBlank { "NAME" }}` there.",
+                    "`${if (manager) "gh-runner-manager" else "claude-rc"} devices revoke ${original.deviceName.ifBlank { "NAME" }}` there.",
                 style = MaterialTheme.typography.bodySmall,
             )
         }

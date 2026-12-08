@@ -69,6 +69,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.material.icons.filled.FileOpen
+import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.text.style.TextOverflow
@@ -143,9 +144,16 @@ fun HomeScreen(profiles: List<ServerProfile>, vm: ServersViewModel, update: Upda
                             Modifier.weight(1f).testTag("add-linux-claude"),
                         )
                         ActionTile(
+                            Icons.Filled.Memory, "GitHub runner manager", { vm.newProfile(ServerType.RUNNER_MANAGER) },
+                            Modifier.weight(1f).testTag("add-runner-manager"),
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        ActionTile(
                             Icons.Filled.FileOpen, "Import .jnlp", { pickFile.launch(arrayOf("*/*")) },
                             Modifier.weight(1f).testTag("import-jnlp"),
                         )
+                        Spacer(Modifier.weight(1f))
                     }
                 }
             }
@@ -175,13 +183,14 @@ private fun DeviceCard(profile: ServerProfile, up: Boolean?, vm: ServersViewMode
                     ServerType.IDRAC6 -> Icons.Filled.Dns
                     ServerType.PROXMOX -> Icons.Filled.Computer
                     ServerType.LINUX_CLAUDE -> Icons.Filled.Terminal
+                    ServerType.RUNNER_MANAGER -> Icons.Filled.Memory
                 },
             )
             Spacer(Modifier.width(14.dp))
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(profile.displayName, style = BlueprintText.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(
-                    if (profile.type == ServerType.LINUX_CLAUDE) {
+                    if (profile.isPaired) {
                         "${profile.type.label} · ${profile.host}:${profile.port}"
                     } else {
                         "${profile.type.label} · ${profile.username}@${profile.host}"
@@ -238,7 +247,7 @@ private fun UpdateCard(release: AppRelease, progress: Float?, update: UpdateView
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun EditServerScreen(screen: Screen.Edit, vm: ServersViewModel) {
-    if (screen.profile.type == ServerType.LINUX_CLAUDE) {
+    if (screen.profile.isPaired) {
         EditLinuxPcScreen(screen, vm)
         return
     }
@@ -476,8 +485,9 @@ fun EditServerScreen(screen: Screen.Edit, vm: ServersViewModel) {
 }
 
 /**
- * A Linux PC running the claude-rc agent: name, Tailscale host and port, and the one-time pairing code. No
- * username or password: the agent trusts the PC owner's Tailscale identity plus the secret made when pairing.
+ * A Linux PC running the claude-rc agent, or a GitHub runner manager: name, Tailscale host and port, and the
+ * one-time pairing code. No username or password: both trust the PC owner's Tailscale identity plus the secret
+ * made when pairing.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -486,6 +496,9 @@ private fun EditLinuxPcScreen(screen: Screen.Edit, vm: ServersViewModel) {
     val state by vm.state.collectAsStateWithLifecycle()
     val pairing = state.pairing
     val paired = !screen.isNew && vm.claudeDeviceSecret(original) != null && original.deviceName.isNotBlank()
+    val manager = original.type == ServerType.RUNNER_MANAGER
+    val pairCommand = if (manager) "gh-runner-manager pair" else "claude-rc pair"
+    val kind = if (manager) "GitHub runner manager" else "Linux PC (Claude)"
     var name by rememberSaveable { mutableStateOf(original.name) }
     var host by rememberSaveable { mutableStateOf(original.host) }
     var port by rememberSaveable { mutableStateOf(original.port.toString()) }
@@ -497,7 +510,7 @@ private fun EditLinuxPcScreen(screen: Screen.Edit, vm: ServersViewModel) {
 
     Column(Modifier.fillMaxSize().imePadding()) {
         TopAppBar(
-            title = { Text(if (screen.isNew) "Add Linux PC (Claude)" else "Edit ${original.displayName}") },
+            title = { Text(if (screen.isNew) "Add $kind" else "Edit ${original.displayName}") },
             navigationIcon = { IconButton(onClick = { vm.back() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } },
         )
         Column(
@@ -505,16 +518,23 @@ private fun EditLinuxPcScreen(screen: Screen.Edit, vm: ServersViewModel) {
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text(
-                "Manages Claude Code Remote Control on a Linux PC running the claude-rc agent " +
-                    "(linux-agent/ in this app's repository), over Tailscale. On the PC, run `claude-rc pair` " +
-                    "and enter the code it prints.",
+                if (manager) {
+                    "Ephemeral GitHub Actions runners for your private repositories on a Linux PC, like the " +
+                        "Proxmox runners, over Tailscale. Set the PC up once with gh-runner-manager-setup.sh " +
+                        "(pve-runners/ in this app's repository), then run `gh-runner-manager pair` there and " +
+                        "enter the code it prints."
+                } else {
+                    "Manages Claude Code Remote Control on a Linux PC running the claude-rc agent " +
+                        "(linux-agent/ in this app's repository), over Tailscale. On the PC, run `claude-rc pair` " +
+                        "and enter the code it prints."
+                },
                 style = MaterialTheme.typography.bodySmall,
             )
             OutlinedTextField(
                 value = name,
                 onValueChange = { name = it },
                 label = { Text("Name (optional)") },
-                placeholder = { Text("Workstation") },
+                placeholder = { Text(if (manager) "Runner PC" else "Workstation") },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth().testTag("field-name"),
             )
@@ -548,7 +568,7 @@ private fun EditLinuxPcScreen(screen: Screen.Edit, vm: ServersViewModel) {
                         if (paired) {
                             "Paired as ${original.deviceName}. Leave empty to keep it."
                         } else {
-                            "From `claude-rc pair` on the PC; works once, for 5 minutes."
+                            "From `$pairCommand` on the PC; works once, for 5 minutes."
                         },
                     )
                 },
@@ -583,7 +603,11 @@ private fun EditLinuxPcScreen(screen: Screen.Edit, vm: ServersViewModel) {
         ConfirmDialog(
             title = "Delete ${original.displayName}?",
             text = "Removes the PC and this phone's pairing secret from this phone. To revoke it on the PC too, " +
-                "run `claude-rc devices revoke ${original.deviceName.ifBlank { "NAME" }}` there.",
+                if (manager) {
+                    "run `gh-runner-manager devices revoke ${original.deviceName.ifBlank { "NAME" }}` there."
+                } else {
+                    "run `claude-rc devices revoke ${original.deviceName.ifBlank { "NAME" }}` there."
+                },
             confirmLabel = "Delete",
             onConfirm = { vm.delete(original) },
             onDismiss = { confirmDelete = false },
@@ -620,6 +644,12 @@ fun AppHelpDialog(version: String, checking: Boolean, onCheckForUpdate: () -> Un
                     "Start, stop and answer Claude Code Remote Control sessions for each project folder on a Linux " +
                         "PC running the claude-rc agent, over Tailscale. Pair once with the code from `claude-rc pair`; " +
                         "permission mode, model and effort stay in the Claude app.",
+                )
+                Text("GitHub runner manager", fontWeight = FontWeight.SemiBold)
+                Text(
+                    "The Proxmox runners' status, actions and settings for a Linux PC that runs GitHub Actions " +
+                        "runners in rootless Docker, over Tailscale. Each such PC is its own device with its own " +
+                        "pairing (`gh-runner-manager pair`) and settings, including when it may run jobs.",
                 )
                 Text("Security", fontWeight = FontWeight.SemiBold)
                 Text(

@@ -79,6 +79,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.lilayam.dellservertools.core.ServerProfile
+import com.lilayam.dellservertools.core.ServerType
 import com.lilayam.dellservertools.core.proxmox.RunnerAction
 import com.lilayam.dellservertools.core.proxmox.RunnerSetting
 import com.lilayam.dellservertools.core.proxmox.RunnersSettings
@@ -86,7 +87,7 @@ import com.lilayam.dellservertools.core.proxmox.SettingsGroup
 
 private val tabs = listOf("Overview", "Actions", "Settings")
 
-/** The pve-runners service on this Proxmox host, in place of its old web page. */
+/** The pve-runners service on this Proxmox host (in place of its old web page), or a GitHub runner manager on a PC. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun RunnersScreen(profile: ServerProfile, vms: AppViewModels) {
@@ -94,9 +95,13 @@ fun RunnersScreen(profile: ServerProfile, vms: AppViewModels) {
     val state by vm.state.collectAsStateWithLifecycle()
     val proxmox by vms.proxmox.state.collectAsStateWithLifecycle()
     var tab by rememberSaveable { mutableStateOf(0) }
+    val manager = profile.type == ServerType.RUNNER_MANAGER
 
     LaunchedEffect(profile, proxmox.connected) {
-        if (proxmox.connected) vms.proxmox.runnersClient(profile)?.let(vm::open) else vms.servers.back()
+        // A runner manager on a PC is its own device: signed with its paired secret, no Proxmox login.
+        val client = if (manager) vms.servers.managerClient(profile) else vms.proxmox.runnersClient(profile)
+            .takeIf { proxmox.connected }
+        if (client != null) vm.open(client) else if (manager) vms.servers.edit(profile) else vms.servers.back()
     }
     // pve-runners answered: the background check may watch this host for failures from now on.
     val context = androidx.compose.ui.platform.LocalContext.current
@@ -120,7 +125,7 @@ fun RunnersScreen(profile: ServerProfile, vms: AppViewModels) {
         val sub = listOfNotNull(state.settings?.hostId, state.status?.version).joinToString(" · ")
         ScreenHeader(
             title = "Runners",
-            eyebrow = if (sub.isNotEmpty()) "pve-runners · $sub" else "pve-runners",
+            eyebrow = (if (manager) "gh-runner-manager" else "pve-runners") + if (sub.isNotEmpty()) " · $sub" else "",
             onBack = { vms.servers.back() },
         ) {
             IconButton(onClick = { vm.reload() }) { Icon(Icons.Filled.Refresh, "Refresh") }
@@ -174,7 +179,7 @@ fun RunnersScreen(profile: ServerProfile, vms: AppViewModels) {
             }
             tab == 0 -> OverviewTab(state, settings)
             tab == 1 -> ActionsTab(state.actions, vm)
-            else -> SettingsTab(state, settings, vm)
+            else -> SettingsTab(state, settings, vm, manager)
         }
     }
 }
@@ -330,7 +335,7 @@ private fun ActionCard(a: RunnerAction, onRun: (Map<String, String>) -> Unit) {
 }
 
 @Composable
-private fun SettingsTab(state: RunnersUiState, settings: RunnersSettings, vm: RunnersViewModel) {
+private fun SettingsTab(state: RunnersUiState, settings: RunnersSettings, vm: RunnersViewModel, manager: Boolean) {
     val open = remember { mutableStateMapOf<String, Boolean>() }
     Column(Modifier.fillMaxSize()) {
         LazyColumn(
@@ -339,7 +344,7 @@ private fun SettingsTab(state: RunnersUiState, settings: RunnersSettings, vm: Ru
             modifier = Modifier.weight(1f).testTag("runners-settings"),
         ) {
             heading("Orgs and accounts")
-            item { AddTarget(state.addingTarget, vm) }
+            item { AddTarget(state.addingTarget, vm, manager) }
             items(settings.targets, key = { it.id }) { g -> GroupCard(g, state, vm, open) }
             heading("Pools")
             items(settings.pools, key = { it.id }) { g -> GroupCard(g, state, vm, open) }
@@ -372,15 +377,22 @@ private fun SettingsTab(state: RunnersUiState, settings: RunnersSettings, vm: Ru
 
 /** Adding an org or account opens GitHub in the browser, where its private App is created. */
 @Composable
-private fun AddTarget(busy: Boolean, vm: RunnersViewModel) {
+private fun AddTarget(busy: Boolean, vm: RunnersViewModel, manager: Boolean) {
     var name by rememberSaveable { mutableStateOf("") }
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         OutlinedTextField(
             value = name, onValueChange = { name = it.trim() }, singleLine = true,
             label = { Text("GitHub org, or your username") },
             supportingText = {
-                Text("Opens GitHub in your browser to create a private App for it. The browser may warn about " +
-                    "this host's certificate (the Proxmox one); continue past it.")
+                Text(
+                    if (manager) {
+                        "Opens GitHub in your browser to create a private App for it, for this machine. The " +
+                            "browser needs Tailscale on, signed in as the PC's owner."
+                    } else {
+                        "Opens GitHub in your browser to create a private App for it. The browser may warn about " +
+                            "this host's certificate (the Proxmox one); continue past it."
+                    },
+                )
             },
             modifier = Modifier.fillMaxWidth().testTag("field-add-target"),
         )

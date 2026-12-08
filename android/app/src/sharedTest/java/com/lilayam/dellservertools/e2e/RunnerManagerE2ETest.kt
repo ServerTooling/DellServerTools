@@ -1,0 +1,71 @@
+package com.lilayam.dellservertools.e2e
+
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.lilayam.dellservertools.testing.FakeRunnerManager
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+
+/**
+ * A GitHub runner manager as its own device: the Add tile, pairing with `gh-runner-manager pair`'s code, and the
+ * runners screens straight from its card (no Proxmox), all signed with the paired secret.
+ */
+@RunWith(AndroidJUnit4::class)
+class RunnerManagerE2ETest : E2ETest() {
+    private lateinit var manager: FakeRunnerManager
+
+    @Before
+    fun startManager() {
+        manager = FakeRunnerManager()
+    }
+
+    @After
+    fun stopManager() = manager.close()
+
+    @Test
+    fun pairThenManageRunners() {
+        launch()
+        waitForText("GitHub runner manager")
+        tap("add-runner-manager")
+        waitForText("Add GitHub runner manager")
+        compose.onNodeWithText("gh-runner-manager pair", substring = true).assertExists()
+        type("field-name", "Runner PC")
+        type("field-host", "127.0.0.1")
+        // The manager's own port is the default, not the Claude agent's.
+        compose.onNodeWithTag("field-port").assertExists()
+        type("field-port", manager.port.toString(), replace = true)
+
+        type("field-pair-code", "000000")
+        tap("save")
+        waitForText("Wrong or expired code. Run `gh-runner-manager pair`", substring = true)
+        assertTrue(manager.devices.isEmpty())
+
+        type("field-pair-code", "123456", replace = true)
+        tap("save")
+        waitForText("GitHub runner manager · 127.0.0.1:${manager.port}")
+        assertEquals(1, manager.devices.size)
+
+        // Its card opens the runners screens directly.
+        compose.onNodeWithText("Runner PC").performClick()
+        waitForText("1 / 4 runners")
+        waitForText("GH-RUNNER-MANAGER · PVE1 · BUILD-30")
+
+        compose.onNodeWithTag("runners-tab-Settings").performClick()
+        compose.onNodeWithTag("runners-settings").performScrollToNode(hasTestTag("group-s-this-host"))
+        tap("group-s-this-host")
+        type("field-proxmox.max_runners", "3", replace = true)
+        compose.onNodeWithTag("runners-save").performClick()
+        waitUntil { manager.runners.saves.get() == 1 }
+        assertEquals("3", manager.runners.lastSave!!["proxmox.max_runners"])
+        // Every request after pairing was signed and accepted.
+        assertTrue(manager.refused.isEmpty())
+    }
+}

@@ -132,8 +132,8 @@ class TerminalViewModel(application: Application) : AndroidViewModel(application
         lastTarget = profile to password
         val settings = when (profile.type) {
             ServerType.IDRAC6 -> ConnectionSettings(profile.host, profile.port, profile.username, password)
-            // A Linux PC (Claude) has no shell in the app; it never gets here.
-            ServerType.PROXMOX, ServerType.LINUX_CLAUDE ->
+            // A Linux PC (Claude) or runner manager has no shell in the app; it never gets here.
+            ServerType.PROXMOX, ServerType.LINUX_CLAUDE, ServerType.RUNNER_MANAGER ->
                 ConnectionSettings(profile.host, profile.sshPort, profile.sshUsername, password)
         }
         _state.update {

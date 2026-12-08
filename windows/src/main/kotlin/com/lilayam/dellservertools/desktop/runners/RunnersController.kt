@@ -70,6 +70,13 @@ class RunnersController(
     private var client: RunnersClient? = null
     private var autoRefresh: Job? = null
 
+    /** A GitHub runner manager on a PC: requests are signed with its paired secret, no Proxmox login. */
+    fun connect(signed: RunnersClient) {
+        _state.value = RunnersUiState(loading = true)
+        client = signed
+        reload()
+    }
+
     fun connect(profile: ServerProfile, secret: String) {
         _state.value = RunnersUiState(loading = true)
         val credentials = if (profile.usesApiToken) ProxmoxCredentials.ApiToken(profile.apiTokenId.trim(), secret)
@@ -221,6 +228,13 @@ class RunnersController(
     private fun describe(e: Throwable): String {
         val causes = generateSequence(e) { it.cause }.toList()
         return when {
+            // The GitHub runner manager on a PC: its pairing codes (linux-agent/API.md).
+            e is RunnersApiException && e.code in setOf("unknown_device", "bad_signature", "unsigned") ->
+                "This PC doesn't know this computer any more. Edit it and pair again (gh-runner-manager pair)."
+            e is RunnersApiException && e.code == "not_owner" ->
+                "The PC refused this computer's Tailscale account. Sign in to Tailscale as the PC's owner."
+            e is RunnersApiException && e.code == "skew" ->
+                "This computer's clock is more than a minute off the PC's; set both to automatic time."
             e is RunnersApiException && e.httpStatus == 401 ->
                 "pve-runners refused the login: the account or API token needs Sys.Modify on this node."
             causes.any { it is ConnectException } ->

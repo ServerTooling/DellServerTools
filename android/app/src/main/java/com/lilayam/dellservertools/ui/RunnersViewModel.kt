@@ -115,7 +115,7 @@ class RunnersViewModel : ViewModel() {
             val result = withContext(Dispatchers.IO) { runCatching { c.saveSettings(values) } }
             if (c !== client) return@launch
             result.onSuccess {
-                _state.update { it.copy(saving = false, message = "Saved. pve-runners is restarting.") }
+                _state.update { it.copy(saving = false, message = "Saved. The service is restarting.") }
                 // The service comes back within seconds; read what it now has.
                 delay(RESTART_WAIT_MS)
                 reload(discardEdits = true)
@@ -169,6 +169,13 @@ class RunnersViewModel : ViewModel() {
     private fun describe(e: Throwable): String {
         val causes = generateSequence(e) { it.cause }.toList()
         return when {
+            // The GitHub runner manager on a PC: its pairing codes (linux-agent/API.md).
+            e is RunnersApiException && e.code in setOf("unknown_device", "bad_signature", "unsigned") ->
+                "This PC doesn't know this phone any more. Edit it and pair again (gh-runner-manager pair)."
+            e is RunnersApiException && e.code == "not_owner" ->
+                "The PC refused this phone's Tailscale account. Sign in to Tailscale as the PC's owner."
+            e is RunnersApiException && e.code == "skew" ->
+                "This phone's clock is more than a minute off the PC's; set both to automatic time."
             e is RunnersApiException && e.httpStatus == 401 ->
                 "pve-runners refused the login: the account or API token needs Sys.Modify on this node."
             causes.any { it is ConnectException } ->

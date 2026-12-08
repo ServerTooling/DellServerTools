@@ -64,6 +64,19 @@ class ServerProfileTest {
     }
 
     @Test
+    fun `a GitHub runner manager is its own paired device on its own port`() {
+        val m = ServerProfile(type = ServerType.RUNNER_MANAGER, name = "Runner PC", host = "mypc", username = "")
+        assertEquals(8788, m.port)
+        assertEquals("GitHub runner manager", m.type.label)
+        assertTrue(m.isPaired)
+        assertFalse(ServerProfile(type = ServerType.PROXMOX, name = "", host = "h", username = "root").isPaired)
+        val back = ServerProfile.listFromJson(ServerProfile.listToJson(listOf(m.copy(deviceName = "Pixel-9-a1b2")))).single()
+        assertEquals(ServerType.RUNNER_MANAGER, back.type)
+        assertEquals("Pixel-9-a1b2", back.deviceName)
+        assertEquals(8788, ServerProfile.listFromJson("""[{"type":"RUNNER_MANAGER","host":"mypc"}]""").single().port)
+    }
+
+    @Test
     fun `proxmox user gets the realm appended unless already present`() {
         val pam = ServerProfile(type = ServerType.PROXMOX, name = "", host = "h", username = "root")
         assertEquals("root@pam", pam.proxmoxUser)
