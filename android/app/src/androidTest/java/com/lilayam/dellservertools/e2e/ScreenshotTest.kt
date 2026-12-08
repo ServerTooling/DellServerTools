@@ -136,7 +136,11 @@ class ScreenshotTest : ProxmoxE2ETestBase() {
         deckTap("log-myproject")
         waitUntil { compose.onAllNodes(hasTestTag("output-myproject")).fetchSemanticsNodes().isEmpty() }
         shot("5b-claude-log-folded")
-        back()
+        // Back leaves the open folder for the folder list first, then the deck.
+        repeat(3) {
+            compose.waitForIdle()
+            if (compose.onAllNodesWithText("Lab PVE").fetchSemanticsNodes().isEmpty()) back()
+        }
 
         compose.onNodeWithText("Lab PVE").performClick()
         waitForText("100 · web-01")
@@ -376,7 +380,8 @@ class ScreenshotTest : ProxmoxE2ETestBase() {
             shot("27-move-to-remote-control")
             compose.onNodeWithTag("move-rc-yes").performClick()
 
-            waitForText("Claude · Linux PC")
+            // Back on the deck, which keeps the folder page the chat was opened from.
+            waitForDeck()
             waitUntil { agent.chat.rcSession("myproject") == tailscale }
             // The chat screen leaves after the move; wait until it is gone so the tap reaches the host screen.
             waitUntil { compose.onAllNodes(hasTestTag("chat-sessions")).fetchSemanticsNodes().isEmpty() }
@@ -387,6 +392,68 @@ class ScreenshotTest : ProxmoxE2ETestBase() {
             waitForTag("session-$tailscale")
             waitForText("in Remote Control", substring = true)
             shot("28-session-in-remote-control")
+        } finally {
+            ClaudeChatViewModel.startService = true
+        }
+    }
+
+    /** The Control Deck's pages with a fuller PC: needs you, favourites, many folders, hidden ones, a folder, System. */
+    @Test
+    fun deckPages() {
+        val now = System.currentTimeMillis() / 1000
+        agent.apply {
+            hasFolderPrefs = true
+            hasSessionState = true
+            hasChat = true
+            hasSessions = true
+            hasMemory = true
+            hasSearch = true
+            hasUsage = true
+            assistant.enabled = true
+            for ((n, h) in listOf("api-server" to "ok", "web-client" to "ok", "docs-site" to "down", "build-tools" to "down")) {
+                addFolder(n, lastUsed = now - 600, health = h)
+            }
+            addFolders(24)
+            prefsConfigured = true
+            shown.addAll(listOf("myproject", "waiting-one", "api-server", "web-client", "docs-site", "build-tools"))
+            pinned.addAll(listOf("api-server", "docs-site"))
+            startRemoteControl("myproject")
+            liveSessions += FakeClaudeHost.Live("s1", "myproject", "Fix the login bug", "needs_you", "permission", "Bash: npm test", now - 300.0)
+            liveSessions += FakeClaudeHost.Live("s2", "api-server", "Add pagination", "working")
+        }
+        ClaudeChatViewModel.startService = false
+        try {
+            launch()
+            waitForText("Linux PC (Claude)")
+            tap("add-linux-claude")
+            waitForText("Pairing code")
+            type("field-name", "mypc")
+            type("field-host", "127.0.0.1")
+            type("field-port", agent.port.toString(), replace = true)
+            type("field-pair-code", "123456")
+            tap("save")
+            waitForText("Linux · Claude · 127.0.0.1:${agent.port}")
+            waitUntil(15_000) { compose.onAllNodesWithText("Paired with", substring = true).fetchSemanticsNodes().isEmpty() }
+            compose.onAllNodesWithText("mypc").onLast().performClick()
+            waitForDeck()
+            waitForTag("needs-you-s1")
+            shot("d1-deck-now")
+            deckTab("folders")
+            waitForTag("folder-api-server")
+            shot("d2-deck-folders-mine")
+            compose.onNodeWithTag("folder-menu-api-server").performClick()
+            waitForTag("unpin-api-server")
+            shot("d3-deck-folder-menu")
+            compose.onNodeWithTag("unpin-api-server").performClick()
+            compose.onNodeWithTag("folders-tab-hidden").performClick()
+            waitForTag("folder-proj-001")
+            shot("d4-deck-folders-hidden")
+            compose.onNodeWithTag("folders-tab-mine").performClick()
+            openDeckFolder("myproject")
+            shot("d5-deck-folder-open")
+            deckTab("system")
+            waitForTag("host-health")
+            shot("d6-deck-system")
         } finally {
             ClaudeChatViewModel.startService = true
         }
