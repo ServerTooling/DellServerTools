@@ -63,6 +63,7 @@ RUNNER_VERSION = code_version()
 IDLE_SECONDS = int(os.environ.get("CHAT_IDLE_SECONDS", "1200"))
 INTERRUPT_GRACE = float(os.environ.get("CHAT_INTERRUPT_GRACE", "8"))
 MAX_SHARE_BYTES = 200 * 1024 * 1024
+MAX_REQUEST = 4 * 1024 * 1024        # one socket request line: a 100 000-character message, escaped, is up to 1.2 MB
 MAX_INLINE_IMAGE = 3_750_000          # the API's per-image limit, before base64
 INLINE_IMAGE_TYPES = {"image/png", "image/jpeg", "image/gif", "image/webp"}
 PARTIAL_EVERY = 0.15
@@ -1054,7 +1055,7 @@ class Runner:
                     if not chunk:
                         return
                     buf += chunk
-                    if len(buf) > 1024 * 1024:
+                    if len(buf) > MAX_REQUEST:
                         return
                 req = json.loads(buf)
                 conn.settimeout(None)

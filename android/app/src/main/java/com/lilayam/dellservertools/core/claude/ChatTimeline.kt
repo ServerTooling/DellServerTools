@@ -84,6 +84,8 @@ data class OutgoingMessage(
     val voice: Boolean,
     val files: List<ChatFile>,
     val failed: Boolean = false,
+    /** Why the PC refused it, in a plain sentence, when that is known ([ChatSendFailure]); null for older cached ones. */
+    val failReason: String? = null,
 )
 
 /** One row of the chat screen, built from the events by [ChatTimeline.build]. */
@@ -92,7 +94,8 @@ sealed interface ChatItem {
 
     /** [time] is when the PC got it (Unix seconds); 0 while it is still the phone's own, or from older data. */
     data class Message(override val key: String, val text: String, val voice: Boolean, val files: List<ChatFile>,
-                       val pending: Boolean = false, val failed: Boolean = false, val time: Double = 0.0) : ChatItem
+                       val pending: Boolean = false, val failed: Boolean = false, val time: Double = 0.0,
+                       val failReason: String? = null) : ChatItem
 
     /**
      * Claude's reply in one turn (its text blocks). [spoken] is what was said aloud, for a voice turn. [seq] is the
@@ -278,7 +281,8 @@ object ChatTimeline {
         }
         for (m in outgoing) {
             if (m.id in confirmed) continue
-            items += ChatItem.Message("o${m.id}", m.text, m.voice, m.files, pending = !m.failed, failed = m.failed)
+            items += ChatItem.Message("o${m.id}", m.text, m.voice, m.files, pending = !m.failed, failed = m.failed,
+                failReason = m.failReason)
         }
         val openPermission = items.lastOrNull { it is ChatItem.Permission && it.open } as ChatItem.Permission?
         val mode = events.lastOrNull { it is ChatEvent.ModeChanged && PermissionMode.fromWire(it.mode) != null }

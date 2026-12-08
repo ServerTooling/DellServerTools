@@ -32,12 +32,26 @@ fun ClaudeHostClient.chatApi(): ChatApi = object : ChatApi {
         this@chatApi.sendMessage(chat, id, text, voice, files)
 }
 
+/** Why a message the PC refused can't be sent as it is, in words for the chat screen. */
+object ChatSendFailure {
+    /** The agent's body limit (413, or an older agent's 4096 bytes) or its text limit (400): retrying changes nothing. */
+    const val TOO_LONG = "Too long for this PC's agent. Attach it as a file instead."
+
+    fun reason(e: ClaudeApiException): String = when {
+        e.httpStatus == 413 || (e.httpStatus == 400 && e.message.orEmpty().startsWith("text:")) -> TOO_LONG
+        else -> e.userMessage()
+    }
+
+    /** Retry only helps when the PC might answer differently next time. */
+    fun retryable(reason: String?): Boolean = reason != TOO_LONG
+}
+
 /** A chat as the phone keeps it between app starts: the history it has seen and messages not yet confirmed. */
 data class CachedChat(val events: List<ChatEvent>, val outgoing: List<OutgoingMessage>) {
     fun toJson(): String = JSONObject()
         .put("events", JSONArray(events.map(ClaudeChatJson::toJson)))
         .put("outgoing", JSONArray(outgoing.map { m ->
-            JSONObject().put("id", m.id).put("text", m.text).put("voice", m.voice).put("failed", m.failed)
+            JSONObject().put("id", m.id).put("text", m.text).put("voice", m.voice).put("failed", m.failed).put("failReason", m.failReason ?: JSONObject.NULL)
                 .put("files", JSONArray(m.files.map(ClaudeChatJson::fileJson)))
         }))
         .toString()
@@ -53,7 +67,8 @@ data class CachedChat(val events: List<ChatEvent>, val outgoing: List<OutgoingMe
                     val m = out.getJSONObject(i)
                     val files = m.optJSONArray("files") ?: JSONArray()
                     OutgoingMessage(m.getString("id"), m.optString("text"), m.optBoolean("voice"),
-                        (0 until files.length()).map { ClaudeChatJson.file(files.getJSONObject(it)) }, m.optBoolean("failed"))
+                        (0 until files.length()).map { ClaudeChatJson.file(files.getJSONObject(it)) }, m.optBoolean("failed"),
+                        m.optString("failReason").ifEmpty { null })
                 },
             )
         }.getOrNull()
@@ -139,7 +154,7 @@ class ChatSync(
 
     /** Tries a failed message again (same id). */
     fun retry(id: String) {
-        _state.update { s -> s.copy(outgoing = s.outgoing.map { if (it.id == id) it.copy(failed = false) else it }) }
+        _state.update { s -> s.copy(outgoing = s.outgoing.map { if (it.id == id) it.copy(failed = false, failReason = null) else it }) }
         persist()
         wake.trySend(Unit)
     }
@@ -168,7 +183,7 @@ class ChatSync(
                 withContext(io) { api.send(chatId, m.id, m.text, m.voice, m.files.map { it.fileId }) }
             } catch (e: ClaudeApiException) {
                 if (e.httpStatus in 400..499 && e.httpStatus != 409 && e.httpStatus != 429) {
-                    _state.update { st -> st.copy(outgoing = st.outgoing.map { if (it.id == m.id) it.copy(failed = true) else it },
+                    _state.update { st -> st.copy(outgoing = st.outgoing.map { if (it.id == m.id) it.copy(failed = true, failReason = ChatSendFailure.reason(e)) else it },
                         error = e.message) }
                     persist()
                     continue

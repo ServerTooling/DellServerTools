@@ -110,6 +110,44 @@ class ChatSyncTest {
     }
 
     @Test
+    fun `a message the PC refuses as too long keeps its text and says why, and a connection problem does not`() = runBlocking {
+        val s = sync()
+        val long = s.enqueue("x".repeat(5000), voice = false)
+        api.refuse = ClaudeApiException(413, "too_large", "request too large")
+        assertTrue(s.flushOnce())
+        var m = s.state.value.outgoing.single()
+        assertEquals(listOf(true, ChatSendFailure.TOO_LONG, "x".repeat(5000)), listOf(m.failed, m.failReason, m.text))
+        assertFalse(ChatSendFailure.retryable(m.failReason))
+        // The reason and the text survive an app restart.
+        val again = sync().state.value.outgoing.single()
+        assertEquals(ChatSendFailure.TOO_LONG, again.failReason)
+        assertEquals(ChatTimeline.build(emptyList(), null, listOf(again)).items.filterIsInstance<ChatItem.Message>().single().failReason,
+            ChatSendFailure.TOO_LONG)
+        s.discard(long.id)
+
+        s.enqueue("hello", voice = false)
+        api.refuse = ClaudeApiException(400, "bad_request", "text: a string of at most 100000 characters")
+        assertTrue(s.flushOnce())
+        assertEquals(ChatSendFailure.TOO_LONG, s.state.value.outgoing.single().failReason)
+        s.discard(s.state.value.outgoing.single().id)
+
+        val other = s.enqueue("other", voice = false)
+        api.refuse = ClaudeApiException(400, "unknown_file", "unknown file (upload it first)")
+        assertTrue(s.flushOnce())
+        m = s.state.value.outgoing.single()
+        assertEquals("unknown file (upload it first)", m.failReason)
+        assertTrue(ChatSendFailure.retryable(m.failReason))
+        api.refuse = null
+        s.retry(other.id)
+        assertEquals(null, s.state.value.outgoing.single().failReason)
+
+        // No connection: never marked failed, so the screen keeps showing "Sending" and retries by itself.
+        api.down = true
+        assertFalse(s.flushOnce())
+        assertFalse(s.state.value.outgoing.single().failed)
+    }
+
+    @Test
     fun `an unreachable PC keeps the outbox and says offline`() = runBlocking {
         val s = sync()
         s.enqueue("wait for me", voice = false)

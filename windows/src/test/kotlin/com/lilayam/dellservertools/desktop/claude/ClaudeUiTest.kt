@@ -113,6 +113,32 @@ class ClaudeUiTest {
         }
     }
 
+    /** A message the agent refuses as too long says why next to "Not sent", keeps its text, and offers no Retry. */
+    @Test
+    fun `a message too long for the agent says why and keeps its text`() = runComposeUiTest {
+        FakeClaudeHost().use { agent ->
+            agent.hasChat = true
+            agent.hasSessions = true
+            agent.chatSendMaxBody = 4096  // an older agent
+            val s = Services.open(Files.createTempDirectory("dst-ui").toFile())
+            pairThroughUi(s, agent)
+            scrollTo("chat-myproject")
+            onNodeWithTag("chat-myproject").performClick()
+            shows("start-chat-dialog")
+            onNodeWithTag("start-new").performClick()
+            shows("chat-input")
+            onNodeWithTag("chat-input").performTextInput("error: line ".repeat(400))
+            onNodeWithTag("chat-send").performClick()
+            // The long bubble can push its footer off screen: it exists, which is what the user can scroll to.
+            pollUntil("the reason") { onNodeWithTag("msg-fail-reason").assertExists(); true }
+            onNodeWithTag("msg-fail-reason").assertTextContains("Too long for this PC's agent. Attach it as a file instead.")
+            onNodeWithText("Not sent").assertExists()
+            onNodeWithTag("msg-retry").assertDoesNotExist()
+            onNodeWithText("error: line", substring = true).assertExists()
+            assertTrue(agent.chat.sent.isEmpty())
+        }
+    }
+
     /** The "Summarized to stay fast" line when the PC compacted a long chat (Android's chat-compacted), with its token counts. */
     @Test
     fun `a chat the PC summarized shows the Summarized to stay fast line`() = runComposeUiTest {

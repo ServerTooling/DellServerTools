@@ -149,6 +149,21 @@ class ClaudeChatE2ETest : E2ETest() {
     }
 
     @Test
+    fun aMessageTheAgentRefusesAsTooLongSaysWhyAndKeepsItsText() {
+        pairAndOpen()
+        switchToInApp()
+        agent.chatSendMaxBody = 4096  // an older agent: a pasted log is a 413
+        val log = "error: line\n".repeat(500)
+        send(log)
+        waitForTag("msg-fail-reason")
+        compose.onNodeWithText("Not sent").assertExists()
+        compose.onNodeWithTag("msg-fail-reason").assertTextEquals("Too long for this PC's agent. Attach it as a file instead.")
+        assertTrue(compose.onAllNodes(hasTestTag("msg-retry")).fetchSemanticsNodes().isEmpty())
+        compose.onNodeWithText("error: line", substring = true).assertExists()
+        assertTrue(agent.chat.sent.isEmpty())
+    }
+
+    @Test
     fun messagesShowWhenTheyWereSent() {
         pairAndOpen()
         switchToInApp()

@@ -98,6 +98,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.lilayam.dellservertools.core.ServerProfile
 import com.lilayam.dellservertools.core.claude.ChatFile
 import com.lilayam.dellservertools.core.claude.ChatItem
+import com.lilayam.dellservertools.core.claude.ChatSendFailure
 import com.lilayam.dellservertools.core.claude.ChatTime
 import com.lilayam.dellservertools.core.claude.ClaudeAssistant
 import com.lilayam.dellservertools.core.claude.Reactions
@@ -390,8 +391,13 @@ private fun UserBubble(m: ChatItem.Message, vm: ClaudeChatViewModel) {
         MessageTime(m.time, m.key)
         when {
             m.failed -> Row {
-                Text("Not sent", color = c.badText, fontSize = 12.sp, modifier = Modifier.padding(top = 12.dp))
-                TextButton(onClick = { vm.retry(m.key.removePrefix("o")) }, modifier = Modifier.testTag("msg-retry")) { Text("Retry") }
+                Column(Modifier.padding(top = 12.dp, end = 8.dp)) {
+                    Text("Not sent", color = c.badText, fontSize = 12.sp)
+                    m.failReason?.let { Text(it, color = c.muted, fontSize = 12.sp, modifier = Modifier.testTag("msg-fail-reason")) }
+                }
+                if (ChatSendFailure.retryable(m.failReason)) {
+                    TextButton(onClick = { vm.retry(m.key.removePrefix("o")) }, modifier = Modifier.testTag("msg-retry")) { Text("Retry") }
+                }
                 TextButton(onClick = { vm.discard(m.key.removePrefix("o")) }) { Text("Discard") }
             }
             m.pending -> Text("Sending…", color = c.muted, fontSize = 11.sp, modifier = Modifier.testTag("msg-pending"))
