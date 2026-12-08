@@ -88,7 +88,7 @@ class VoiceSettleTest {
     fun `a reply with no recognizer ever opened (typed) is spoken at once`() {
         voice.onEvents(listOf(user("t1").copy(voice = false)))
         voice.input(VoiceInput.Unprompted("Done."))
-        assertEquals(listOf("Done."), speech.output.spoken)
+        assertEquals(listOf("By the way, Done."), speech.output.spoken)
         assertTrue(waits.isEmpty())
     }
 
@@ -102,7 +102,7 @@ class VoiceSettleTest {
         // A queued second thing to say right after the first ends: the mic isn't involved any more.
         voice.input(VoiceInput.Unprompted("Second."))  // queued behind the one being said
         speech.output.finish()
-        assertEquals(listOf("First.", "Second."), speech.output.spoken)
+        assertEquals(listOf("First.", "By the way, Second."), speech.output.spoken)
         assertTrue(waits.none { it.first == VoiceController.REPLY_SETTLE_MS })
     }
 

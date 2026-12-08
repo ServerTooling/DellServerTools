@@ -343,7 +343,7 @@ class VoiceControllerTest {
         assertEquals(VoicePhase.IDLE, state().phase)
         voice.onEvents(listOf(assistant("<spoken>The tests finished: all pass.</spoken>"),
             ChatEvent.TurnEnd(++seq, 0.0, true, false, null, woke = true)))
-        assertEquals("The tests finished: all pass.", speech.output.spoken.last())
+        assertEquals("By the way, The tests finished: all pass.", speech.output.spoken.last())
         speech.output.finish()
         assertEquals(VoicePhase.IDLE, state().phase)
     }
@@ -356,11 +356,13 @@ class VoiceControllerTest {
         // Claude was busy reporting a background result when this message came in: that turn ends first.
         voice.onEvents(listOf(user("msg1"), assistant("<spoken>The tests pass.</spoken>"),
             ChatEvent.TurnEnd(++seq, 0.0, true, false, null, woke = true)))
-        assertEquals(listOf("The tests pass."), speech.output.spoken)
-        speech.output.finish()
+        // The news waits: the answer to the user's message comes first, then the news.
+        assertEquals(emptyList<String>(), speech.output.spoken)
         assertEquals(VoicePhase.THINKING, state().phase)  // still waiting for the docs answer
         voice.onEvents(listOf(assistant("<spoken>Docs done.</spoken>"), end()))
-        assertEquals(listOf("The tests pass.", "Docs done."), speech.output.spoken)
+        assertEquals(listOf("Docs done."), speech.output.spoken)
+        speech.output.finish()
+        assertEquals(listOf("Docs done.", "By the way, The tests pass."), speech.output.spoken)
     }
 
     // ---------------------------------------------------------------- speaking early
@@ -468,11 +470,11 @@ class VoiceControllerTest {
         voice.onEvents(listOf(assistant("<spoken>Started in the background.</spoken>"), end()))
         speech.output.finish()
         typing("<spoken>The tests finished: all pass.</spoken> det")
-        assertEquals("The tests finished: all pass.", speech.output.spoken.last())
+        assertEquals("By the way, The tests finished: all pass.", speech.output.spoken.last())
         speech.output.finish()
         voice.onEvents(listOf(assistant("<spoken>The tests finished: all pass.</spoken> det"), woke()))
         typing(null)
-        assertEquals(listOf("Started in the background.", "The tests finished: all pass."), speech.output.spoken)
+        assertEquals(listOf("Started in the background.", "By the way, The tests finished: all pass."), speech.output.spoken)
         assertEquals(VoicePhase.IDLE, state().phase)
     }
 
@@ -490,14 +492,15 @@ class VoiceControllerTest {
         assertEquals(listOf("Started."), speech.output.spoken, "the woke turn's words taken as the reply")
         voice.onEvents(listOf(assistant("<spoken>The tests pass.</spoken>"), woke()))
         typing(null)
-        assertEquals(listOf("Started.", "The tests pass."), speech.output.spoken)
-        speech.output.finish()
+        // The woke turn's news waits for the answer to the docs question.
+        assertEquals(listOf("Started."), speech.output.spoken)
         assertEquals(VoicePhase.THINKING, state().phase)  // still waiting for the docs answer
         typing("<spoken>Docs done.</spoken> det")
-        assertEquals(listOf("Started.", "The tests pass.", "Docs done."), speech.output.spoken)
+        assertEquals(listOf("Started.", "Docs done."), speech.output.spoken)
         speech.output.finish()
         voice.onEvents(listOf(assistant("<spoken>Docs done.</spoken> det"), end()))
-        assertEquals(3, speech.output.spoken.size)
+        assertEquals(listOf("Started.", "Docs done.", "By the way, The tests pass."), speech.output.spoken)
+        speech.output.finish()
         assertEquals(VoicePhase.IDLE, state().phase)
     }
 

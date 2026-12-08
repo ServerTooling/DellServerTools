@@ -803,6 +803,17 @@ private fun SpeakPanel(state: ClaudeChatUiState, folder: String, host: String, v
             }
         }
         v.error?.let { Text(it, color = c.badText, fontSize = 13.sp, modifier = Modifier.padding(top = 10.dp).testTag("speak-error")) }
+        // Only while idle, so the keyboard never fights the live mic.
+        if (v.phase == VoicePhase.IDLE) {
+            OutlinedTextField(
+                value = state.callName,
+                onValueChange = vm::setCallName,
+                label = { Text("What should Claude call you?") },
+                singleLine = true,
+                colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = c.accentText, unfocusedBorderColor = c.line),
+                modifier = Modifier.fillMaxWidth().padding(top = 16.dp).testTag("speak-name"),
+            )
+        }
         Spacer(Modifier.weight(1f))
         MicButton(v, onTap = { vm.voiceInput(VoiceInput.MicTapped) }, onPress = { vm.voiceInput(VoiceInput.MicPressed) },
             onRelease = { vm.voiceInput(VoiceInput.MicReleased) }, scope = scope)

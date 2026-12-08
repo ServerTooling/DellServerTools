@@ -78,8 +78,12 @@ class VoiceController(
     private val settleMs: Long = 0L,
     /** Milliseconds on a monotonic clock, for [settleMs]. */
     private val clock: () -> Long = { 0L },
+    /** What Claude should call the user ("What should Claude call you?"); empty for no name. Read when news is said. */
+    callName: () -> String = { "" },
+    /** How long news waits behind a still-awaited reply before it is said anyway ([NEWS_WAIT_MS]); tests may shorten it. */
+    private val newsWaitMs: Long = NEWS_WAIT_MS,
 ) {
-    private val machine = VoiceStateMachine()
+    private val machine = VoiceStateMachine(callName = callName)
     private val _state = MutableStateFlow(machine.state)
     val state: StateFlow<VoiceState> = _state.asStateFlow()
 
@@ -146,6 +150,30 @@ class VoiceController(
         cutOff = false
         fx.forEach(::run)
         keepTimer()
+        keepNewsTimer()
+    }
+
+    private var newsGen = 0
+    private var newsTimerSet = false
+
+    /** News waiting behind an awaited reply is said after [newsWaitMs] at the latest (the machine ignores it if the user talks). */
+    private fun keepNewsTimer() {
+        val s = machine.state
+        if (s.news.isEmpty() || s.awaiting == 0) {
+            newsGen++
+            newsTimerSet = false
+            return
+        }
+        if (newsTimerSet) return
+        newsTimerSet = true
+        val gen = ++newsGen
+        timer(newsWaitMs) {
+            synchronized(this) {
+                if (gen != newsGen) return@synchronized
+                newsTimerSet = false
+                input(VoiceInput.NewsOverdue)
+            }
+        }
     }
 
     /** While Claude works with nothing to say, a "still working" line now and then; anything else resets it. */
@@ -301,6 +329,7 @@ class VoiceController(
         generation++
         timerGen++
         statusToken++
+        newsGen++
         if (speaking || statusSaying) speechOut.stop()
         statusSaying = false
         if (listening) cancelMic()
@@ -495,5 +524,12 @@ class VoiceController(
         /** Claude's replies take 10 to 30 seconds: the first "still working" comes before the silence feels lost. */
         const val FIRST_UPDATE_MS = 10_000L
         const val UPDATE_EVERY_MS = 15_000L
+
+        /**
+         * News waits behind a reply the user is still waiting for, but at most this long: replies take 10 to 30 s and
+         * long ones with tools a minute or two, so a minute means something is slow, and a short news line is
+         * then better said than held back for ever. If the user is talking then, it is tried again a minute later.
+         */
+        const val NEWS_WAIT_MS = 60_000L
     }
 }

@@ -98,6 +98,8 @@ data class ClaudeChatUiState(
     /** Opening this conversation failed because Remote Control uses it: offering to move it into the app. */
     val takeOverOffer: String? = null,
     val voice: VoiceState = VoiceState(),
+    /** "What should Claude call you?" for speak mode's news lead-in; kept on the phone only. */
+    val callName: String = "",
     val message: String? = null,
 ) {
     /** The chat's permission mode as the screen shows it. */
@@ -131,6 +133,18 @@ class ClaudeChatViewModel(app: Application) : AndroidViewModel(app) {
     private var sync: ChatSync? = null
     private var syncJob: Job? = null
     private var voice: VoiceController? = null
+    private val speakSettings by lazy { SpeakSettings(getApplication<Application>()) }
+
+    init {
+        _state.update { it.copy(callName = speakSettings.callName) }
+    }
+
+    /** Saves the name as typed (capped; trimmed when spoken, so a space inside it can still be typed). */
+    fun setCallName(raw: String) {
+        val capped = raw.take(com.lilayam.dellservertools.core.voice.VoiceName.MAX_LENGTH)
+        _state.update { it.copy(callName = capped) }
+        speakSettings.callName = capped
+    }
 
     /** Mic taps made while the chat is still connecting: replayed once speak mode is up, never dropped. */
     private val earlyVoiceInputs = mutableListOf<VoiceInput>()
@@ -506,7 +520,8 @@ class ClaudeChatViewModel(app: Application) : AndroidViewModel(app) {
             viewModelScope.launch { withContext(Dispatchers.Default) { delay(ms) }; block() }
         }, endpointTimer = { ms, block ->
             viewModelScope.launch { withContext(Dispatchers.Default) { delay(ms) }; block() }
-        }, settleMs = VoiceController.REPLY_SETTLE_MS, clock = android.os.SystemClock::elapsedRealtime)
+        }, settleMs = VoiceController.REPLY_SETTLE_MS, clock = android.os.SystemClock::elapsedRealtime,
+            callName = { _state.value.callName })
         v.seed(_state.value.sync.events)
         voice = v
         voiceJob = viewModelScope.launch { v.state.collectLatest { vs -> _state.update { it.copy(voice = vs) } } }

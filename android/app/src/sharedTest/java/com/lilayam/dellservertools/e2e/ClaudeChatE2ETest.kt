@@ -29,7 +29,9 @@ import androidx.compose.ui.test.longClick
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.lilayam.dellservertools.core.claude.ChatTime
 import com.lilayam.dellservertools.testing.FakeClaudeHost
+import com.lilayam.dellservertools.core.voice.VoiceName
 import com.lilayam.dellservertools.testing.ScriptedSpeech
+import com.lilayam.dellservertools.ui.SpeakSettings
 import com.lilayam.dellservertools.ui.ClaudeChatViewModel
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -419,6 +421,66 @@ class ClaudeChatE2ETest : E2ETest() {
         send("now typed")
         waitForText("You said: now typed")
         assertEquals(listOf(true, true, false), agent.chat.sent.map { it.voice })
+    }
+
+    /**
+     * "What should Claude call you?": typed in speak mode's panel, kept on the phone only (trimmed, capped), and used
+     * only in the lead-in of helper news, which is said right away when nothing is awaited and the user is silent.
+     */
+    @Test
+    fun speakCallsTheUserByTheirNameInHelperNews() {
+        pairAndOpen()
+        switchToInApp()
+        tap("chat-speak")
+        waitForTag("speak-panel")
+        waitForTag("speak-name")
+        assertEquals("", SpeakSettings(context).callName)  // empty by default
+        type("speak-name", "  Sam  ")
+        assertEquals("Sam", SpeakSettings(context).callName)
+        type("speak-name", "y".repeat(80), replace = true)
+        assertEquals(VoiceName.MAX_LENGTH, SpeakSettings(context).callName.length)
+        type("speak-name", "Sam", replace = true)
+
+        agent.chat.wake(agent.chat.ids().single(), "<spoken>The tests you asked for pass.</spoken>")
+        settleUntil { speech.output.spoken.isNotEmpty() }
+        assertEquals(listOf("Hey Sam, by the way, The tests you asked for pass."), speech.output.spoken)
+        // Never sent to the PC.
+        assertTrue(agent.chat.sent.none { it.text.contains("Sam") })
+        // Without a name, no greeting.
+        speech.output.finish()
+        waitForTag("speak-name")  // shown while idle
+        type("speak-name", "", replace = true)
+        assertEquals("", SpeakSettings(context).callName)
+        agent.chat.wake(agent.chat.ids().single(), "<spoken>The docs are done.</spoken>")
+        settleUntil { speech.output.spoken.size == 2 }
+        assertEquals("By the way, The docs are done.", speech.output.spoken.last())
+    }
+
+    /** The answer to the user's message first, the news that came meanwhile after it. */
+    @Test
+    fun speakAnswersTheUserBeforeHelperNews() {
+        pairAndOpen()
+        switchToInApp()
+        tap("chat-speak")
+        waitForTag("speak-panel")
+        val chatId = agent.chat.ids().single()
+        // Claude is busy with a turn of its own when the user speaks (so its words can't be taken for the reply).
+        agent.chat.typing(chatId, "<spoken>The build you asked for")
+        Thread.sleep(1_500)
+        press("speak-mic")
+        settleUntil { speech.input.listening }
+        speech.input.say("do something slow")
+        settleUntil { agent.chat.sent.size == 1 }
+        agent.chat.wake(chatId, "<spoken>The build you asked for is done.</spoken>")
+        Thread.sleep(1_500)
+        assertEquals(emptyList<String>(), speech.output.spoken)
+        agent.chat.finishSlow(chatId, "<spoken>That is finished too.</spoken> More details.")
+        settleUntil { speech.output.spoken.isNotEmpty() }
+        assertEquals(listOf("That is finished too."), speech.output.spoken)
+        speech.output.finish()
+        settleUntil { speech.output.spoken.size == 2 }
+        assertEquals("By the way, The build you asked for is done.", speech.output.spoken.last())
+        assertTrue(speech.echoRisks.isEmpty())
     }
 
     /** The mic isn't allowed yet: speak mode asks first, and opens the mic only once it's granted. */
