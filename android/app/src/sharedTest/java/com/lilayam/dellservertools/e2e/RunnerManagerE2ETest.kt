@@ -54,6 +54,12 @@ class RunnerManagerE2ETest : E2ETest() {
         waitForText("GitHub runner manager · 127.0.0.1:${manager.port}")
         assertEquals(1, manager.devices.size)
 
+        // The "Paired with ..." snackbar sits over the bottom of the screen, where the settings' Save button is.
+        waitUntil(15_000) {
+            compose.onAllNodes(androidx.compose.ui.test.hasText("Paired with", substring = true))
+                .fetchSemanticsNodes().isEmpty()
+        }
+
         // Its card opens the runners screens directly.
         compose.onNodeWithText("Runner PC").performClick()
         waitForText("1 / 4 runners")
