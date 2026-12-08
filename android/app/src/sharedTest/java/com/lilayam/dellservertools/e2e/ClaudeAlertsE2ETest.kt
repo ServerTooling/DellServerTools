@@ -5,8 +5,6 @@ import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollToIndex
-import androidx.compose.ui.test.performScrollToNode
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.lilayam.dellservertools.testing.FakeClaudeHost
 import org.junit.After
@@ -45,19 +43,8 @@ class ClaudeAlertsE2ETest : E2ETest() {
         tap("save")
         waitForText("Linux · Claude · 127.0.0.1:${agent.port}")
         compose.onNodeWithText("Workstation").performClick()
-        // The deck's header with the agent's version: the PC answered. The warning and the panel sit above it and can
-        // push it below the fold of a small screen, where the lazy list doesn't compose it: scroll to it, then back up.
-        waitForTag("claude-folders")
-        val deck = compose.onNodeWithTag("claude-folders")
-        waitUntil {
-            try {
-                deck.performScrollToNode(hasTestTag("claude-agent-version"))
-                true
-            } catch (_: AssertionError) {
-                false // not there yet
-            }
-        }
-        deck.performScrollToIndex(0)
+        // The deck's bottom bar: the PC answered and Now (the first page) is up.
+        waitForDeck()
     }
 
     @Test
@@ -74,12 +61,14 @@ class ClaudeAlertsE2ETest : E2ETest() {
         // The API key warning and the panel sit at the top of the deck.
         waitForTag("claude-api-key-warning")
         waitForTag("needs-you-s1")
-        compose.onNodeWithText("NEEDS YOU [2]").assertExists()
-        compose.onNodeWithText("PERMISSION · Bash: npm test").assertExists()
+        // s1, t1, and the waiting-one folder whose terminal asks something.
+        compose.onNodeWithText("Needs you  3").assertExists()
+        waitForTag("needs-you-folder-waiting-one")
+        compose.onNodeWithText("Permission · Bash: npm test").assertExists()
         compose.onNodeWithText("myproject · waiting 5m").assertExists()
         // On Remote Control: answered in the Claude app through the folder's link. Elsewhere: on the PC.
-        compose.onNodeWithTag("needs-you-open-s1").assertTextEquals("ANSWER IN CLAUDE ↗")
-        compose.onNodeWithText("QUESTION · Which branch?").assertExists()
+        compose.onNodeWithTag("needs-you-open-s1").assertTextEquals("Answer")
+        compose.onNodeWithText("Question · Which branch?").assertExists()
         compose.onNodeWithText("Not on Remote Control: answer it on the PC.").assertExists()
         assertTrue(absent("needs-you-open-t1"))
         // Working sessions aren't listed.
@@ -88,15 +77,21 @@ class ClaudeAlertsE2ETest : E2ETest() {
         // Answered: the deck's next refresh empties the panel.
         agent.liveSessions.clear()
         compose.onNodeWithTag("claude-refresh").performClick()
-        waitForTag("needs-you-none")
-        compose.onNodeWithText("NEEDS YOU").assertExists()
+        // Only the folder whose terminal still asks is left (all clear is its own test).
+        waitUntil { absent("needs-you-s1") && absent("needs-you-t1") }
+        waitForTag("needs-you-folder-waiting-one")
+        compose.onNodeWithText("Needs you  1").assertExists()
     }
 
     @Test
     fun olderAgentShowsNoPanelAndNoWarning() {
         pairAndOpen()
+        deckGo("claude-agent-version")  // the PC has answered
+        deckTab("now")
         compose.waitForIdle()
-        assertTrue(absent("needs-you"))
+        // No session state: only the folder whose terminal asks is listed, never an "All clear" claim of sessions.
+        assertTrue(absent("needs-you-s1"))
+        assertTrue(absent("needs-you-none"))
         assertTrue(absent("claude-api-key-warning"))
         assertEquals(0, agent.liveReads)
     }

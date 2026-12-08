@@ -57,7 +57,7 @@ There is no lint task configured. Every push to `main` that touches `android/` i
 - `core/proxmox/`: `ProxmoxClient` (REST API; login/CSRF/ticket renewal/API tokens), `PinnedTls` (trust-on-first-use pinning of self-signed certs), `ProxmoxModels`, and one request/param builder per operation (`LxcRequest`, `VmRequest`, `GuestEdit`, `CloneRequest`). New Proxmox calls get a builder plus tests asserting the exact API params sent.
 - `core/claude/`: memory (`ClaudeMemory`: validation, search, quick-capture drafts; agent feature `memory`) and the estimated
   5-hour/7-day usage gauges (`ClaudeUsage`, `GET /api/v1/usage`, hidden on a 404) sit here too, with their screens in
-  `ui/MemoryScreen` and the Control Deck; text shared to the app (ACTION_SEND, not a viewer.jnlp) is saved as a memory.
+  `ui/MemoryScreen` and the Control Deck (pages Now, Folders, System: `DeckModel` sorts, groups and searches the folders; which are shown or pinned is saved on the PC through the agent's `folder_prefs`, `FolderPrefs.kt`); text shared to the app (ACTION_SEND, not a viewer.jnlp) is saved as a memory.
   `ClaudeHostClient` (the claude-rc agent's v1 API on a Linux PC, over Tailscale) and `ClaudeSigner` (HMAC request signing per `linux-agent/API.md`). The pairing secret is a `SecretKind.CLAUDE_DEVICE` in `SecretStore`. "Needs you" alerts (agent feature
   `session_state`): `SessionAlerts` decides what is new, what to alert and the batched "Finished" list for both apps;
   Android polls with WorkManager (`alerts/NeedsYouWorker`, `NeedsYouNotifier`), Windows with tray notifications. A folder has several in-app sessions next to Remote Control (agent feature `sessions`: `ChatTarget`, the sessions

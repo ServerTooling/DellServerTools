@@ -4,12 +4,10 @@ import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextContains
-import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.runComposeUiTest
@@ -30,11 +28,8 @@ import kotlin.test.assertTrue
 class ClaudeUiTest {
     private fun ComposeUiTest.shows(tag: String) = pollUntil("tag $tag to show") { onNodeWithTag(tag).assertIsDisplayed(); true }
 
-    /** Scrolls the folder list to [tag] once the agent's folders have arrived. */
-    private fun ComposeUiTest.scrollTo(tag: String) = pollUntil("folder list item $tag") {
-        onNodeWithTag("claude-folders").performScrollToNode(hasTestTag(tag))
-        true
-    }
+    /** Goes to the deck page [tag] lives on (opening its folder or menu) and scrolls to it. */
+    private fun ComposeUiTest.scrollTo(tag: String) = with(DeckTest) { go(tag) }
 
     private fun ComposeUiTest.pairThroughUi(s: Services, agent: FakeClaudeHost) {
         setContent { App(s) }
@@ -44,7 +39,7 @@ class ClaudeUiTest {
         onNodeWithTag("field:port").performTextReplacement(agent.port.toString())
         onNodeWithTag("field:pairCode").performTextInput("123456")
         onNodeWithTag("savePc").performClick()
-        shows("claude-folders")
+        shows("deck-menu")
     }
 
     @Test
@@ -57,8 +52,10 @@ class ClaudeUiTest {
             assertNotNull(s.secrets.load(p.id, SecretKind.CLAUDE_DEVICE))
             assertEquals(1, agent.devices.size)
 
+            // Now opens first; host health and the defaults are on System, the folder's actions in the folder.
+            shows("claude-now")
+            scrollTo("host-health")
             shows("host-health")
-            // The Home and Builds cards sit above the header now, so it may be scrolled out; the defaults also come later.
             scrollTo("claude-defaults")
             shows("claude-defaults")
             scrollTo("start-myproject")
@@ -112,7 +109,7 @@ class ClaudeUiTest {
             shows("sessions-sheet")
             onNodeWithTag("sessions-close").performClick()
             onNodeWithTag("back").performClick()
-            shows("claude-folders")
+            shows("deck-menu")
         }
     }
 

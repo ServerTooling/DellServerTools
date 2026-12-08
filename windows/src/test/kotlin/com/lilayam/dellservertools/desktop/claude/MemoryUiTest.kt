@@ -32,9 +32,7 @@ class MemoryUiTest {
 
     private fun ComposeUiTest.onAllNodesWithTagCount(tag: String) = onAllNodes(hasTestTag(tag)).fetchSemanticsNodes().size
 
-    private fun ComposeUiTest.scrollDeckTo(tag: String) = pollUntil {
-        onNodeWithTag("claude-folders").performScrollToNode(hasTestTag(tag)); true
-    }
+    private fun ComposeUiTest.scrollDeckTo(tag: String) = with(DeckTest) { go(tag) }
 
     private fun ComposeUiTest.scrollListTo(tag: String) = pollUntil {
         onNodeWithTag("memory-list").performScrollToNode(hasTestTag(tag)); true
@@ -49,7 +47,7 @@ class MemoryUiTest {
         onNodeWithTag("field:port").performTextReplacement(agent.port.toString())
         onNodeWithTag("field:pairCode").performTextInput("123456")
         onNodeWithTag("savePc").performClick()
-        shows("claude-folders")
+        shows("deck-menu")
     }
 
     @Test
@@ -57,21 +55,16 @@ class MemoryUiTest {
         FakeClaudeHost().use { agent ->
             agent.hasUsage = true
             pair(agent)
-            // Scroll and check in one poll: deck items that load meanwhile can move the card after a lone scroll.
-            pollUntil {
-                onNodeWithTag("claude-folders").performScrollToNode(hasTestTag("usage-by-session"))
-                onNodeWithTag("usage-by-session").assertIsDisplayed()
-                true
-            }
+            // The gauges are on System; the page is scrolled to the toggle and checked in one go.
+            scrollDeckTo("usage-by-session")
             onNodeWithTag("usage-by-session").performClick()
             onNodeWithTag("usage-who-1").assertTextContains("fedc9876", substring = true)
 
-            // The API-key warning is inserted above the card on refresh, shifting its position in the list.
+            // A refresh (which also brings the API-key warning, on Now) keeps the toggle where it was.
             agent.apiKeyPresent = true
             onNodeWithTag("claude-refresh").performClick()
-            scrollDeckTo("claude-api-key-warning")
-            scrollDeckTo("usage-card")
             onNodeWithTag("usage-who-1").assertTextContains("fedc9876", substring = true)
+            scrollDeckTo("claude-api-key-warning")
         }
     }
 
@@ -99,9 +92,9 @@ class MemoryUiTest {
     fun `an older agent shows no gauges and no memory`() = runComposeUiTest {
         FakeClaudeHost().use { agent ->
             pair(agent)
-            shows("host-health")
+            scrollDeckTo("host-health")
             assertFalse(has("usage-card"))
-            assertFalse(has("memory-card"))
+            assertFalse(has("open-memory"))
         }
     }
 

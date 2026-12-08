@@ -59,18 +59,6 @@ import com.lilayam.dellservertools.ui.theme.OutlinedButton
 import com.lilayam.dellservertools.ui.theme.ScreenHeader
 import com.lilayam.dellservertools.ui.theme.SectionLabel
 
-/** The Control Deck's way to the Builds screen. */
-@Composable
-fun BuildsCard(onOpen: () -> Unit) {
-    Card(Modifier.fillMaxWidth().testTag("builds-card")) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Builds", style = BlueprintText.name)
-            Text("Designs to approve, and Claude building them in a separate copy of the project.", color = Blueprint.colors.muted, fontFamily = BlueprintFonts.mono, fontSize = 12.sp)
-            OutlinedButton(onClick = onOpen, modifier = Modifier.testTag("open-builds")) { Text("Open builds") }
-        }
-    }
-}
-
 /** Specs to read and approve, and the builds started from them (agent feature `runs`); [runId] opens one build. */
 @Composable
 fun BuildsScreen(profile: ServerProfile, runId: String?, vms: AppViewModels) {

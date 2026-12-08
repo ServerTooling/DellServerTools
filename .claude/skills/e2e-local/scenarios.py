@@ -423,6 +423,9 @@ class Run:
         if not card:
             raise Fail("PC card didn't appear after pairing")
         ui.tap(card)
+        # The deck opens on Now; the folder is under Folders (no sessions yet: every folder is shown).
+        tap_node(r"^Folders$", timeout=30, last=False)
+        tap_node(rf"^{re.escape(FOLDER)}$", timeout=30, last=False)
         tap_node(r"^(Chat|CHAT)$", timeout=30, last=False)
         # No open session in the folder: Chat asks first ("Start a session in myproject?").
         tap_node(r"^New session( alongside it)?$", timeout=10, last=False)

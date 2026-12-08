@@ -208,7 +208,7 @@ class ClaudeControllersTest {
         val c = host()
         c.create("owner/newrepo", clone = true)
         waitFor("clone") { c.state.value.folders.any { it.name == "newrepo" } && !c.state.value.creating }
-        assertTrue(c.state.value.createOutput!!.contains("Press Start"))
+        assertTrue(c.state.value.createOutput!!.contains("press Start"))
         c.create("not a repo", clone = true)
         waitFor("error") { c.state.value.createError != null }
         c.create("scratch", clone = false)

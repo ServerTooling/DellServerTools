@@ -162,7 +162,7 @@ private fun MemoryDetail(name: String, state: MemoryUiState, controller: MemoryC
         Text("${m.type.label} · updated ${updatedText(m.updated)}", style = MaterialTheme.typography.labelMedium, modifier = Modifier.testTag("memory-detail-meta"))
         Text(m.description, modifier = Modifier.testTag("memory-detail-description"))
         Card(Modifier.fillMaxWidth()) {
-            Text(m.body.orEmpty().ifEmpty { "(no text)" }, fontFamily = FontFamily.Monospace, fontSize = 13.sp,
+            Text(m.body.orEmpty().ifEmpty { "(no text)" }, fontFamily = FontFamily.Monospace, fontSize = 14.sp,
                 modifier = Modifier.padding(14.dp).testTag("memory-detail-body"))
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -240,22 +240,6 @@ internal fun RememberDialog(status: CaptureStatus, onSave: (String) -> Unit, onD
     )
 }
 
-/** The Control Deck's memory shortcuts: open the Memory screen, or save a thought right away. */
-@Composable
-internal fun MemoryCard(note: String?, onOpen: () -> Unit, onRemember: () -> Unit) {
-    Card(Modifier.fillMaxWidth().testTag("memory-card")) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text("MEMORY", style = MaterialTheme.typography.labelLarge)
-            Text("Long-term notes Claude sessions on this PC can read.", fontFamily = FontFamily.Monospace, fontSize = 12.sp)
-            note?.let { Text(it, fontFamily = FontFamily.Monospace, fontSize = 12.sp, modifier = Modifier.testTag("memory-saved-note")) }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = onRemember, modifier = Modifier.testTag("remember-this")) { Text("Remember this") }
-                OutlinedButton(onClick = onOpen, modifier = Modifier.testTag("open-memory")) { Text("Memory") }
-            }
-        }
-    }
-}
-
 /**
  * Claude use in the 5-hour and 7-day windows, with who spent it. Always marked an estimate: it is counted from the PC's
  * transcripts, and the bars show how far through each window we are (the plan's limits aren't published).
@@ -268,22 +252,22 @@ internal fun UsageCard(usage: ClaudeUsage) {
         Column(Modifier.padding(16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("CLAUDE USE", style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f))
-                Text("ESTIMATE", fontFamily = FontFamily.Monospace, fontSize = 11.sp, modifier = Modifier.testTag("usage-estimate"))
+                Text("ESTIMATE", fontFamily = FontFamily.Monospace, fontSize = 14.sp, modifier = Modifier.testTag("usage-estimate"))
             }
             ClaudeUsageFormat.gauges(usage).forEach { Gauge(it) }
-            Text(ClaudeUsageFormat.caveat(usage), fontFamily = FontFamily.Monospace, fontSize = 11.sp,
+            Text(ClaudeUsageFormat.caveat(usage), fontFamily = FontFamily.Monospace, fontSize = 14.sp,
                 modifier = Modifier.padding(top = 10.dp).testTag("usage-caveat"))
             if (usage.folders.isNotEmpty() || usage.sessions.isNotEmpty()) {
                 Row(Modifier.padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Who spent it", fontFamily = FontFamily.Monospace, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                    Text("Who spent it", fontFamily = FontFamily.Monospace, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
                     FilterChip(!bySession, { bySession = false }, label = { Text("Folders") }, modifier = Modifier.testTag("usage-by-folder"))
                     FilterChip(bySession, { bySession = true }, label = { Text("Sessions") }, modifier = Modifier.testTag("usage-by-session"))
                 }
                 ClaudeUsageFormat.who(usage, bySession).forEachIndexed { i, r ->
                     Column(Modifier.padding(top = 8.dp).semantics(mergeDescendants = true) {}.testTag("usage-who-$i")) {
-                        Text(r.label, fontFamily = FontFamily.Monospace, fontSize = 12.sp)
+                        Text(r.label, fontFamily = FontFamily.Monospace, fontSize = 14.sp)
                         LinearProgressIndicator(progress = { r.share }, modifier = Modifier.fillMaxWidth().padding(top = 3.dp))
-                        Text(r.text, fontFamily = FontFamily.Monospace, fontSize = 11.sp, modifier = Modifier.padding(top = 2.dp))
+                        Text(r.text, fontFamily = FontFamily.Monospace, fontSize = 14.sp, modifier = Modifier.padding(top = 2.dp))
                     }
                 }
             }
@@ -296,11 +280,11 @@ private fun Gauge(g: UsageGauge) {
     val tag = g.title.lowercase()
     Column(Modifier.padding(top = 12.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(g.title.uppercase(), fontFamily = FontFamily.Monospace, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.width(64.dp))
+            Text(g.title.uppercase(), fontFamily = FontFamily.Monospace, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.width(64.dp))
             LinearProgressIndicator(progress = { g.elapsed }, modifier = Modifier.weight(1f).testTag("usage-$tag-bar"))
         }
-        Text(g.headline, fontFamily = FontFamily.Monospace, fontSize = 13.sp, modifier = Modifier.padding(start = 64.dp, top = 3.dp).testTag("usage-$tag-total"))
-        g.parts?.let { Text(it, fontFamily = FontFamily.Monospace, fontSize = 11.sp, modifier = Modifier.padding(start = 64.dp).testTag("usage-$tag-parts")) }
-        Text(g.reset, fontFamily = FontFamily.Monospace, fontSize = 11.sp, modifier = Modifier.padding(start = 64.dp).testTag("usage-$tag-reset"))
+        Text(g.headline, fontFamily = FontFamily.Monospace, fontSize = 14.sp, modifier = Modifier.padding(start = 64.dp, top = 3.dp).testTag("usage-$tag-total"))
+        g.parts?.let { Text(it, fontFamily = FontFamily.Monospace, fontSize = 14.sp, modifier = Modifier.padding(start = 64.dp).testTag("usage-$tag-parts")) }
+        Text(g.reset, fontFamily = FontFamily.Monospace, fontSize = 14.sp, modifier = Modifier.padding(start = 64.dp).testTag("usage-$tag-reset"))
     }
 }

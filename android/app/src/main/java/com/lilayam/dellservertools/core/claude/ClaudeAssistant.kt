@@ -100,6 +100,17 @@ class AssistantConnections(
     val state: StateFlow<ConnectionsState> = _state.asStateFlow()
     private var job: Job? = null
 
+    private val _summary = MutableStateFlow<AssistantStatus?>(null)
+
+    /** The last status read, for the System page's Connections row (null until [peek] has read it). */
+    val summary: StateFlow<AssistantStatus?> = _summary.asStateFlow()
+
+    /** Reads the status once without opening the view, for the row's one-line summary. */
+    fun peek() {
+        val c = client() ?: return
+        scope.launch(Dispatchers.IO) { runCatching { c.assistant() }.getOrNull()?.let { _summary.value = it } }
+    }
+
     fun show() {
         val c = client() ?: return
         job?.cancel()
@@ -107,6 +118,7 @@ class AssistantConnections(
         job = scope.launch(Dispatchers.IO) {
             while (true) {
                 val r = runCatching { c.assistant() }
+                r.getOrNull()?.let { _summary.value = it }
                 _state.update { s ->
                     // Closed meanwhile: leave it closed.
                     if (!s.open) s

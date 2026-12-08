@@ -60,9 +60,8 @@ class SearchE2ETest : E2ETest() {
         tap("save")
         waitForText("Online")
         compose.onNodeWithText("Workstation").performClick()
-        waitForText("Agent 1.0.0 · API v1")
-        compose.onNodeWithTag("claude-folders").performScrollToNode(hasTestTag("open-search"))
-        compose.onNodeWithTag("open-search").performSemanticsAction(SemanticsActions.OnClick)
+        waitForDeck()
+        deckTap("open-search")
         waitUntil { has("search-input") }
     }
 
@@ -120,7 +119,7 @@ class SearchE2ETest : E2ETest() {
         tap("save")
         waitForText("Online")
         compose.onNodeWithText("Workstation").performClick()
-        waitForText("Host health")
-        assertFalse(has("search-card"))
+        deckGo("host-health")
+        assertFalse(has("open-search"))
     }
 }

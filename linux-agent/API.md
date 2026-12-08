@@ -13,7 +13,7 @@ Traffic is encrypted by Tailscale (WireGuard). Every request passes these checks
    `Tailscale-User-Login` header that `tailscale serve` adds must match this machine's Tailscale
    owner (or a login in `RC_WEB_ALLOW`, comma-separated), case-insensitively. Otherwise **403**.
 2. **POSTs** need `X-Requested-With: claude-rc-web`, otherwise **400** `missing_header`, and a body
-   of at most 4096 bytes (`POST /api/v1/upload`: 4 MiB), otherwise **413** `too_large`.
+   of at most 4096 bytes (`POST /api/v1/upload`: 4 MiB; `POST /api/v1/folder_prefs`: 1 MiB), otherwise **413** `too_large`.
 3. **Signature.** Every `/api/v1/` request except `POST /api/v1/pair` must be signed by a paired
    device (below), otherwise **401** (or **429** `busy`).
 
@@ -114,7 +114,8 @@ A linked worktree marked to start at boot is still listed, so the app can see an
   "link": "https://claude.ai/code/session_…",
   "screen": "…last 1500 characters of its terminal…",
   "mode": "rc",
-  "trusted": true
+  "trusted": true,
+  "lastUsed": 1767225600
 }
 ```
 
@@ -130,6 +131,9 @@ A linked worktree marked to start at boot is still listed, so the app can see an
   Remote Control whatever `mode` says, and starting Remote Control clears `app`.
 - `trusted` (1.2.0+): the user accepted Claude's folder trust question here (`hasTrustDialogAccepted` in
   `~/.claude.json`, for the folder or a parent). In-app chats need it.
+
+- `lastUsed` (additive): epoch seconds of the newest write to one of the folder's Claude conversations, `null` when
+  there is none. Clients use it for "recently used" and "last used". Missing from older agents.
 
 ### Defaults
 
@@ -158,6 +162,7 @@ Claude's messages (`chat/react`); without it a client hides them. `auto_compact`
 themselves and log `compact` events (see the chat events). `session_state`: `GET sessions/state` (which live
 sessions need you); a client polls it only when the feature is listed.
 `runs`: specs and builds (see "Specs and runs"); without it a client hides them.
+`folder_prefs`: which folders are shown and pinned (see "`GET /api/v1/folder_prefs`"); without it a client shows all.
 `capabilities`: what the PC adds to audio/video attachments (`ffmpeg`: frames and 16 kHz audio; `whisper`:
 a transcript, when `whisper-cli`/`whisper-cpp` and `WHISPER_MODEL` exist).
 
@@ -286,6 +291,34 @@ Response **200**: `{"output": "Cloned … into …", "status": <folder status>}`
 | 400 | `bad_name` | `name` doesn't match |
 | 409 | `exists` | that folder already exists |
 | 400 | `failed` | git failed; `error` has its output |
+
+### `GET /api/v1/folder_prefs`, `POST /api/v1/folder_prefs` (additive; feature `folder_prefs`)
+
+Which folders the apps show and which are pinned, kept on the PC so every paired device agrees. Hiding only changes
+what the apps show: nothing is stopped, moved or deleted, and a hidden folder is still in `GET folders`.
+
+`GET` answers `{"configured": false, "shown": ["myproject"], "pinned": ["myproject"], "revision": 3}`. Only folders
+that currently exist are listed, and every pinned folder is also shown. `configured` is `false` until some device has
+made the first-time choice (`init`, below); then `shown` holds only folders made from the app so far. A client then
+shows the folders with sessions or recent use (`lastUsed`), or all of them when that would leave nothing.
+
+`POST` takes *changes*, never a whole replacement, so two devices changing it at once both land (the agent applies
+each under a file lock). All keys are optional; every name must be a listed folder or the whole request is refused
+(`400 unknown_folder`, nothing applied):
+
+```json
+{"init": {"shown": ["myproject"]}, "show": ["other"], "hide": ["old"], "pin": ["myproject"], "unpin": ["other"]}
+```
+
+- `init`: the first-time choice. Applied only while `configured` is `false` (added to what is shown already), else
+  ignored, so two devices doing it together don't fight.
+- `show`, `hide` (also unpins), `pin` (also shows; pins keep their order), `unpin`.
+
+Response **200**: the same object as `GET`. Errors: `400 bad_request` (not lists of names, or more than 2000 in one),
+`400 unknown_folder`. The body may be up to 1 MiB (the first-time choice names every folder in use in one request).
+A folder made with `POST create` starts shown; every other new folder starts hidden (not in `shown`) once the view
+is configured. The file is `folder-prefs.json` in the agent's config folder, written atomically, mode 0600.
+A client without the `folder_prefs` feature shows every folder and offers no Hide, Show or pin.
 
 ### `GET /api/v1/update`
 

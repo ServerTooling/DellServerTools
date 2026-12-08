@@ -43,7 +43,7 @@ class ClaudeAlertsUiTest {
         onNodeWithTag("field:port").performTextReplacement(agent.port.toString())
         onNodeWithTag("field:pairCode").performTextInput("123456")
         onNodeWithTag("savePc").performClick()
-        shows("claude-folders")
+        shows("deck-menu")
     }
 
     @Test
@@ -61,17 +61,19 @@ class ClaudeAlertsUiTest {
 
             shows("claude-api-key-warning")
             shows("needs-you-s1")
-            onNodeWithText("NEEDS YOU [2]").assertIsDisplayed()
-            onNodeWithText("PERMISSION · Bash: npm test").assertIsDisplayed()
+            onNodeWithText("NEEDS YOU  3").assertIsDisplayed()
+            onNodeWithText("Permission · Bash: npm test").assertIsDisplayed()
             onNodeWithText("myproject · waiting 5m").assertIsDisplayed()
             shows("needs-you-open-s1")
-            onNodeWithText("QUESTION · Which branch?").assertIsDisplayed()
+            onNodeWithText("Question · Which branch?").assertIsDisplayed()
             assertTrue(absent("needs-you-open-t1"))
             assertTrue(absent("needs-you-w1"))
 
             agent.liveSessions.clear()
             onNodeWithTag("claude-refresh").performClick()
-            shows("needs-you-none")
+            // Only the folder whose terminal still asks is left; all clear is its own test (DeckUiTest).
+            pollUntil("the answered sessions to go") { absent("needs-you-s1") && absent("needs-you-t1") }
+            shows("needs-you-folder-waiting-one")
         }
     }
 
@@ -80,10 +82,12 @@ class ClaudeAlertsUiTest {
         FakeClaudeHost().use { agent ->
             val s = Services.open(Files.createTempDirectory("dst-ui").toFile())
             pair(s, agent)
-            shows("claude-agent-version")
+            // The agent's version is on System: once it shows, the PC has answered.
+            with(DeckTest) { go("claude-agent-version"); tab("now") }
             agent.hasSessionState = true
             onNodeWithTag("claude-refresh").performClick()
-            shows("needs-you-none")
+            // The folder whose terminal asks is still waiting, so the panel is not all clear.
+            shows("needs-you-folder-waiting-one")
             agent.apiKeyPresent = true
             onNodeWithTag("claude-refresh").performClick()
             shows("claude-api-key-warning")
@@ -95,9 +99,11 @@ class ClaudeAlertsUiTest {
         FakeClaudeHost().use { agent ->
             val s = Services.open(Files.createTempDirectory("dst-ui").toFile())
             pair(s, agent)
-            shows("claude-agent-version")
+            with(DeckTest) { go("claude-agent-version"); tab("now") }
             waitForIdle()
-            assertTrue(absent("needs-you"))
+            // No session state: only the folder whose terminal asks is listed, never an all clear.
+            assertTrue(absent("needs-you-s1"))
+            assertTrue(absent("needs-you-none"))
             assertTrue(absent("claude-api-key-warning"))
             assertEquals(0, agent.liveReads)
         }
@@ -119,7 +125,7 @@ class ClaudeAlertsUiTest {
                 alerts.pollOnce()
                 assertEquals("scratch needs you", alerts.lastAlert?.title)
                 runOnIdle { assertTrue(!alerts.openLast { false }) }
-                shows("claude-folders")
+                shows("deck-menu")
                 shows("needs-you-t1")
             }
         } finally {
