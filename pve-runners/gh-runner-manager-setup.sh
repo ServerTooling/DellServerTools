@@ -3,7 +3,8 @@
 # rootless Docker daemon of their own user, for private repositories only, kept off the LAN.
 #
 #   sudo ./gh-runner-manager-setup.sh            set up, or repair (safe to run again: it only adds what's missing)
-#   sudo ./gh-runner-manager-setup.sh --check    show what is missing and change nothing (exit 1 if anything is)
+#   ./gh-runner-manager-setup.sh --check         show what is missing and change nothing (exit 1 if anything is;
+#                                                works without sudo, with sudo it can also read the loaded rule)
 #   sudo ./gh-runner-manager-setup.sh --pair     also print a pairing code for the app at the end
 #   sudo ./gh-runner-manager-setup.sh --uninstall [--purge]
 #                                                 remove the service, firewall rule and tailscale serve;
@@ -53,7 +54,12 @@ die()  { printf 'error: %s\n' "$*" >&2; exit 1; }
 # act runs a change, except in --check mode.
 act()  { if [ "$MODE" != check ]; then "$@"; fi; }
 
-[ "$(id -u)" -eq 0 ] || die "run with sudo: this one-time setup creates a user and a firewall rule"
+# --check only reads, so it also runs without sudo; then a few root-only reads (the loaded firewall rule, the runner
+# user's own session) show as missing even when they are in place.
+if [ "$(id -u)" -ne 0 ]; then
+  [ "$MODE" = check ] || die "run with sudo: this one-time setup creates a user and a firewall rule"
+  echo "(not root: the loaded firewall rule and $RUSER's services can only be checked with sudo)"
+fi
 [ "$(uname -s)" = Linux ] && command -v systemctl >/dev/null || die "needs Linux with systemd"
 [[ "$RUSER" =~ ^[a-z_][a-z0-9_-]{0,31}$ ]] || die "GH_RUNNER_USER must be a plain user name"
 [[ "$PORT" =~ ^[0-9]{2,5}$ ]] || die "GH_RUNNER_PORT must be a port number"
