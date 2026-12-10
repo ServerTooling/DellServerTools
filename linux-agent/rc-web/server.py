@@ -711,6 +711,8 @@ FOLDER_PREFS_MAX_BODY = 1024 * 1024
 # escapes) plus its other fields (id, voice, up to MAX_FILES_PER_MESSAGE file ids). Only that endpoint may be this
 # big; the runner socket (chat_runner.MAX_REQUEST) must take what it forwards.
 CHAT_SEND_MAX_BODY = 12 * chat.MAX_TEXT + 16 * 1024
+# A refused body up to this size is read and dropped before the answer (see _discard).
+DISCARD_MAX = chat.MAX_CHUNK
 CHAT_SEND_PATH = "/api/v1/chat/send"
 
 # X-App-Version: informational, so unsigned (API.md); anything else is ignored, never logged.
@@ -779,8 +781,27 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError:
             return None
         if n < 0 or n > limit:
+            self._discard(n)
             return None
         return self.rfile.read(n) if n else b""
+
+    def _discard(self, n):
+        """Reads and drops a refused body so the client gets our answer instead of a broken pipe
+        (it is still sending when we reply), up to the size an upload may have anyway; past that
+        the connection is just closed."""
+        self.close_connection = True
+        if not 0 < n <= DISCARD_MAX:
+            return
+        # A client that announced a body it never sends must not hold this thread: stop after 2 s of silence.
+        self.connection.settimeout(2)
+        try:
+            while n > 0:
+                chunk = self.rfile.read1(min(n, 64 * 1024))
+                if not chunk:
+                    break
+                n -= len(chunk)
+        except OSError:
+            pass
 
     @staticmethod
     def _parse(body):
