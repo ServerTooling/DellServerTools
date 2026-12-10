@@ -294,7 +294,7 @@ func logShipper(cfg *config.Config, jobs *autoscale.Jobs) (*logship.Shipper, err
 			return pve.Cmd{Name: c.Name, Args: args}
 		}
 	}
-	return &logship.Shipper{Host: lh, Unit: unit, ServiceJournal: journal, URL: cfg.Logs.URL, User: cfg.Logs.User, Token: strings.TrimSpace(string(b)),
+	return &logship.Shipper{Host: lh, Unit: unit, ServiceJournal: journal, NoKernel: pc, URL: cfg.Logs.URL, User: cfg.Logs.User, Token: strings.TrimSpace(string(b)),
 		HostID: cfg.HostID, HTTP: &http.Client{Timeout: 30 * time.Second}, Now: time.Now, Usage: cfg.Logs.UsageOn(),
 		Jobs: func(runner string) (logship.Job, bool) {
 			j, ok := jobs.Of(runner)

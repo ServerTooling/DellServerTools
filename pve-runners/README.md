@@ -200,8 +200,9 @@ port on the host.
 ## Logs
 
 The service logs to the journal (`journalctl -u pve-runners`). To read logs away from the host, set
-`logs:` to ship them to Grafana Loki (a free Grafana Cloud stack works): the service's own log and the
-`gh-runner` log inside each running runner, which is otherwise lost when the runner is destroyed. On
+`logs:` to ship them to Grafana Loki (a free Grafana Cloud stack works): the service's own log, the host
+kernel's log (NIC resets, conntrack drops), and the `gh-runner`, `docker` and `containerd` logs inside
+each running runner, which are otherwise lost when the runner is destroyed. On
 Grafana Cloud, create an access policy token with `logs:write`, then:
 
 ```bash
@@ -216,8 +217,9 @@ logs:
 ```
 
 Run `pve-runners logs ship` to check it, then `systemctl reload pve-runners`. Lines are labelled
-`service="pve-runners"`, `host`, `unit` (`pve-runners` or `gh-runner`) and, for runners, `vmid`,
-`runner` and `pool`. Anything that looks like a token is masked before it leaves the host.
+`service="pve-runners"`, `host`, `unit` (`pve-runners`, `kernel`, or a runner's `gh-runner`, `docker`
+or `containerd`) and, for runners, `vmid`, `runner` and `pool`. Anything that looks like a token is
+masked before it leaves the host.
 
 ### Runner states and alerts
 
@@ -239,8 +241,11 @@ sum(count_over_time({service="pve-runners", unit="pve-runners"} |= "runner did n
 With logs on, each running runner's CPU, memory, disk and network use is also sent every
 `logs.interval`, as JSON lines in the `service="pve-runners-usage"` stream (labels `host`, `vmid`,
 `runner`, `pool`, and `repo` once the runner has a job; the job name, workflow and run ID are in the
-line). The figures are the ones Proxmox shows for the container, so nothing runs inside the runner,
-and the same logs token works. `logs.usage: false` turns it off.
+line). The figures are the ones Proxmox shows for the container, plus `tcp`: how many established
+connections were reset (`estab_resets`, which counts a reset sent by a peer or by a box on the path),
+how many resets the runner sent (`out_rsts`), retransmitted segments and retransmission timeouts since the
+previous sample, read from the runner's own network namespace (Docker's pulls included). The same logs
+token works. `logs.usage: false` turns it off.
 
 Import [docs/grafana/runner-usage.json](docs/grafana/runner-usage.json) (Dashboards > New > Import) for
 graphs per runner and a table per job of peak and average CPU, peak memory and peak disk. To query
@@ -248,6 +253,7 @@ it yourself:
 
 ```
 max by (runner) (max_over_time({service="pve-runners-usage"} | json | unwrap mem_bytes [1m]))
+sum by (runner) (sum_over_time({service="pve-runners-usage"} | json | unwrap tcp_estab_resets [5m]))
 ```
 
 ## Network troubleshooting
@@ -260,15 +266,8 @@ flips back. The service checks this against a running runner and logs a warning 
 `/etc/network/interfaces` and run `ifreload -a`. Clones and destroys that time out on Proxmox's
 storage lock while a slow ZFS destroy holds it are retried.
 
-If `docker pull` in jobs fails with `connection reset by peer`, measure it from the host with
-`scripts/pull-test.sh`. It clones throwaway containers from a runner template onto the runner bridge,
-checks the path MTU, and pulls the images you name cold (removed first) for several rounds, all
-containers at once, then destroys them:
-
-```bash
-scripts/pull-test.sh --template 8900 --bridge vmbr1 --guests 4 --rounds 5 postgres:16 node:22-bookworm-slim
-```
-
+If `docker pull` in jobs fails with `connection reset by peer`, look at the runner's `docker` and
+`containerd` logs and its `tcp` usage figures in Grafana (see Logs), and the host's `kernel` log.
 Images a repository's jobs always need can go in `images.docker_images`, so every runner starts with them
 and pulls nothing (the template's preload retries each pull three times).
 

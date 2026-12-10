@@ -179,17 +179,39 @@ func LXCExec(id int, command ...string) Cmd {
 // ServiceJournalCmd prints this service's log as JSON lines: the last n, or with a cursor (from the
 // previous call) everything after it, capped at n so a long outage cannot produce an unbounded batch.
 func ServiceJournalCmd(cursor string, n int) Cmd {
-	return Cmd{"journalctl", JournalArgs("pve-runners.service", cursor, n)}
+	return Cmd{"journalctl", JournalArgs([]string{"pve-runners.service"}, cursor, n)}
 }
 
-// RunnerJournalCmd is ServiceJournalCmd for the runner unit inside a guest.
+// RunnerUnits are the units whose logs leave a runner guest: the runner itself, and Docker's daemons,
+// which log the image pulls and builds a job's `docker compose` asks them for (a pull that fails on a
+// connection reset shows up there, not in the runner's log).
+var RunnerUnits = []string{"gh-runner.service", "docker.service", "containerd.service"}
+
+// RunnerJournalCmd is ServiceJournalCmd for RunnerUnits inside a guest, read as one journal.
 func RunnerJournalCmd(id int, cursor string, n int) Cmd {
-	return LXCExec(id, append([]string{"journalctl"}, JournalArgs("gh-runner.service", cursor, n)...)...)
+	return LXCExec(id, append([]string{"journalctl"}, JournalArgs(RunnerUnits, cursor, n)...)...)
 }
 
-// JournalArgs reads a unit's journal as JSON, after cursor when one is given.
-func JournalArgs(unit, cursor string, n int) []string {
-	args := []string{"-u", unit, "-o", "json", "--no-pager", "-n", strconv.Itoa(n)}
+// KernelJournalCmd reads the host kernel's log (NIC resets, conntrack table full, dropped packets),
+// which no runner can see from inside its container.
+func KernelJournalCmd(cursor string, n int) Cmd {
+	return Cmd{"journalctl", append([]string{"-k"}, JournalArgs(nil, cursor, n)...)}
+}
+
+// RunnerNetStatsCmd prints a guest's TCP counters. Each container has its own network namespace, so
+// these count only its own connections, Docker's pulls included.
+func RunnerNetStatsCmd(id int) Cmd { return LXCExec(id, RunnerNetStatsArgv...) }
+
+// RunnerNetStatsArgv is the command inside the guest behind RunnerNetStatsCmd.
+var RunnerNetStatsArgv = []string{"cat", "/proc/net/snmp", "/proc/net/netstat"}
+
+// JournalArgs reads the units' journal (all of it with none) as JSON, after cursor when one is given.
+func JournalArgs(units []string, cursor string, n int) []string {
+	var args []string
+	for _, u := range units {
+		args = append(args, "-u", u)
+	}
+	args = append(args, "-o", "json", "--no-pager", "-n", strconv.Itoa(n))
 	if cursor != "" {
 		args = append(args, "--after-cursor", cursor)
 	}
