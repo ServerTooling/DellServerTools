@@ -1,7 +1,7 @@
-// Package logship sends journald logs to Grafana Loki's push API: this service's own log, and the
-// gh-runner unit's log inside each running runner guest. Runner guests are destroyed right after their
-// job, taking their journal with them, so shipping is the only way to read a job's runner log later
-// without being at the host.
+// Package logship sends journald logs to Grafana Loki's push API: this service's own log, the host
+// kernel's, and the runner and Docker units' logs inside each running runner guest. Runner guests are
+// destroyed right after their job, taking their journal with them, so shipping is the only way to read a
+// job's runner log later without being at the host.
 package logship
 
 import (
@@ -47,7 +47,7 @@ type Shipper struct {
 	Jobs  func(runner string) (Job, bool)
 
 	mu      sync.Mutex
-	cursors map[string]string // source ("service" or a VMID) -> journal cursor of the last line read
+	cursors map[string]string // source ("service", "kernel" or a VMID) -> journal cursor of the last line read
 	prev    map[int]counters  // usage: each guest's previous I/O counters
 }
 
@@ -80,29 +80,55 @@ func (s *Shipper) Once(ctx context.Context) error {
 	var errs []error
 	var streams []stream
 	next := map[string]string{}
-	read := func(key string, cmd pve.Cmd, labels map[string]string) error {
+	// read ships one journal; with byUnit, each unit it holds becomes its own stream (labels plus unit).
+	read := func(key string, cmd pve.Cmd, labels map[string]string, byUnit bool) error {
 		cur, seen := s.cursors[key]
 		var cutoff time.Time
-		if !seen && key == "service" {
-			// Only the service's first read after a start is limited; a guest's whole journal is new.
+		if !seen && (key == "service" || key == "kernel") {
+			// Only the host's first reads after a start are limited; a guest's whole journal is new.
 			cutoff = s.Now().Add(-FirstWindow)
 		}
 		out, err := s.Host.Output(ctx, cmd)
-		vals, last := parse(out, cutoff)
+		vals, units, last := parse(out, cutoff)
 		if last == "" {
 			last = cur
 		}
 		if last != "" {
 			next[key] = last
 		}
-		if len(vals) > 0 {
-			streams = append(streams, stream{labels, vals})
+		if !byUnit {
+			if len(vals) > 0 {
+				streams = append(streams, stream{labels, vals})
+			}
+			return err
+		}
+		at := map[string]int{}
+		for i, v := range vals {
+			u := units[i]
+			if u == "" {
+				u = "gh-runner" // what every runner line was labelled before Docker's were shipped too
+			}
+			j, ok := at[u]
+			if !ok {
+				l := map[string]string{"unit": u}
+				for k, v := range labels {
+					l[k] = v
+				}
+				j = len(streams)
+				at[u] = j
+				streams = append(streams, stream{Stream: l})
+			}
+			streams[j].Values = append(streams[j].Values, v)
 		}
 		return err
 	}
 	if err := read("service", pve.ServiceJournalCmd(s.cursors["service"], Batch),
-		map[string]string{"service": "pve-runners", "host": s.HostID, "unit": "pve-runners"}); err != nil {
+		map[string]string{"service": "pve-runners", "host": s.HostID, "unit": "pve-runners"}, false); err != nil {
 		errs = append(errs, fmt.Errorf("service journal: %w", err))
+	}
+	if err := read("kernel", pve.KernelJournalCmd(s.cursors["kernel"], Batch),
+		map[string]string{"service": "pve-runners", "host": s.HostID, "unit": "kernel"}, false); err != nil {
+		errs = append(errs, fmt.Errorf("kernel journal: %w", err))
 	}
 	runners, err := s.Host.Runners(ctx)
 	if err != nil {
@@ -116,10 +142,20 @@ func (s *Shipper) Once(ctx context.Context) error {
 		// A guest that is still booting or already powering off has no journal to read; that is
 		// normal, so it is skipped quietly and tried again next round.
 		_ = read(key, pve.RunnerJournalCmd(g.VMID, s.cursors[key], Batch), map[string]string{"service": "pve-runners",
-			"host": s.HostID, "unit": "gh-runner", "vmid": key, "runner": g.Name, "pool": g.TagValue("pool")})
+			"host": s.HostID, "vmid": key, "runner": g.Name, "pool": g.TagValue("pool")}, true)
 	}
 	if s.Usage && err == nil {
-		streams = append(streams, s.usage(runners)...)
+		tcp := map[int]map[string]int64{}
+		for _, g := range runners {
+			if g.Status != "running" {
+				continue
+			}
+			// Unreadable (booting, powering off) leaves the guest's TCP figures out of this sample.
+			if out, err := s.Host.Output(ctx, pve.RunnerNetStatsCmd(g.VMID)); err == nil {
+				tcp[g.VMID] = parseNetStats(out)
+			}
+		}
+		streams = append(streams, s.usage(runners, tcp)...)
 	}
 	if len(streams) > 0 {
 		if err := s.push(ctx, streams); err != nil {
@@ -164,16 +200,21 @@ func (s *Shipper) push(ctx context.Context, streams []stream) error {
 	return nil
 }
 
-// parse turns `journalctl -o json` output into Loki values (nanosecond timestamp, redacted line) and
-// returns the cursor of the last entry read. Entries before cutoff are read but not sent.
-func parse(out []byte, cutoff time.Time) ([][2]string, string) {
+// parse turns `journalctl -o json` output into Loki values (nanosecond timestamp, redacted line), the
+// unit each came from ("docker" for docker.service), and the cursor of the last entry read. Entries
+// before cutoff are read but not sent.
+func parse(out []byte, cutoff time.Time) ([][2]string, []string, string) {
 	var vals [][2]string
+	var units []string
 	var last string
 	for _, ln := range bytes.Split(out, []byte("\n")) {
 		var e struct {
 			Cursor  string          `json:"__CURSOR"`
 			Micros  string          `json:"__REALTIME_TIMESTAMP"`
 			Message json.RawMessage `json:"MESSAGE"`
+			Unit    string          `json:"_SYSTEMD_UNIT"`
+			// UNIT names the unit systemd itself logs about ("Started docker.service"), from init.scope.
+			About string `json:"UNIT"`
 		}
 		if len(bytes.TrimSpace(ln)) == 0 || json.Unmarshal(ln, &e) != nil || e.Cursor == "" {
 			continue
@@ -184,8 +225,13 @@ func parse(out []byte, cutoff time.Time) ([][2]string, string) {
 			continue
 		}
 		vals = append(vals, [2]string{strconv.FormatInt(us*1000, 10), Redact(message(e.Message))})
+		u := e.About
+		if u == "" {
+			u = e.Unit
+		}
+		units = append(units, strings.TrimSuffix(u, ".service"))
 	}
-	return vals, last
+	return vals, units, last
 }
 
 // message decodes journald's MESSAGE, which is a byte array instead of a string when it is not UTF-8.

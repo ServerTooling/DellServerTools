@@ -55,7 +55,7 @@ func newLoki(t *testing.T) *loki {
 
 func setup(t *testing.T, guests ...pve.Guest) (*Shipper, *pvetest.Fake, *loki) {
 	f := pvetest.New(guests...)
-	f.Outputs = map[string]string{}
+	f.Outputs = map[string]string{"journalctl -k -o json --no-pager -n 1000": ""}
 	l := newLoki(t)
 	s := &Shipper{Host: &pve.Host{R: f, Node: "pve1", VMIDRange: [2]int{9000, 9499}}, URL: l.URL + "/", User: "123",
 		Token: "tok", HostID: "pve1", HTTP: l.Client(), Now: func() time.Time { return now }}
@@ -68,7 +68,7 @@ func TestShipsServiceAndRunnerLogsThenOnlyNewLines(t *testing.T) {
 		pve.Guest{VMID: 9002, Name: "gh-pve-default-9002", Type: "lxc", Status: "stopped", RawTags: "gh-runner;pool-default"})
 	f.Outputs["journalctl -u pve-runners.service -o json --no-pager -n 1000"] =
 		entry("s1", 2*time.Hour, "from the previous run") + entry("s2", time.Minute, "started") + "not json\n"
-	f.Outputs["pct exec 9001 -- journalctl -u gh-runner.service -o json --no-pager -n 1000"] =
+	f.Outputs["pct exec 9001 -- journalctl -u gh-runner.service -u docker.service -u containerd.service -o json --no-pager -n 1000"] =
 		entry("r1", 3*time.Hour, "Listening for Jobs")
 	ctx := context.Background()
 	if err := s.Once(ctx); err != nil {
@@ -95,7 +95,7 @@ func TestShipsServiceAndRunnerLogsThenOnlyNewLines(t *testing.T) {
 		t.Fatalf("pushed %d times: %v", len(l.pushes), err)
 	}
 	for _, c := range []string{"journalctl -u pve-runners.service -o json --no-pager -n 1000 --after-cursor s2",
-		"pct exec 9001 -- journalctl -u gh-runner.service -o json --no-pager -n 1000 --after-cursor r1"} {
+		"pct exec 9001 -- journalctl -u gh-runner.service -u docker.service -u containerd.service -o json --no-pager -n 1000 --after-cursor r1"} {
 		if !strings.Contains(strings.Join(f.Calls, "\n"), c) {
 			t.Errorf("missing %q in %v", c, f.Calls)
 		}
@@ -153,8 +153,57 @@ func TestRedact(t *testing.T) {
 }
 
 func TestNonUTF8MessageIsDecoded(t *testing.T) {
-	vals, last := parse([]byte(`{"__CURSOR":"c","__REALTIME_TIMESTAMP":"1","MESSAGE":[104,105]}`), time.Time{})
+	vals, _, last := parse([]byte(`{"__CURSOR":"c","__REALTIME_TIMESTAMP":"1","MESSAGE":[104,105]}`), time.Time{})
 	if last != "c" || len(vals) != 1 || vals[0][1] != "hi" {
 		t.Fatalf("%v %q", vals, last)
+	}
+}
+
+// unitEntry is entry for a line a unit logged (field is _SYSTEMD_UNIT, or UNIT for systemd's own lines
+// about a unit).
+func unitEntry(cursor string, ago time.Duration, field, unit, msg string) string {
+	b, _ := json.Marshal(map[string]string{"__CURSOR": cursor, "MESSAGE": msg, field: unit,
+		"__REALTIME_TIMESTAMP": fmt.Sprint(now.Add(-ago).UnixMicro())})
+	return string(b) + "\n"
+}
+
+// Docker's daemons log the pulls a job asks for, and the host kernel logs NIC and conntrack trouble that
+// no runner sees; both are shipped, each unit of a runner as its own stream.
+func TestShipsDockerAndKernelLogs(t *testing.T) {
+	s, f, l := setup(t,
+		pve.Guest{VMID: 9001, Name: "gh-pve-default-9001", Type: "lxc", Status: "running", RawTags: "gh-runner;pool-default"})
+	f.Outputs["journalctl -u pve-runners.service -o json --no-pager -n 1000"] = ""
+	f.Outputs["journalctl -k -o json --no-pager -n 1000"] =
+		entry("k0", 2*time.Hour, "before the service started") + entry("k1", time.Minute, "nf_conntrack: table full, dropping packet")
+	f.Outputs["pct exec 9001 -- journalctl -u gh-runner.service -u docker.service -u containerd.service -o json --no-pager -n 1000"] =
+		unitEntry("r1", 5*time.Minute, "UNIT", "docker.service", "Started docker.service - Docker Application Container Engine.") +
+			unitEntry("r2", 4*time.Minute, "_SYSTEMD_UNIT", "gh-runner.service", "Running job: e2e") +
+			unitEntry("r3", 3*time.Minute, "_SYSTEMD_UNIT", "docker.service", "pull failed: read: connection reset by peer") +
+			unitEntry("r4", 2*time.Minute, "_SYSTEMD_UNIT", "containerd.service", "fetch failed")
+	if err := s.Once(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	runner := func(unit string) map[string]any {
+		return map[string]any{"service": "pve-runners", "host": "pve1", "unit": unit, "vmid": "9001",
+			"runner": "gh-pve-default-9001", "pool": "default"}
+	}
+	want := map[string]any{"streams": []any{
+		map[string]any{"stream": map[string]any{"service": "pve-runners", "host": "pve1", "unit": "kernel"},
+			"values": []any{[]any{ns(time.Minute), "nf_conntrack: table full, dropping packet"}}},
+		map[string]any{"stream": runner("docker"), "values": []any{
+			[]any{ns(5 * time.Minute), "Started docker.service - Docker Application Container Engine."},
+			[]any{ns(3 * time.Minute), "pull failed: read: connection reset by peer"}}},
+		map[string]any{"stream": runner("gh-runner"), "values": []any{[]any{ns(4 * time.Minute), "Running job: e2e"}}},
+		map[string]any{"stream": runner("containerd"), "values": []any{[]any{ns(2 * time.Minute), "fetch failed"}}},
+	}}
+	if !reflect.DeepEqual(l.pushes[0], want) {
+		t.Fatalf("push\n got %v\nwant %v", l.pushes[0], want)
+	}
+
+	// The kernel journal is read on from its cursor next round.
+	f.Calls = nil
+	_ = s.Once(context.Background())
+	if !strings.Contains(strings.Join(f.Calls, "\n"), "journalctl -k -o json --no-pager -n 1000 --after-cursor k1") {
+		t.Fatalf("kernel cursor not used: %v", f.Calls)
 	}
 }
