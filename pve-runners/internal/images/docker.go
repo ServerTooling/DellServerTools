@@ -174,8 +174,8 @@ func (m *DockerManager) Ensure(ctx context.Context, ref Ref) (string, error) {
 // PreloadRunCmd starts the preload container on the seed volume; only fixed commands run in it.
 func (m *DockerManager) PreloadRunCmd(image, seed string) pve.Cmd {
 	args := []string{"run", "-d", "--name", preloadName, "--privileged", "--cgroupns", "private",
-		"--tmpfs", "/run", "--tmpfs", "/run/lock", "--stop-signal", "SIGRTMIN+3", "--env", "container=docker",
-		"--volume", seed + ":/var/lib/docker"}
+		"--tmpfs", "/run", "--tmpfs", "/run/lock", "--stop-signal", "SIGRTMIN+3", "--env", "container=docker"}
+	args = append(args, dockerhost.VolumeArgs(seed, seed+"-containerd")...)
 	for _, ns := range m.Nameservers {
 		args = append(args, "--dns", ns)
 	}
@@ -185,7 +185,7 @@ func (m *DockerManager) PreloadRunCmd(image, seed string) pve.Cmd {
 func (m *DockerManager) preload(ctx context.Context, image, seed string) error {
 	// Fresh every time: a half-filled seed from an interrupted run must not be used.
 	_ = m.D.Exec(ctx, m.D.DockerCmd("rm", "-f", preloadName))
-	if err := m.D.Exec(ctx, m.D.DockerCmd("volume", "rm", "-f", seed)); err != nil {
+	if err := m.D.Exec(ctx, m.D.DockerCmd("volume", "rm", "-f", seed, seed+"-containerd")); err != nil {
 		return err
 	}
 	if err := m.D.Exec(ctx, m.PreloadRunCmd(image, seed)); err != nil {
@@ -200,7 +200,7 @@ func (m *DockerManager) preload(ctx context.Context, image, seed string) error {
 	sealErr := m.D.Exec(sctx, m.D.DockerCmd("exec", preloadName, "sh", "-c", "systemctl stop docker.socket docker containerd; sync"))
 	rmErr := m.D.Exec(sctx, m.D.DockerCmd("rm", "-f", preloadName))
 	if err := errors.Join(pullErr, sealErr, rmErr); err != nil {
-		_ = m.D.Exec(sctx, m.D.DockerCmd("volume", "rm", "-f", seed))
+		_ = m.D.Exec(sctx, m.D.DockerCmd("volume", "rm", "-f", seed, seed+"-containerd"))
 		return err
 	}
 	return nil
@@ -266,7 +266,7 @@ func (m *DockerManager) Prune(ctx context.Context, refs []Ref, inUse []string) (
 			errs = append(errs, err)
 			continue
 		}
-		if err := m.D.Exec(ctx, m.D.DockerCmd("volume", "rm", "-f", SeedVolume(ref))); err != nil {
+		if err := m.D.Exec(ctx, m.D.DockerCmd("volume", "rm", "-f", SeedVolume(ref), SeedVolume(ref)+"-containerd")); err != nil {
 			errs = append(errs, err)
 		}
 		removed = append(removed, Removed{"image " + ref, "older than images.retention_days"})
