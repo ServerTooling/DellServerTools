@@ -898,13 +898,7 @@ func statusReport(ctx context.Context, cfgPath string) (*setup.StatusReport, err
 	sort.Slice(runners, func(i, j int) bool { return runners[i].VMID < runners[j].VMID })
 	r := &setup.StatusReport{Version: buildinfo.Version, Host: cfg.HostID, Max: cfg.Proxmox.MaxRunners}
 	for _, g := range runners {
-		age := "?"
-		var sec int64
-		if _, err := fmt.Sscan(g.TagValue("created"), &sec); err == nil && sec > 0 {
-			age = time.Since(time.Unix(sec, 0)).Round(time.Second).String()
-		}
-		r.Runners = append(r.Runners, setup.RunnerRow{ID: g.VMID, Name: g.Name, Status: g.Status,
-			Pool: g.TagValue("pool"), Owner: g.TagValue("owner"), Age: age})
+		r.Runners = append(r.Runners, statusRow(g))
 	}
 	for _, a := range reconcile.Plan(cfg, runners, time.Now()) {
 		r.Pending = append(r.Pending, fmt.Sprintf("%d (%s)", a.VMID, a.Reason))

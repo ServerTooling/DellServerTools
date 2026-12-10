@@ -193,7 +193,8 @@ func TestSlug(t *testing.T) {
 // The CLI prints the report as it always has.
 func TestStatusReportPrint(t *testing.T) {
 	r := &StatusReport{Version: "build-7", Host: "pve1", Max: 4, Storage: "local-zfs", Pending: []string{"9001 (expired)"},
-		Warnings: []string{"no gateway"}, Runners: []RunnerRow{{9000, "gh-pve1-default-9000", "running", "default", "example-org", "5s"}}}
+		Warnings: []string{"no gateway"}, Runners: []RunnerRow{{ID: 9000, Name: "gh-pve1-default-9000", Status: "running", Pool: "default", Owner: "example-org",
+			Age: "5s"}}}
 	var b strings.Builder
 	r.Print(&b)
 	want := `pve-runners build-7 on pve1: 1/4 runners

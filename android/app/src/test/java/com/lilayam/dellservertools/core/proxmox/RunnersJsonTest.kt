@@ -79,6 +79,16 @@ class RunnersJsonTest {
         assertEquals(listOf("w1"), status.warnings)
         assertEquals(10, status.max)
         assertEquals("1.0.3", status.version)
+        val tagged = RunnersJson.status(
+            JSONObject(
+                """{"runners":[{"id":9001,"tags":["gh-runner","owner-example-org","pool-default","repo-example-repo","run-7"],
+                "cores":0.25,"mem":1073741824,"maxmem":8589934592}]}""",
+            ),
+        ).runners.single()
+        assertEquals("example-org/example-repo", tagged.job?.source)
+        assertEquals(listOf("gh-runner", "owner-example-org", "pool-default"), tagged.otherTags)
+        assertEquals("0.3 cores · 1.0 GiB / 8.0 GiB", tagged.usage)
+        assertNull(status.runners.single().usage)
         assertEquals("build-8", RunnersJson.version("pve-runners-build-8"))
         assertEquals("dev", RunnersJson.version("dev"))
 

@@ -39,6 +39,8 @@ class RunnersUiTest {
             onNodeWithTag("open:pve").performClick()
             onNodeWithTag("openRunners").performClick()
             shows("runners-count")
+            shows("runner-run-9000")
+            shows("runner-usage-9000")
 
             onNodeWithTag("runners-tab-Actions").performClick()
             val action = "spawn"

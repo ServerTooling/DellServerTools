@@ -5,9 +5,12 @@ import (
 	"errors"
 	"os/exec"
 	"regexp"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
+
+	"github.com/ServerTooling/DellServerTools/pve-runners/internal/pve"
 )
 
 // cliOnly are commands with no button, and why.
@@ -117,5 +120,19 @@ func TestRestartUnderway(t *testing.T) {
 	}
 	if restartUnderway(errors.New("not started")) {
 		t.Fatal("other errors are failures")
+	}
+}
+
+// The app draws one runner card for Proxmox and the PC from these rows: tags carry the job, usage the meters.
+func TestStatusRowCarriesTagsAndUsage(t *testing.T) {
+	g := pve.Guest{VMID: 9000, Name: "gh-mypc-default-9000", Status: "running",
+		RawTags: "gh-runner;owner-example-org;pool-default;repo-example-repo;run-42", CPU: 0.25, MaxCPU: 4,
+		Mem: 1 << 30, MaxMem: 8 << 30}
+	r := statusRow(g)
+	if r.Pool != "default" || r.Owner != "example-org" || r.Cores != 1 || r.Mem != 1<<30 || r.MaxMem != 8<<30 {
+		t.Fatalf("row %+v", r)
+	}
+	if want := []string{"gh-runner", "owner-example-org", "pool-default", "repo-example-repo", "run-42"}; !slices.Equal(r.Tags, want) {
+		t.Fatalf("tags %v", r.Tags)
 	}
 }
