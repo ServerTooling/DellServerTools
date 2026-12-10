@@ -65,7 +65,7 @@ val syncSharedTests by tasks.registering(Sync::class) {
     from(androidApp.resolve("sharedTest/java/com/lilayam/dellservertools/testing")) {
         include(
             "FakeProxmox.kt", "FakeIdracWeb.kt", "FakeTermProxy.kt", "FakeVnc.kt", "FakeRunners.kt", "FakeClaudeHost.kt",
-            "FakeClaudeChats.kt", "FakeAgentMemory.kt", "FakeAgentAssistant.kt", "FakeAgentBuilds.kt", "ScriptedSpeech.kt",
+            "FakeClaudeChats.kt", "FakeAgentMemory.kt", "FakeAgentAssistant.kt", "FakeAgentBuilds.kt", "ScriptedSpeech.kt", "FakeRunnerManager.kt",
         )
         into("testing")
     }
@@ -75,7 +75,7 @@ val syncSharedTests by tasks.registering(Sync::class) {
             "GuestActionsIntegrationTest.kt", "ClaudeHostClientIntegrationTest.kt", "ClaudeChatIntegrationTest.kt",
             "RunnersClientIntegrationTest.kt", "ClaudeMemoryIntegrationTest.kt",
             "ClaudeAssistantIntegrationTest.kt",
-            "ClaudeBuildsIntegrationTest.kt",
+            "ClaudeBuildsIntegrationTest.kt", "RunnerManagerIntegrationTest.kt",
         )
         into("integration")
     }

@@ -43,7 +43,7 @@ func listeners(cfg *config.Config, prov *provision.Provisioner, n *notify.Notifi
 				}}
 			for _, pn := range t.Pools {
 				l := &autoscale.Listener{Service: client, Target: t, Repo: repo, PoolName: pn, Pool: cfg.Pools[pn],
-					HostID: cfg.HostID, HostMax: cfg.Proxmox.MaxRunners, Prov: prov, Host: prov.Host, Jobs: jobs,
+					HostID: cfg.HostID, HostMax: cfg.MaxRunners(), Prov: prov, Host: prov.Host, Jobs: jobs,
 					Private: func(ctx context.Context, owner, r string) (bool, error) {
 						return gh.RepoPrivate(ctx, t.InstallationID, owner, r)
 					},
@@ -86,6 +86,7 @@ func startAutoscale(ctx context.Context, cfg *config.Config, n *notify.Notifier,
 	if !cfg.Autoscale.Enabled || len(cfg.Targets) == 0 {
 		return &autoscaler{cancel: func() {}}, nil
 	}
+	cfg = resolved(cfg)
 	prov, err := provisioner(ctx, cfg)
 	if err != nil {
 		return nil, err

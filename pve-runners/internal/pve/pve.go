@@ -179,7 +179,7 @@ func LXCExec(id int, command ...string) Cmd {
 // ServiceJournalCmd prints this service's log as JSON lines: the last n, or with a cursor (from the
 // previous call) everything after it, capped at n so a long outage cannot produce an unbounded batch.
 func ServiceJournalCmd(cursor string, n int) Cmd {
-	return Cmd{"journalctl", journalArgs([]string{"pve-runners.service"}, cursor, n)}
+	return Cmd{"journalctl", JournalArgs([]string{"pve-runners.service"}, cursor, n)}
 }
 
 // RunnerUnits are the units whose logs leave a runner guest: the runner itself, and Docker's daemons,
@@ -189,20 +189,24 @@ var RunnerUnits = []string{"gh-runner.service", "docker.service", "containerd.se
 
 // RunnerJournalCmd is ServiceJournalCmd for RunnerUnits inside a guest, read as one journal.
 func RunnerJournalCmd(id int, cursor string, n int) Cmd {
-	return LXCExec(id, append([]string{"journalctl"}, journalArgs(RunnerUnits, cursor, n)...)...)
+	return LXCExec(id, append([]string{"journalctl"}, JournalArgs(RunnerUnits, cursor, n)...)...)
 }
 
 // KernelJournalCmd reads the host kernel's log (NIC resets, conntrack table full, dropped packets),
 // which no runner can see from inside its container.
 func KernelJournalCmd(cursor string, n int) Cmd {
-	return Cmd{"journalctl", append([]string{"-k"}, journalArgs(nil, cursor, n)...)}
+	return Cmd{"journalctl", append([]string{"-k"}, JournalArgs(nil, cursor, n)...)}
 }
 
 // RunnerNetStatsCmd prints a guest's TCP counters. Each container has its own network namespace, so
 // these count only its own connections, Docker's pulls included.
-func RunnerNetStatsCmd(id int) Cmd { return LXCExec(id, "cat", "/proc/net/snmp", "/proc/net/netstat") }
+func RunnerNetStatsCmd(id int) Cmd { return LXCExec(id, RunnerNetStatsArgv...) }
 
-func journalArgs(units []string, cursor string, n int) []string {
+// RunnerNetStatsArgv is the command inside the guest behind RunnerNetStatsCmd.
+var RunnerNetStatsArgv = []string{"cat", "/proc/net/snmp", "/proc/net/netstat"}
+
+// JournalArgs reads the units' journal (all of it with none) as JSON, after cursor when one is given.
+func JournalArgs(units []string, cursor string, n int) []string {
 	var args []string
 	for _, u := range units {
 		args = append(args, "-u", u)
@@ -510,10 +514,11 @@ func (h *Host) RunnerUnitState(ctx context.Context, id int) (string, error) {
 // RunnerPhaseCmd prints the runner's last journal line that says where it is: listening for jobs,
 // running one, or done with one. It reads the unit's journal, so it needs no GitHub permission.
 func RunnerPhaseCmd(id int) Cmd {
-	return LXCExec(id, "sh", "-c", phaseScript)
+	return LXCExec(id, "sh", "-c", PhaseScript)
 }
 
-const phaseScript = `journalctl -u gh-runner.service -o cat --no-pager | ` +
+// PhaseScript is RunnerPhaseCmd's script, run inside a runner guest on any backend.
+const PhaseScript = `journalctl -u gh-runner.service -o cat --no-pager | ` +
 	`grep -e 'Listening for Jobs' -e 'Running job' -e 'completed with result' | tail -n 1`
 
 // Runner phases RunnerPhase reports.
@@ -529,13 +534,18 @@ func (h *Host) RunnerPhase(ctx context.Context, id int) (string, error) {
 	if err != nil {
 		return PhaseStarting, err
 	}
+	return ParsePhase(out), nil
+}
+
+// ParsePhase reads PhaseScript's output.
+func ParsePhase(out []byte) string {
 	switch line := strings.TrimSpace(string(out)); {
 	case line == "":
-		return PhaseStarting, nil
+		return PhaseStarting
 	case strings.Contains(line, "Running job"):
-		return PhaseBusy, nil
+		return PhaseBusy
 	default:
-		return PhaseRegistered, nil
+		return PhaseRegistered
 	}
 }
 
@@ -720,4 +730,24 @@ func (h *Host) VolumePath(ctx context.Context, volid string) (string, error) {
 		return "", err
 	}
 	return strings.TrimSpace(string(out)), nil
+}
+
+// SetLabel replaces a runner's tags and notes.
+func (h *Host) SetLabel(ctx context.Context, id int, tags []string, notes string) error {
+	return h.Exec(ctx, LXCLabelCmd(id, tags, notes))
+}
+
+// GuestExec runs a command inside a container.
+func (h *Host) GuestExec(ctx context.Context, id int, argv ...string) error {
+	return h.Exec(ctx, LXCExec(id, argv...))
+}
+
+// GuestOutput runs a command inside a container and returns what it printed.
+func (h *Host) GuestOutput(ctx context.Context, id int, argv ...string) ([]byte, error) {
+	return h.run(ctx, LXCExec(id, argv...))
+}
+
+// Push copies a host file into a container.
+func (h *Host) Push(ctx context.Context, id int, src, dst, perms string) error {
+	return h.Exec(ctx, LXCPush(id, src, dst, perms))
 }

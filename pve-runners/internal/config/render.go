@@ -62,7 +62,33 @@ version: {{.Version}}
 
 # Names this host in runner names, so several Proxmox hosts can serve the same orgs.
 host_id: {{q .HostID}}
+{{if .Docker}}
+# Runners are rootless Docker containers on this PC, made by the GitHub runner manager.
+backend: docker
 
+machine:
+  # The runner user's own rootless Docker daemon (setup.sh made it); never another user's.
+  docker_host: {{q .Machine.DockerHost}}
+  # Runner container IDs (names gh-runner-<id>); only labelled containers in this range are touched.
+  id_range: {{ids .Machine.IDRange}}
+  # Most runners at once; 0 works it out from the shares below, one runner per 8 GB.
+  max_runners: {{.Machine.MaxRunners}}
+  # Share of the PC's cores and memory runners may use; pools with 0 cores or memory split it.
+  cpu_percent: {{.Machine.CPUPercent}}
+  memory_percent: {{.Machine.MemoryPercent}}
+  # Never start a runner that would leave the PC with less free memory than this.
+  min_free_memory_mb: {{.Machine.MinFreeMemoryMB}}
+  # When to take new jobs: always, idle (not while the PC is busy) or hours (inside hours below).
+  availability: {{.Machine.Availability}}
+{{- if .Machine.Hours}}
+  hours: {{q .Machine.Hours}}
+{{- else}}
+  # hours: "22:00-07:00"
+{{- end}}
+  # With idle: CPU and memory use outside the runners above which the PC counts as busy.
+  busy_cpu_percent: {{.Machine.BusyCPUPercent}}
+  busy_memory_percent: {{.Machine.BusyMemoryPercent}}
+{{else}}
 proxmox:
   # This host's Proxmox node name.
   node: {{q .Proxmox.Node}}
@@ -81,7 +107,7 @@ proxmox:
   min_free_memory_mb: {{.Proxmox.MinFreeMemoryMB}}
   # Network bridge for runner NICs (always with the Proxmox firewall on). A pool can override it.
   bridge: {{q .Proxmox.Bridge}}
-
+{{end}}
 network:
   # Runners get internet access but no LAN: a Proxmox firewall group drops the ranges below. Needs
   # the datacenter firewall on (Datacenter > Firewall > Options); spawning is refused otherwise.
@@ -185,7 +211,8 @@ pools:{{if not .Pools}} {}{{end}}
     # Destroy runners older than this:
     # max_lifetime: 6h
 {{- end}}
-{{- if ne .Bridge $.Proxmox.Bridge}}
+{{- if $.Docker}}
+{{- else if ne .Bridge $.Proxmox.Bridge}}
     bridge: {{q .Bridge}}
 {{- else}}
     # Use another bridge than proxmox.bridge for this pool:
@@ -195,7 +222,8 @@ pools:{{if not .Pools}} {}{{end}}
     # GitHub scale set name (what runs-on matches); defaults to the first label.
     scale_set: {{q .ScaleSet}}
 {{- end}}
-{{- if .VLAN}}
+{{- if $.Docker}}
+{{- else if .VLAN}}
     vlan: {{.VLAN}}
 {{- else}}
     # Tag the runner NIC with a VLAN:

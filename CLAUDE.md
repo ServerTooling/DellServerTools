@@ -55,6 +55,10 @@ There is no lint task configured. Every push to `main` that touches `android/` i
 
 - `core/` is platform-independent logic that must stay unit-testable without Android: `JnlpParser`, `TerminalEmulator` (VT100), `SshShellSession` (JSch, host-key pinning), `QuickCommands`, `ServerProfile`. UI holds only wiring, no business logic.
 - `core/proxmox/`: `ProxmoxClient` (REST API; login/CSRF/ticket renewal/API tokens), `PinnedTls` (trust-on-first-use pinning of self-signed certs), `ProxmoxModels`, and one request/param builder per operation (`LxcRequest`, `VmRequest`, `GuestEdit`, `CloneRequest`). New Proxmox calls get a builder plus tests asserting the exact API params sent.
+- `RunnersClient` (pve-runners' API) has two transports: Proxmox credentials on the host, or, for a GitHub runner manager on a
+  Linux PC (`ServerType.RUNNER_MANAGER`, its own device with its own pairing, port 8788), requests signed like the claude-rc
+  agent's (`RunnersClient.pair`/`signed`, secret stored as `SecretKind.CLAUDE_DEVICE`). The runners screens serve both;
+  `FakeRunnerManager` checks the signatures in tests.
 - `core/claude/`: memory (`ClaudeMemory`: validation, search, quick-capture drafts; agent feature `memory`) and the estimated
   5-hour/7-day usage gauges (`ClaudeUsage`, `GET /api/v1/usage`, hidden on a 404) sit here too, with their screens in
   `ui/MemoryScreen` and the Control Deck (pages Now, Folders, System: `DeckModel` sorts, groups and searches the folders; which are shown or pinned is saved on the PC through the agent's `folder_prefs`, `FolderPrefs.kt`); text shared to the app (ACTION_SEND, not a viewer.jnlp) is saved as a memory.
@@ -93,7 +97,10 @@ There is no lint task configured. Every push to `main` that touches `android/` i
 - No personal data anywhere, commit messages and PR text included (see "Public repository" above). `viewer.jnlp`
   files are git-ignored; they hold one-time tokens.
 - Don't log credentials or weaken Keystore storage.
-- Never require admin rights: no `sudo` in scripts, skills or instructions. Tools and test dependencies install under
+- Never require admin rights: no `sudo` in scripts, skills or instructions. The exceptions are the installers of
+  services that need a one-time root step on their machine: `pve-runners/install.sh` (Proxmox host) and
+  `pve-runners/gh-runner-manager-setup.sh` (creates the runner user and its firewall rule on a Linux PC); nothing
+  runs as root after them. Tools and test dependencies install under
   the home folder (e.g. JDK in `~/.local/share/jdk-17`, the emulator via the SDK's `sdkmanager`, `apt-get download` +
   `dpkg -x` into a prefix, static binaries), idempotently and checksum-verified.
 - Git worktrees go inside the repo at `.claude/worktrees/<name>` (git-ignored), never as sibling folders: the linux-agent

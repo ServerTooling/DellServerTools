@@ -95,6 +95,26 @@ type Updater struct {
 	StateDir  string
 	Exec      Exec
 	Now       func() time.Time
+	// Unit is the service restarted after an update (default pve-runners.service). User runs systemctl
+	// and systemd-run with --user: the GitHub runner manager is a user service of the runner user.
+	Unit string
+	User bool
+}
+
+// sys runs systemctl or systemd-run, in the user's manager when User is set.
+func (u *Updater) sys(ctx context.Context, name string, args ...string) error {
+	if u.User {
+		args = append([]string{"--user"}, args...)
+	}
+	return u.Exec(ctx, name, args...)
+}
+
+func (u *Updater) restart(ctx context.Context) error {
+	unit := u.Unit
+	if unit == "" {
+		unit = "pve-runners.service"
+	}
+	return u.sys(ctx, "systemctl", "--no-block", "restart", unit)
 }
 
 // MinRSABits is the smallest RSA update key accepted; shorter keys are forgeable in practice.
@@ -404,7 +424,7 @@ func (u *Updater) Install(ctx context.Context, tag string, bin []byte) error {
 	// update confirmed. Left alone, it blocks the new verifier's unit name and then fires on the new
 	// update's pending file, rolling it back as unhealthy and skipping its tag. Pending() is false here,
 	// so that verifier has nothing left to check.
-	_ = u.Exec(ctx, "systemctl", "stop", verifyUnit+".timer")
+	_ = u.sys(ctx, "systemctl", "stop", verifyUnit+".timer")
 	prev := u.BinPath + ".prev"
 	if err := writeAtomic(prev, cur, 0o755); err != nil {
 		return err
@@ -416,7 +436,7 @@ func (u *Updater) Install(ctx context.Context, tag string, bin []byte) error {
 	if err := writeAtomic(u.BinPath, bin, 0o755); err != nil {
 		return err
 	}
-	if err := u.Exec(ctx, "systemd-run", "--unit="+verifyUnit, "--collect",
+	if err := u.sys(ctx, "systemd-run", "--unit="+verifyUnit, "--collect",
 		fmt.Sprintf("--on-active=%d", int(HealthTimeout.Seconds())), prev, "update", "verify", tag); err != nil {
 		// Without a verifier nothing would roll back a bad binary, so put the running one back.
 		if rerr := writeAtomic(u.BinPath, cur, 0o755); rerr != nil {
@@ -425,7 +445,7 @@ func (u *Updater) Install(ctx context.Context, tag string, bin []byte) error {
 		_ = os.Remove(u.pendingFile())
 		return fmt.Errorf("schedule update verifier: %w", err)
 	}
-	return u.Exec(ctx, "systemctl", "--no-block", "restart", "pve-runners.service")
+	return u.restart(ctx)
 }
 
 // Pending reports whether an installed update is still waiting for its health confirmation; no new
@@ -484,7 +504,7 @@ func (u *Updater) Verify(ctx context.Context, tag string) (rolledBack string, er
 	_, _ = fmt.Fprintln(f, p.To)
 	f.Close()
 	_ = os.Remove(u.pendingFile())
-	return p.To, u.Exec(ctx, "systemctl", "--no-block", "restart", "pve-runners.service")
+	return p.To, u.restart(ctx)
 }
 
 func writeAtomic(path string, data []byte, perm os.FileMode) error {

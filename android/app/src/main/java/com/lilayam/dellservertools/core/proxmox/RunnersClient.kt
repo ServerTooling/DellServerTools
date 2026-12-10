@@ -1,14 +1,17 @@
 package com.lilayam.dellservertools.core.proxmox
 
+import com.lilayam.dellservertools.core.claude.ClaudeSigner
 import com.lilayam.dellservertools.core.formatHostForUrl
 import java.io.IOException
+import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
 import javax.net.ssl.HttpsURLConnection
 import org.json.JSONArray
 import org.json.JSONObject
 
-class RunnersApiException(val httpStatus: Int, message: String) : IOException(message)
+/** [code] is the GitHub runner manager's stable token (`bad_code`, `unknown_device`, `not_owner`, ...); else empty. */
+class RunnersApiException(val httpStatus: Int, message: String, val code: String = "") : IOException(message)
 
 data class RunnerRow(val id: Int, val name: String, val status: String, val pool: String, val owner: String, val age: String)
 
@@ -78,11 +81,17 @@ data class RunnerAction(
 )
 
 /**
- * pve-runners' JSON API on the Proxmox host. It serves the node's certificate, so the pin the user
- * approved for the Proxmox API covers it too, and it takes the same Proxmox credentials.
+ * pve-runners' JSON API. On a Proxmox host it serves the node's certificate, so the pin the user approved for
+ * the Proxmox API covers it too, and it takes the same Proxmox credentials. The GitHub runner manager on a
+ * Linux PC serves the same API over Tailscale and takes requests signed with the secret the phone paired with
+ * ([signed]).
  */
-class RunnersClient(private val proxmox: ProxmoxClient, host: String, port: Int) {
-    val baseUrl: String = "https://${formatHostForUrl(host)}:$port/api/v1"
+class RunnersClient private constructor(
+    val baseUrl: String,
+    private val call: (method: String, path: String, body: JSONObject?) -> String,
+) {
+    constructor(proxmox: ProxmoxClient, host: String, port: Int) :
+        this("https://${formatHostForUrl(host)}:$port/api/v1", proxmoxCall(proxmox, host, port))
 
     fun status(): RunnersStatus = RunnersJson.status(JSONObject(request("GET", "/status")))
 
@@ -120,48 +129,113 @@ class RunnersClient(private val proxmox: ProxmoxClient, host: String, port: Int)
         return JSONObject(request("POST", "/targets", body)).getString("url")
     }
 
-    private fun request(method: String, path: String, body: JSONObject? = null): String = try {
-        rawRequest(method, path, body)
-    } catch (e: RunnersApiException) {
-        // Tickets expire after two hours; log in again once, as the Proxmox client does.
-        if (e.httpStatus == 401 && proxmox.canRenewLogin) {
-            proxmox.login()
-            rawRequest(method, path, body)
-        } else {
-            throw e
-        }
-    }
-
-    private fun rawRequest(method: String, path: String, body: JSONObject?): String {
-        val conn = URL(baseUrl + path).openConnection() as HttpsURLConnection
-        conn.sslSocketFactory = proxmox.tls.socketFactory
-        conn.hostnameVerifier = proxmox.tls.hostnameVerifier
-        conn.requestMethod = method
-        conn.connectTimeout = 15_000
-        conn.readTimeout = 30_000
-        conn.setRequestProperty("Accept", "application/json")
-        conn.setRequestProperty("Authorization", proxmox.runnersAuthorization())
-        try {
-            if (body != null) {
-                conn.doOutput = true
-                conn.setRequestProperty("Content-Type", "application/json")
-                conn.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
-            }
-            val status = conn.responseCode
-            val text = (if (status in 200..299) conn.inputStream else conn.errorStream)
-                ?.use { it.readBytes().toString(Charsets.UTF_8) }
-                .orEmpty()
-            if (status !in 200..299) {
-                val message = runCatching { JSONObject(text).optString("error") }.getOrNull().orEmpty()
-                throw RunnersApiException(status, message.ifBlank { "HTTP $status ${conn.responseMessage.orEmpty()}".trim() })
-            }
-            return text
-        } finally {
-            conn.disconnect()
-        }
-    }
+    private fun request(method: String, path: String, body: JSONObject? = null): String = call(method, path, body)
 
     private fun enc(value: String): String = URLEncoder.encode(value, "UTF-8").replace("+", "%20")
+
+    companion object {
+        const val API_VERSION = 1
+
+        fun managerUrl(host: String, port: Int) = "http://${formatHostForUrl(host)}:$port"
+
+        /** A paired GitHub runner manager; every request is signed as linux-agent/API.md specifies. */
+        fun signed(host: String, port: Int, deviceName: String, secretHex: String,
+                   clock: () -> Long = { System.currentTimeMillis() / 1000 }): RunnersClient {
+            val root = managerUrl(host, port)
+            return RunnersClient("$root/api/v1") { method, path, body ->
+                val full = "/api/v1$path"
+                val bytes = body?.toString()?.toByteArray(Charsets.UTF_8)
+                val timestamp = clock().toString()
+                val nonce = ClaudeSigner.newNonce()
+                val headers = mapOf(
+                    "X-CC-Device" to deviceName,
+                    "X-CC-Timestamp" to timestamp,
+                    "X-CC-Nonce" to nonce,
+                    "X-CC-Signature" to ClaudeSigner.signature(secretHex, method, full, timestamp, nonce,
+                        bytes ?: ByteArray(0)),
+                )
+                plainSend(root + full, method, bytes, headers)
+            }
+        }
+
+        /**
+         * Pairs with a runner manager using the one-time code `gh-runner-manager pair` printed, and returns its
+         * host ID. Keep [secretHex] (from [ClaudeSigner.newSecret]) only once this returns.
+         */
+        fun pair(host: String, port: Int, deviceName: String, secretHex: String, code: String): String {
+            val body = JSONObject().put("deviceName", deviceName).put("secret", secretHex).put("code", code.trim())
+            val info = JSONObject(plainSend(managerUrl(host, port) + "/api/v1/pair", "POST",
+                body.toString().toByteArray(Charsets.UTF_8), emptyMap()))
+            // A newer manager may speak a newer API; refuse rather than misread it.
+            val version = info.optInt("apiVersion")
+            if (version != API_VERSION) {
+                throw RunnersApiException(0, "This runner manager speaks API v$version; this app knows " +
+                    "v$API_VERSION. Update the app.", "api_version")
+            }
+            return info.optString("hostId")
+        }
+
+        private fun plainSend(url: String, method: String, body: ByteArray?, headers: Map<String, String>): String {
+            val conn = URL(url).openConnection() as HttpURLConnection
+            conn.instanceFollowRedirects = false
+            return exchange(conn, method, body, headers)
+        }
+
+        private fun proxmoxCall(proxmox: ProxmoxClient, host: String, port: Int):
+            (String, String, JSONObject?) -> String {
+            val base = "https://${formatHostForUrl(host)}:$port/api/v1"
+            fun once(method: String, path: String, body: JSONObject?): String {
+                val conn = URL(base + path).openConnection() as HttpsURLConnection
+                conn.sslSocketFactory = proxmox.tls.socketFactory
+                conn.hostnameVerifier = proxmox.tls.hostnameVerifier
+                return exchange(conn, method, body?.toString()?.toByteArray(Charsets.UTF_8),
+                    mapOf("Authorization" to proxmox.runnersAuthorization()))
+            }
+            return { method, path, body ->
+                try {
+                    once(method, path, body)
+                } catch (e: RunnersApiException) {
+                    // Tickets expire after two hours; log in again once, as the Proxmox client does.
+                    if (e.httpStatus == 401 && proxmox.canRenewLogin) {
+                        proxmox.login()
+                        once(method, path, body)
+                    } else {
+                        throw e
+                    }
+                }
+            }
+        }
+
+        private fun exchange(conn: HttpURLConnection, method: String, body: ByteArray?, headers: Map<String, String>): String {
+            conn.requestMethod = method
+            conn.connectTimeout = 15_000
+            conn.readTimeout = 30_000
+            conn.setRequestProperty("Accept", "application/json")
+            headers.forEach(conn::setRequestProperty)
+            try {
+                if (body != null) {
+                    conn.doOutput = true
+                    conn.setRequestProperty("Content-Type", "application/json")
+                    conn.setFixedLengthStreamingMode(body.size)
+                    conn.outputStream.use { it.write(body) }
+                }
+                val status = conn.responseCode
+                val text = (if (status in 200..299) conn.inputStream else conn.errorStream)
+                    ?.use { it.readBytes().toString(Charsets.UTF_8) }
+                    .orEmpty()
+                if (status !in 200..299) {
+                    val json = runCatching { JSONObject(text) }.getOrNull()
+                    val message = json?.optString("error").orEmpty()
+                    throw RunnersApiException(status,
+                        message.ifBlank { "HTTP $status ${conn.responseMessage.orEmpty()}".trim() },
+                        json?.optString("code").orEmpty())
+                }
+                return text
+            } finally {
+                conn.disconnect()
+            }
+        }
+    }
 }
 
 /** Parses the service's JSON; kept apart from the client so it is testable on its own. */

@@ -29,6 +29,7 @@ import (
 	"github.com/ServerTooling/DellServerTools/pve-runners/internal/buildinfo"
 	"github.com/ServerTooling/DellServerTools/pve-runners/internal/cache"
 	"github.com/ServerTooling/DellServerTools/pve-runners/internal/config"
+	"github.com/ServerTooling/DellServerTools/pve-runners/internal/dockerhost"
 	"github.com/ServerTooling/DellServerTools/pve-runners/internal/github"
 	"github.com/ServerTooling/DellServerTools/pve-runners/internal/images"
 	"github.com/ServerTooling/DellServerTools/pve-runners/internal/logship"
@@ -41,7 +42,8 @@ import (
 	"github.com/ServerTooling/DellServerTools/pve-runners/internal/update"
 )
 
-const (
+// binPath and stateDir move to the runner user's folders on a PC (initPC).
+var (
 	binPath  = "/usr/local/bin/pve-runners"
 	stateDir = "/var/lib/pve-runners"
 )
@@ -74,6 +76,9 @@ Flags common to all commands:
 
 func main() {
 	slog.SetDefault(slog.New(slog.NewTextHandler(os.Stderr, nil)))
+	if strings.TrimSuffix(filepath.Base(os.Args[0]), ".prev") == managerName {
+		initPC()
+	}
 	if err := run(os.Args[1:]); err != nil {
 		fmt.Fprintln(os.Stderr, "error:", err)
 		os.Exit(1)
@@ -81,19 +86,38 @@ func main() {
 }
 
 func run(args []string) error {
+	help := usage
+	if pc {
+		help = pcUsage
+	}
 	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" || args[0] == "help" {
-		fmt.Print(usage)
+		fmt.Print(help)
 		return nil
 	}
 	cmd, rest := args[0], args[1:]
 	fs := flag.NewFlagSet(cmd, flag.ContinueOnError)
-	cfgPath := fs.String("config", config.DefaultPath, "config file")
+	cfgPath := fs.String("config", defaultConfig, "config file")
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	if pc {
+		switch cmd {
+		case "pair":
+			return cmdPair(os.Stdout)
+		case "devices":
+			return cmdDevices(os.Stdout, rest)
+		case "probe":
+			if err := fs.Parse(rest); err != nil {
+				return err
+			}
+			return cmdProbe(ctx, os.Stdout, *cfgPath)
+		case "setup", "template":
+			return fmt.Errorf("%s is for Proxmox hosts; on this PC pair the app (gh-runner-manager pair) and add orgs there", cmd)
+		}
+	}
 	switch cmd {
 	case "version":
-		fmt.Printf("pve-runners %s (actions/runner %s, %s/%s)\n", buildinfo.Version, buildinfo.RunnerVersion, runtime.GOOS, runtime.GOARCH)
+		fmt.Printf("%s %s (actions/runner %s, %s/%s)\n", filepath.Base(binPath), buildinfo.Version, buildinfo.RunnerVersion, runtime.GOOS, runtime.GOARCH)
 		return nil
 	case "setup":
 		listen := fs.String("listen", ":8765", "address for the setup page")
@@ -166,7 +190,11 @@ func run(args []string) error {
 			return err
 		}
 		if rest[0] == "init" {
-			wrote, err := config.Init(*cfgPath, nodeName())
+			init := func() (bool, error) { return config.Init(*cfgPath, nodeName()) }
+			if pc {
+				init = func() (bool, error) { return pcConfigInit(*cfgPath) }
+			}
+			wrote, err := init()
 			if err == nil && wrote {
 				fmt.Printf("wrote %s with the default settings\n", *cfgPath)
 			} else if err == nil {
@@ -196,7 +224,7 @@ func run(args []string) error {
 		cfg, _ := config.Load(*cfgPath)
 		return cmdUpdate(ctx, os.Stdout, cfg, *now)
 	}
-	fmt.Print(usage)
+	fmt.Print(help)
 	return fmt.Errorf("unknown command %q", cmd)
 }
 
@@ -206,7 +234,7 @@ func host(cfg *config.Config) *pve.Host {
 
 func notifier(cfg *config.Config) *notify.Notifier {
 	if cfg == nil {
-		if c, err := config.Load(config.DefaultPath); err == nil {
+		if c, err := config.Load(defaultConfig); err == nil {
 			cfg = c
 		} else {
 			return nil
@@ -227,7 +255,7 @@ func updater(cfg *config.Config) *update.Updater {
 	}
 	return &update.Updater{Repo: repo, APIBase: github.DefaultAPI, HTTP: &http.Client{Timeout: 5 * time.Minute},
 		Channel: channel, Version: buildinfo.Version, GOARCH: runtime.GOARCH, PublicKey: buildinfo.UpdatePublicKey,
-		BinPath: binPath, StateDir: stateDir, Now: time.Now,
+		BinPath: binPath, StateDir: stateDir, Now: time.Now, User: pc, Unit: serviceUnit(),
 		Exec: func(ctx context.Context, name string, args ...string) error {
 			out, err := exec.CommandContext(ctx, name, args...).CombinedOutput()
 			if err != nil && name == "systemctl" && slices.Contains(args, "restart") && restartUnderway(err) {
@@ -250,7 +278,23 @@ func logShipper(cfg *config.Config, jobs *autoscale.Jobs) (*logship.Shipper, err
 	if err != nil {
 		return nil, fmt.Errorf("read logs token file: %w", err)
 	}
-	return &logship.Shipper{Host: host(cfg), URL: cfg.Logs.URL, User: cfg.Logs.User, Token: strings.TrimSpace(string(b)),
+	var lh logship.Host = host(cfg)
+	var unit string
+	var journal func(string, int) pve.Cmd
+	if pc {
+		lh, unit = dockerhost.WithStats{Host: dockerHost(cfg)}, managerName
+		journal = func(cursor string, n int) pve.Cmd {
+			c := pve.ServiceJournalCmd(cursor, n)
+			args := append([]string{"--user"}, c.Args...)
+			for i, a := range args {
+				if a == "pve-runners.service" {
+					args[i] = managerName + ".service"
+				}
+			}
+			return pve.Cmd{Name: c.Name, Args: args}
+		}
+	}
+	return &logship.Shipper{Host: lh, Unit: unit, ServiceJournal: journal, NoKernel: pc, URL: cfg.Logs.URL, User: cfg.Logs.User, Token: strings.TrimSpace(string(b)),
 		HostID: cfg.HostID, HTTP: &http.Client{Timeout: 30 * time.Second}, Now: time.Now, Usage: cfg.Logs.UsageOn(),
 		Jobs: func(runner string) (logship.Job, bool) {
 			j, ok := jobs.Of(runner)
@@ -261,6 +305,9 @@ func logShipper(cfg *config.Config, jobs *autoscale.Jobs) (*logship.Shipper, err
 // startWeb serves the app's API until ctx ends or the returned stop is called. It needs the Proxmox node
 // certificate: to serve HTTPS, and to trust the local Proxmox API that checks the app's credentials.
 func startWeb(ctx context.Context, cfg *config.Config, cfgPath string, imageBusy *atomic.Bool) (stop func()) {
+	if pc {
+		return startPCWeb(ctx, cfg, cfgPath, imageBusy)
+	}
 	if !cfg.Web.On() {
 		return func() {}
 	}
@@ -332,7 +379,7 @@ func webActions(cfgPath string, imageBusy *atomic.Bool) []setup.Action {
 			return cmdUpdate(ctx, w, cfg, install)
 		}
 	}
-	return []setup.Action{
+	actions := []setup.Action{
 		{Name: "reconcile", Group: "Runners", Label: "Clean up runners now", Help: "Destroy finished or expired runners (pve-runners reconcile).",
 			Run: func(ctx context.Context, w io.Writer, _ map[string]string) error {
 				return cmdReconcile(ctx, w, cfgPath)
@@ -378,6 +425,11 @@ func webActions(cfgPath string, imageBusy *atomic.Bool) []setup.Action {
 				return cmdTemplatePrepare(ctx, w, cfgPath, id)
 			}},
 	}
+	if pc {
+		// A PC runs published images only; templates are a Proxmox thing.
+		actions = actions[:len(actions)-1]
+	}
+	return actions
 }
 
 func firstOr(xs []string, def string) string {
@@ -413,7 +465,11 @@ func restartUnderway(err error) bool {
 func restartSoon() {
 	go func() {
 		time.Sleep(time.Second)
-		out, err := exec.Command("systemctl", "restart", "--no-block", "pve-runners.service").CombinedOutput()
+		args := []string{"restart", "--no-block", serviceUnit()}
+		if pc {
+			args = append([]string{"--user"}, args...)
+		}
+		out, err := exec.Command("systemctl", args...).CombinedOutput()
 		if err != nil && !restartUnderway(err) {
 			slog.Error("restart after saving settings", "err", err, "output", strings.TrimSpace(string(out)))
 		}
@@ -488,18 +544,24 @@ func imageRefs(cfg *config.Config) []images.Ref {
 }
 
 func provisioner(ctx context.Context, cfg *config.Config) (*provision.Provisioner, error) {
+	if pc {
+		return pcProvisioner(cfg), nil
+	}
 	cfg, full, err := withStorageInfo(ctx, cfg)
 	if err != nil {
 		return nil, err
 	}
-	p := &provision.Provisioner{Cfg: cfg, Host: host(cfg), GitHub: githubFor(cfg), Now: time.Now, TmpDir: os.TempDir(),
+	p := &provision.Provisioner{Cfg: cfg, Host: &provision.PVE{Host: host(cfg)}, GitHub: githubFor(cfg), Now: time.Now, TmpDir: os.TempDir(),
 		NoLinkedClones: full}
 	if len(imageRefs(cfg)) > 0 {
 		m, err := imageManager(ctx, cfg)
 		if err != nil {
 			return nil, err
 		}
-		p.Templates = func(ctx context.Context, image string) (int, error) { return m.Ensure(ctx, images.ParseRef(image)) }
+		p.Templates = func(ctx context.Context, image string) (string, error) {
+			id, err := m.Ensure(ctx, images.ParseRef(image))
+			return strconv.Itoa(id), err
+		}
 	}
 	return p, nil
 }
@@ -540,6 +602,9 @@ func cmdImages(ctx context.Context, out io.Writer, cfgPath, sub string) error {
 	cfg, err := config.Load(cfgPath)
 	if err != nil {
 		return err
+	}
+	if pc {
+		return pcImages(ctx, out, cfg, sub)
 	}
 	m, err := imageManager(ctx, cfg)
 	if err != nil {
@@ -713,7 +778,7 @@ func cmdReconcile(ctx context.Context, w io.Writer, cfgPath string) error {
 	if err != nil {
 		return err
 	}
-	done, err := reconcile.Once(ctx, cfg, host(cfg), time.Now())
+	done, err := reconcile.Once(ctx, cfg, runnerHost(cfg), time.Now())
 	for _, a := range done {
 		fmt.Fprintf(w, "destroyed %d: %s\n", a.VMID, a.Reason)
 	}
@@ -751,7 +816,7 @@ func cmdCache(ctx context.Context, w io.Writer, cfgPath string, clear bool) erro
 	if clear {
 		mode = cache.Clear
 	}
-	res, err := cache.Run(ctx, cfg, host(cfg), mode)
+	res, err := cache.Run(ctx, cfg, runnerHost(cfg), mode)
 	if len(res) == 0 && err == nil {
 		fmt.Fprintln(w, "no pool has cache: true")
 	}
@@ -821,6 +886,9 @@ func statusReport(ctx context.Context, cfgPath string) (*setup.StatusReport, err
 	cfg, err := config.Load(cfgPath)
 	if err != nil {
 		return nil, err
+	}
+	if pc {
+		return pcStatusReport(ctx, cfg)
 	}
 	h := host(cfg)
 	runners, err := h.Runners(ctx)
@@ -893,11 +961,11 @@ func cmdUpdate(ctx context.Context, w io.Writer, cfg *config.Config, install boo
 		return err
 	}
 	if rel == nil {
-		fmt.Fprintf(w, "pve-runners %s is current\n", buildinfo.Version)
+		fmt.Fprintf(w, "%s %s is current\n", filepath.Base(binPath), buildinfo.Version)
 		return nil
 	}
 	if !install {
-		fmt.Fprintf(w, "%s is available (running %s); run `pve-runners update --now` to install\n", rel.Tag, buildinfo.Version)
+		fmt.Fprintf(w, "%s is available (running %s); run `%s update --now` to install\n", rel.Tag, buildinfo.Version, filepath.Base(binPath))
 		return nil
 	}
 	bin, err := u.Download(ctx, rel)
@@ -921,7 +989,11 @@ func cmdUpdate(ctx context.Context, w io.Writer, cfg *config.Config, install boo
 
 // selfCheck is what a freshly updated binary must pass before it confirms the update.
 func selfCheck(ctx context.Context, cfg *config.Config) error {
-	if _, err := host(cfg).Guests(ctx); err != nil {
+	if pc {
+		if _, err := dockerHost(cfg).Runners(ctx); err != nil {
+			return fmt.Errorf("cannot list runner containers: %w", err)
+		}
+	} else if _, err := host(cfg).Guests(ctx); err != nil {
 		return fmt.Errorf("cannot list guests: %w", err)
 	}
 	for _, t := range cfg.Targets {
@@ -967,9 +1039,14 @@ func cmdRun(ctx context.Context, cfgPath string) error {
 		}
 		go func() {
 			defer imageBusy.Store(false)
-			m, err := imageManager(ctx, cfg)
-			if err == nil {
-				err = syncImages(ctx, io.Discard, cfg, m, true, true)
+			var err error
+			if pc {
+				err = pcSyncImages(ctx, io.Discard, cfg, true, true)
+			} else {
+				var m *images.Manager
+				if m, err = imageManager(ctx, cfg); err == nil {
+					err = syncImages(ctx, io.Discard, cfg, m, true, true)
+				}
 			}
 			if err != nil && ctx.Err() == nil {
 				slog.Error("images", "err", err)
@@ -987,7 +1064,7 @@ func cmdRun(ctx context.Context, cfgPath string) error {
 		}
 		go func() {
 			defer cacheBusy.Store(false)
-			res, err := cache.Run(ctx, cfg, host(cfg), cache.Trim)
+			res, err := cache.Run(ctx, cfg, runnerHost(cfg), cache.Trim)
 			for _, r := range res {
 				if r.Cleared {
 					slog.Info("emptied runner cache over cache.max_gb", "owner", r.Owner, "bytes", r.Bytes)
@@ -1005,7 +1082,7 @@ func cmdRun(ctx context.Context, cfgPath string) error {
 	// checked, then once per image check.
 	var gatewayBusy, gatewayChecked atomic.Bool
 	checkGateway := func(cfg *config.Config) {
-		if !gatewayBusy.CompareAndSwap(false, true) {
+		if pc || !gatewayBusy.CompareAndSwap(false, true) {
 			return
 		}
 		go func() {
@@ -1103,7 +1180,7 @@ func cmdRun(ctx context.Context, cfgPath string) error {
 			if !gatewayChecked.Load() {
 				checkGateway(cfg)
 			}
-			done, err := reconcile.Once(ctx, cfg, host(cfg), time.Now())
+			done, err := reconcile.Once(ctx, cfg, runnerHost(cfg), time.Now())
 			for _, a := range done {
 				slog.Info("destroyed runner", "vmid", a.VMID, "reason", a.Reason)
 			}
@@ -1121,4 +1198,12 @@ func cmdRun(ctx context.Context, cfgPath string) error {
 			}
 		}
 	}
+}
+
+// serviceUnit is the systemd unit this binary runs as.
+func serviceUnit() string {
+	if pc {
+		return managerName + ".service"
+	}
+	return "pve-runners.service"
 }

@@ -58,13 +58,39 @@ import com.lilayam.dellservertools.desktop.ExternalLinks
 import com.lilayam.dellservertools.desktop.FingerprintDialog
 import com.lilayam.dellservertools.desktop.SecretGate
 import com.lilayam.dellservertools.desktop.Services
+import com.lilayam.dellservertools.desktop.claude.ClaudeAccess
+import com.lilayam.dellservertools.core.ServerType
 import com.lilayam.dellservertools.desktop.rememberControllerScope
 
 private val tabs = listOf("Overview", "Actions", "Settings")
 
-/** The pve-runners service on this Proxmox host (the Android RunnersScreen). */
+/** The pve-runners service on this Proxmox host, or a GitHub runner manager on a PC (the Android RunnersScreen). */
 @Composable
-fun RunnersScreen(services: Services, profile: ServerProfile, onBack: () -> Unit, openUrl: (String) -> Boolean = { ExternalLinks.open(it) }) {
+fun RunnersScreen(
+    services: Services,
+    profile: ServerProfile,
+    onBack: () -> Unit,
+    onEdit: () -> Unit = {},
+    openUrl: (String) -> Boolean = { ExternalLinks.open(it) },
+) {
+    if (profile.type == ServerType.RUNNER_MANAGER) {
+        val client = remember(profile) { ClaudeAccess.managerClient(services, profile) }
+        if (client == null) {
+            LaunchedEffect(profile.id) { onEdit() }
+            return
+        }
+        val scope = rememberControllerScope()
+        val controller = remember(profile.id) { RunnersController(scope, services.trust, openUrl) }
+        val status = controller.state.collectAsState().value.status
+        LaunchedEffect(profile.id, status != null) { if (status != null) services.runnerWatch.startWatching(profile.id) }
+        DisposableEffect(controller) {
+            controller.connect(client)
+            controller.startAutoRefresh()
+            onDispose { }
+        }
+        RunnersContent(profile, null, controller, onBack)
+        return
+    }
     SecretGate(services, profile, onBack) { secret ->
         val scope = rememberControllerScope()
         val controller = remember(profile.id) { RunnersController(scope, services.trust, openUrl) }
@@ -81,7 +107,8 @@ fun RunnersScreen(services: Services, profile: ServerProfile, onBack: () -> Unit
 }
 
 @Composable
-internal fun RunnersContent(profile: ServerProfile, secret: String, controller: RunnersController, onBack: () -> Unit) {
+internal fun RunnersContent(profile: ServerProfile, secret: String?, controller: RunnersController, onBack: () -> Unit) {
+    val name = if (profile.type == ServerType.RUNNER_MANAGER) "gh-runner-manager" else "pve-runners"
     val state by controller.state.collectAsState()
     var tab by remember { mutableStateOf(0) }
     Column(Modifier.fillMaxSize()) {
@@ -90,7 +117,7 @@ internal fun RunnersContent(profile: ServerProfile, secret: String, controller: 
             Column(Modifier.weight(1f)) {
                 Text("Runners", style = MaterialTheme.typography.headlineSmall)
                 val sub = listOfNotNull(state.settings?.hostId, state.status?.version).joinToString(" · ")
-                Text(if (sub.isNotEmpty()) "pve-runners · $sub" else "pve-runners", style = MaterialTheme.typography.labelMedium)
+                Text(if (sub.isNotEmpty()) "$name · $sub" else name, style = MaterialTheme.typography.labelMedium)
             }
             OutlinedButton(onClick = { controller.reload() }, modifier = Modifier.testTag("runners-refresh")) { Text("Refresh") }
         }
@@ -111,12 +138,15 @@ internal fun RunnersContent(profile: ServerProfile, secret: String, controller: 
         when {
             settings == null && state.error != null -> Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(state.error!!, color = MaterialTheme.colorScheme.error, modifier = Modifier.testTag("runners-error"))
-                OutlinedButton(onClick = { controller.connect(profile, secret) }, modifier = Modifier.testTag("runners-retry")) { Text("Retry") }
+                OutlinedButton(
+                    onClick = { if (secret != null) controller.connect(profile, secret) else controller.reload() },
+                    modifier = Modifier.testTag("runners-retry"),
+                ) { Text("Retry") }
             }
             settings == null -> Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
                 CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
                 Spacer(Modifier.width(12.dp))
-                Text("Connecting to pve-runners…")
+                Text("Connecting to $name…")
             }
             tab == 0 -> OverviewTab(state, settings)
             tab == 1 -> ActionsTab(state.actions, controller)
@@ -124,7 +154,8 @@ internal fun RunnersContent(profile: ServerProfile, secret: String, controller: 
         }
     }
     state.certPrompt?.let {
-        FingerprintDialog("Proxmox certificate", it, { controller.trustCertificate(profile, secret) }, controller::rejectCertificate)
+        FingerprintDialog("Proxmox certificate", it, { secret?.let { s -> controller.trustCertificate(profile, s) } },
+            controller::rejectCertificate)
     }
 }
 

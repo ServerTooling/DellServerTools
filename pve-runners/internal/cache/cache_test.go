@@ -34,7 +34,7 @@ func setup(guests ...pve.Guest) (*config.Config, *pve.Host, *pvetest.Fake) {
 
 func runner(owner, status string) pve.Guest {
 	return pve.Guest{VMID: 9001, Type: "lxc", Status: status,
-		RawTags: strings.Join(provision.Tags("cached", owner, "ephemeral", 8000, time.Now()), ";")}
+		RawTags: strings.Join(provision.Tags("cached", owner, "ephemeral", "8000", time.Now()), ";")}
 }
 
 func TestTrimEmptiesOnlyOversizedIdleFolders(t *testing.T) {

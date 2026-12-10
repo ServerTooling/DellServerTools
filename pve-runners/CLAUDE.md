@@ -49,6 +49,16 @@ SKIP_ROLES=go,helm templates/build.sh ubuntu-latest /tmp/out    # local image bu
   are signed with the Android app's RSA release key by `scripts/sign-release.sh`; builds embed its public half
   from `packaging/update-key.pub` (ed25519 keys are still accepted). That key also signs the app, so a leak
   of it affects both; never commit key material, only the public file.
+- `internal/guest`, `provision.Backend`: what the autoscaler, cleanup, cache and logs need from a runner host.
+  `provision.PVE` is the Proxmox backend; `internal/dockerhost` is the GitHub runner manager's (rootless Docker
+  on a Linux PC, `backend: docker`): containers `gh-runner-<id>` with label `gh-runner=1`, tags in a state
+  file per runner, every docker call built by a function with an exact-argv test. Its `Isolate` probe must
+  see EPERM from the nftables rule before any spawn; keep it. `internal/images/docker.go` imports the signed
+  image with `docker import`; `internal/availability` gates spawns (always/idle/hours); `internal/pairing`
+  is the app's pairing and request signing (linux-agent/API.md). `cmd/pve-runners/pc.go`: the same binary
+  named `gh-runner-manager` runs as the runner user with XDG paths and a user service.
+  `gh-runner-manager-setup.sh` is the one script here that needs sudo (one-time PC setup); keep it
+  idempotent with `--check` and `--uninstall`, and shellcheck-clean.
 - `internal/config`: YAML with validation and forward migration (`version`); also moves configs naming
   the old `ServerTooling/proxmox-github-runners` repo to `ServerTooling/DellServerTools`.
 

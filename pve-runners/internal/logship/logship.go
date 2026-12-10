@@ -31,6 +31,7 @@ const FirstWindow = 30 * time.Minute
 type Host interface {
 	Runners(ctx context.Context) ([]pve.Guest, error)
 	Output(ctx context.Context, c pve.Cmd) ([]byte, error)
+	GuestOutput(ctx context.Context, id int, argv ...string) ([]byte, error)
 }
 
 type Shipper struct {
@@ -45,6 +46,12 @@ type Shipper struct {
 	// is running, when known.
 	Usage bool
 	Jobs  func(runner string) (Job, bool)
+	// Unit is the service's own unit label (default pve-runners), and ServiceJournal reads its journal
+	// (default the pve-runners system unit); the GitHub runner manager is a user unit.
+	Unit           string
+	ServiceJournal func(cursor string, n int) pve.Cmd
+	// NoKernel leaves out the host kernel's log: the GitHub runner manager's unprivileged user can't read it.
+	NoKernel bool
 
 	mu      sync.Mutex
 	cursors map[string]string // source ("service", "kernel" or a VMID) -> journal cursor of the last line read
@@ -81,14 +88,14 @@ func (s *Shipper) Once(ctx context.Context) error {
 	var streams []stream
 	next := map[string]string{}
 	// read ships one journal; with byUnit, each unit it holds becomes its own stream (labels plus unit).
-	read := func(key string, cmd pve.Cmd, labels map[string]string, byUnit bool) error {
+	read := func(key string, fetch func() ([]byte, error), labels map[string]string, byUnit bool) error {
 		cur, seen := s.cursors[key]
 		var cutoff time.Time
 		if !seen && (key == "service" || key == "kernel") {
 			// Only the host's first reads after a start are limited; a guest's whole journal is new.
 			cutoff = s.Now().Add(-FirstWindow)
 		}
-		out, err := s.Host.Output(ctx, cmd)
+		out, err := fetch()
 		vals, units, last := parse(out, cutoff)
 		if last == "" {
 			last = cur
@@ -122,13 +129,25 @@ func (s *Shipper) Once(ctx context.Context) error {
 		}
 		return err
 	}
-	if err := read("service", pve.ServiceJournalCmd(s.cursors["service"], Batch),
-		map[string]string{"service": "pve-runners", "host": s.HostID, "unit": "pve-runners"}, false); err != nil {
+	unit, journal := s.Unit, s.ServiceJournal
+	if unit == "" {
+		unit = "pve-runners"
+	}
+	if journal == nil {
+		journal = pve.ServiceJournalCmd
+	}
+	service := func() ([]byte, error) { return s.Host.Output(ctx, journal(s.cursors["service"], Batch)) }
+	// The service label stays pve-runners on every backend, so one set of dashboards and alerts covers them.
+	if err := read("service", service,
+		map[string]string{"service": "pve-runners", "host": s.HostID, "unit": unit}, false); err != nil {
 		errs = append(errs, fmt.Errorf("service journal: %w", err))
 	}
-	if err := read("kernel", pve.KernelJournalCmd(s.cursors["kernel"], Batch),
-		map[string]string{"service": "pve-runners", "host": s.HostID, "unit": "kernel"}, false); err != nil {
-		errs = append(errs, fmt.Errorf("kernel journal: %w", err))
+	if !s.NoKernel {
+		kernel := func() ([]byte, error) { return s.Host.Output(ctx, pve.KernelJournalCmd(s.cursors["kernel"], Batch)) }
+		if err := read("kernel", kernel,
+			map[string]string{"service": "pve-runners", "host": s.HostID, "unit": "kernel"}, false); err != nil {
+			errs = append(errs, fmt.Errorf("kernel journal: %w", err))
+		}
 	}
 	runners, err := s.Host.Runners(ctx)
 	if err != nil {
@@ -141,7 +160,11 @@ func (s *Shipper) Once(ctx context.Context) error {
 		key := strconv.Itoa(g.VMID)
 		// A guest that is still booting or already powering off has no journal to read; that is
 		// normal, so it is skipped quietly and tried again next round.
-		_ = read(key, pve.RunnerJournalCmd(g.VMID, s.cursors[key], Batch), map[string]string{"service": "pve-runners",
+		id, cur := g.VMID, s.cursors[key]
+		journal := func() ([]byte, error) {
+			return s.Host.GuestOutput(ctx, id, append([]string{"journalctl"}, pve.JournalArgs(pve.RunnerUnits, cur, Batch)...)...)
+		}
+		_ = read(key, journal, map[string]string{"service": "pve-runners",
 			"host": s.HostID, "vmid": key, "runner": g.Name, "pool": g.TagValue("pool")}, true)
 	}
 	if s.Usage && err == nil {
@@ -151,7 +174,7 @@ func (s *Shipper) Once(ctx context.Context) error {
 				continue
 			}
 			// Unreadable (booting, powering off) leaves the guest's TCP figures out of this sample.
-			if out, err := s.Host.Output(ctx, pve.RunnerNetStatsCmd(g.VMID)); err == nil {
+			if out, err := s.Host.GuestOutput(ctx, g.VMID, pve.RunnerNetStatsArgv...); err == nil {
 				tcp[g.VMID] = parseNetStats(out)
 			}
 		}

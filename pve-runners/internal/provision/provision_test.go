@@ -30,7 +30,7 @@ func setup(t *testing.T) (*Provisioner, *pvetest.Fake, *githubtest.Fake) {
 		Cores: 2, MemoryMB: 2048, DiskGB: 40, Max: 2, Bridge: "vmbr1", VLAN: 50}
 	cfg.Proxmox.VMIDRange = [2]int{9000, 9010}
 	cfg.HostID = "pve1"
-	p := &Provisioner{Cfg: cfg, Host: &pve.Host{R: f, Node: "pve1", VMIDRange: cfg.Proxmox.VMIDRange},
+	p := &Provisioner{Cfg: cfg, Host: &PVE{Host: &pve.Host{R: f, Node: "pve1", VMIDRange: cfg.Proxmox.VMIDRange}},
 		GitHub: func(config.Target) (JITSource, error) { return github.NewClient(gh.URL, 42, gh.Key), nil }, Now: func() time.Time { return time.Unix(1700000000, 0) }, TmpDir: t.TempDir()}
 	return p, f, gh
 }
@@ -229,7 +229,7 @@ func TestSpawnFromImageClonesItsTemplate(t *testing.T) {
 	f.Guests = append(f.Guests, pve.Guest{VMID: 8900, Type: "lxc", Template: 1, Node: "pve1"})
 	p.Cfg.Pools["small"].Template, p.Cfg.Pools["small"].Image = 0, "ubuntu-latest"
 	var asked string
-	p.Templates = func(_ context.Context, image string) (int, error) { asked = image; return 8900, nil }
+	p.Templates = func(_ context.Context, image string) (string, error) { asked = image; return "8900", nil }
 	if _, err := p.Spawn(context.Background(), Request{Pool: "small", Target: org}); err != nil {
 		t.Fatal(err)
 	}
@@ -238,7 +238,7 @@ func TestSpawnFromImageClonesItsTemplate(t *testing.T) {
 		t.Fatalf("image %q, commands:\n%s", asked, m)
 	}
 
-	p.Templates = func(context.Context, string) (int, error) { return 0, errors.New("no published image") }
+	p.Templates = func(context.Context, string) (string, error) { return "", errors.New("no published image") }
 	before := len(f.Mutations())
 	if _, err := p.Spawn(context.Background(), Request{Pool: "small", Target: org}); err == nil || !strings.Contains(err.Error(), "no published image") {
 		t.Fatalf("got %v", err)
@@ -574,7 +574,7 @@ func (h hangingClone) Run(ctx context.Context, name string, args ...string) ([]b
 func TestSpawnStopsAHungClone(t *testing.T) {
 	p, f, _ := setup(t)
 	p.Cfg.Network.Isolate = new(bool)
-	p.Host.R = hangingClone{f}
+	p.Host.(*PVE).R = hangingClone{f}
 	old := cloneTimeout
 	cloneTimeout = 50 * time.Millisecond
 	t.Cleanup(func() { cloneTimeout = old })
@@ -595,7 +595,7 @@ func TestSpawnStopsAHungClone(t *testing.T) {
 		t.Fatal("Spawn still waits for a hung clone")
 	}
 	// The next spawn isn't held up by the lock the hung one took.
-	p.Host.R = f
+	p.Host.(*PVE).R = f
 	if _, err := p.Spawn(context.Background(), Request{Pool: "small", Target: org, JIT: jit}); err != nil {
 		t.Fatal(err)
 	}

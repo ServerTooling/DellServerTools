@@ -39,6 +39,10 @@ func (s *Server) apiHandler() http.Handler {
 	mux.HandleFunc("GET /api/v1/actions/{name}", s.apiAction)
 	mux.HandleFunc("POST /api/v1/actions/{name}", s.apiRunAction)
 	mux.HandleFunc("POST /api/v1/targets", s.apiAddTarget)
+	if s.Service.Signed != nil {
+		mux.HandleFunc("GET /api/v1/info", s.apiInfo)
+		return s.signedAPI(mux)
+	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		if !s.apiAuthorized(r) {
@@ -140,7 +144,7 @@ func (s *Server) apiSettings(w http.ResponseWriter, r *http.Request) {
 	defer s.mu.Unlock()
 	c := s.Cfg
 	v := apiSettingsView{HostID: c.HostID, Sections: []apiGroup{}, Pools: []apiGroup{}, Targets: []apiGroup{}}
-	for _, sec := range hostFields() {
+	for _, sec := range hostFieldsFor(c) {
 		g := apiGroup{ID: "s-" + slug(sec.Title), Title: sec.Title}
 		for _, f := range sec.Fields {
 			g.Fields = append(g.Fields, apiField{Name: f.Name, Label: f.Label, Help: f.Help, Kind: f.Kind, Value: f.get(c), Options: f.Options})
@@ -154,7 +158,7 @@ func (s *Server) apiSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	for _, name := range c.PoolNames() {
 		g := apiGroup{ID: "pool." + name, Title: "Pool " + name}
-		for _, f := range poolFields() {
+		for _, f := range poolFieldsFor(c) {
 			g.Fields = append(g.Fields, apiField{Name: "pool." + name + "." + f.Key, Label: f.Label, Kind: f.Kind,
 				Value: f.get(c.Pools[name]), Options: f.Options})
 		}

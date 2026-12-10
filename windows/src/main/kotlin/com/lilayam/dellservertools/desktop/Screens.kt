@@ -52,6 +52,7 @@ fun ProfilesScreen(
     updates: com.lilayam.dellservertools.desktop.update.UpdateController? = null,
     onExit: () -> Unit = {},
     onAddLinuxPc: (() -> Unit)? = null,
+    onAddRunnerManager: (() -> Unit)? = null,
     onReminders: (() -> Unit)? = null,
 ) {
     val profiles by services.profiles.collectAsState()
@@ -64,6 +65,9 @@ fun ProfilesScreen(
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 onReminders?.let { OutlinedButton(onClick = it, modifier = Modifier.testTag("open-reminders")) { Text("Reminders") } }
                 onAddLinuxPc?.let { OutlinedButton(onClick = it, modifier = Modifier.testTag("addLinuxPc")) { Text("Add Linux PC (Claude)") } }
+                onAddRunnerManager?.let {
+                    OutlinedButton(onClick = it, modifier = Modifier.testTag("addRunnerManager")) { Text("Add GitHub runner manager") }
+                }
                 OutlinedButton(
                     onClick = {
                         // Android's "Import .jnlp": Dell's viewer.jnlp only tells the app the iDRAC address and username.
@@ -98,7 +102,8 @@ fun ProfilesScreen(
                         Text(p.displayName, style = MaterialTheme.typography.titleMedium)
                         Text("${p.type.label} - ${p.host}:${p.port}")
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            if (p.type != ServerType.LINUX_CLAUDE || onAddLinuxPc != null) {
+                            if ((p.type != ServerType.LINUX_CLAUDE || onAddLinuxPc != null) &&
+                                (p.type != ServerType.RUNNER_MANAGER || onAddRunnerManager != null)) {
                                 Button(onClick = { onOpen(p) }, modifier = Modifier.testTag("open:${p.displayName}")) {
                                     Text(if (p.type == ServerType.IDRAC6) "Terminal" else "Open")
                                 }

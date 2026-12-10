@@ -23,7 +23,8 @@ import kotlinx.coroutines.withContext
 
 /**
  * The background check behind the runner-failure alerts, every 15 minutes (WorkManager's shortest period). It asks the
- * watched Proxmox hosts whose credentials are stored on the phone (an API token, or a remembered password). A host
+ * watched Proxmox hosts whose credentials are stored on the phone (an API token, or a remembered password), and the
+ * paired GitHub runner managers. A host
  * that can't be reached is skipped: an unreachable network is not a runner failure.
  */
 class RunnerFailureWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
@@ -33,8 +34,16 @@ class RunnerFailureWorker(context: Context, params: WorkerParameters) : Coroutin
         val watched = notifier.watch()
         val secrets = SecretStore(app)
         val trust = TrustStore(app)
-        ProfileStore(app).load()
-            .filter { it.type == ServerType.PROXMOX && watched.watching(it.id) }
+        val profiles = ProfileStore(app).load().filter { watched.watching(it.id) }
+        // A GitHub runner manager signs with its paired secret; nothing else to store.
+        profiles.filter { it.type == ServerType.RUNNER_MANAGER && it.deviceName.isNotBlank() }.forEach { p ->
+            val secret = secrets.load(p.id, SecretKind.CLAUDE_DEVICE) ?: return@forEach
+            runCatching {
+                RunnerFailureNotifier.check(RunnersClient.signed(p.host, p.port, p.deviceName, secret), p, notifier)
+            }
+        }
+        profiles
+            .filter { it.type == ServerType.PROXMOX }
             .forEach { p ->
                 val creds = if (p.usesApiToken) {
                     secrets.load(p.id, SecretKind.API_TOKEN)?.let { ProxmoxCredentials.ApiToken(p.apiTokenId.trim(), it) }

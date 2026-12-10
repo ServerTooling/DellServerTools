@@ -20,6 +20,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/ServerTooling/DellServerTools/pve-runners/internal/guest"
 	"log/slog"
 	"maps"
 	"slices"
@@ -60,7 +61,7 @@ type Listener struct {
 	// HostMax is proxmox.max_runners; GitHub is told the smaller of it and the pool's max.
 	HostMax int
 	Prov    *provision.Provisioner
-	Host    *pve.Host
+	Host    guest.Host
 	// Private reports whether a repository may be served. Public ones are never acquired.
 	Private func(ctx context.Context, owner, repo string) (bool, error)
 	// Failed is told about spawn failures (the notify webhook); repeats of the same error are dropped.

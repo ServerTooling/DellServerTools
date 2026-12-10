@@ -17,6 +17,7 @@ import (
 
 	"github.com/ServerTooling/DellServerTools/pve-runners/internal/config"
 	"github.com/ServerTooling/DellServerTools/pve-runners/internal/github"
+	"github.com/ServerTooling/DellServerTools/pve-runners/internal/guest"
 	"github.com/ServerTooling/DellServerTools/pve-runners/internal/pve"
 )
 
@@ -67,15 +68,34 @@ type JITSource interface {
 	RepoJITConfig(ctx context.Context, inst int64, owner, repo string, req github.JITRequest) (*github.JITConfig, error)
 }
 
+// Backend makes runner guests on one kind of host: Proxmox containers (PVE) or rootless Docker
+// containers on a Linux PC (dockerhost.Host).
+type Backend interface {
+	guest.Host
+	// Isolate makes sure runners can be kept off the LAN, or returns why they can't (spawning stops).
+	Isolate(ctx context.Context, n config.Network) error
+	// Prepare readies the host for a new guest (creates the Proxmox resource pool; a no-op elsewhere).
+	Prepare(ctx context.Context, resourcePool string) error
+	// Create makes guest id from s.Template; Configure gives it its size, tags and mounts, after which
+	// it counts as one of the host's runners; Boot starts it.
+	Create(ctx context.Context, id int, s guest.Spec) error
+	Configure(ctx context.Context, id int, s guest.Spec) error
+	Boot(ctx context.Context, id int, s guest.Spec) error
+}
+
 type Provisioner struct {
 	Cfg  *config.Config
-	Host *pve.Host
+	Host Backend
 	// GitHub returns the client for a target's own App (one private App per org or account).
 	GitHub func(config.Target) (JITSource, error)
-	// Templates returns the template container for a pool's image, creating it if needed.
-	Templates func(ctx context.Context, image string) (int, error)
-	Now       func() time.Time
-	TmpDir    string
+	// Templates returns what a pool's image runners are made from (a template container's ID, or a
+	// local Docker image), creating it if needed.
+	Templates func(ctx context.Context, image string) (string, error)
+	// Gate, when set, may refuse new jobs for now (the PC's availability setting); it returns an error
+	// wrapping ErrAtCapacity, so the job stays queued on GitHub.
+	Gate   func(ctx context.Context) error
+	Now    func() time.Time
+	TmpDir string
 	// NoLinkedClones is set when proxmox.storage can't hold linked clones (a directory or thick LVM
 	// storage), so every pool full-clones there.
 	NoLinkedClones bool
@@ -100,9 +120,9 @@ func tagSafe(s string) string {
 
 // Tags returns the tags a runner guest carries; reconcile and status read state back from them, and
 // image pruning reads from-<template> to keep templates that runners were cloned from.
-func Tags(pool, owner, mode string, template int, created time.Time) []string {
+func Tags(pool, owner, mode, template string, created time.Time) []string {
 	return []string{pve.Tag, "pool-" + tagSafe(pool), OwnerTag(owner), "mode-" + mode,
-		"from-" + strconv.Itoa(template), "created-" + strconv.FormatInt(created.Unix(), 10)}
+		"from-" + tagSafe(template), "created-" + strconv.FormatInt(created.Unix(), 10)}
 }
 
 // RunnerIDTag records the GitHub runner ID, so an idle runner can be unregistered before its guest goes.
@@ -195,12 +215,17 @@ func (p *Provisioner) Spawn(ctx context.Context, req Request) (res *Result, err 
 		return nil, fmt.Errorf("%s is a personal account; pass a repo (personal accounts only have repo-level runners)", req.Target.User)
 	}
 
+	if p.Gate != nil {
+		if err := p.Gate(ctx); err != nil {
+			return nil, err
+		}
+	}
 	runners, err := p.Host.Runners(ctx)
 	if err != nil {
 		return nil, err
 	}
-	if len(runners) >= p.Cfg.Proxmox.MaxRunners {
-		return nil, fmt.Errorf("%w: host has %d/%d runners (proxmox.max_runners)", ErrAtCapacity, len(runners), p.Cfg.Proxmox.MaxRunners)
+	if max := p.Cfg.MaxRunners(); len(runners) >= max {
+		return nil, fmt.Errorf("%w: host has %d/%d runners (%s)", ErrAtCapacity, len(runners), max, p.Cfg.MaxRunnersKey())
 	}
 	count := 0
 	for _, g := range runners {
@@ -208,32 +233,25 @@ func (p *Provisioner) Spawn(ctx context.Context, req Request) (res *Result, err 
 			count++
 		}
 	}
-	if count >= pool.Max {
+	if pool.Max > 0 && count >= pool.Max {
 		return nil, fmt.Errorf("%w: %s has %d/%d runners", ErrAtCapacity, req.Pool, count, pool.Max)
 	}
 	free, err := p.Host.FreeMemoryMB(ctx)
 	if err != nil {
 		return nil, err
 	}
-	if need := pool.MemoryMB + p.Cfg.Proxmox.MinFreeMemoryMB; free < need {
+	if need := pool.MemoryMB + p.Cfg.MinFreeMemoryMB(); free < need {
 		return nil, fmt.Errorf("%w: node has %d MB free, needs %d MB", ErrAtCapacity, free, need)
 	}
 
 	isolate := p.Cfg.Network.Isolated()
 	if isolate {
-		on, err := p.Host.ClusterFirewallEnabled(ctx)
-		if err != nil {
-			return nil, err
-		}
-		if !on {
-			return nil, ErrFirewallOff
-		}
-		if err := p.Host.EnsureEgressGroup(ctx, pve.EgressRules(p.Cfg.Network.Blocked, p.Cfg.Network.Allow)); err != nil {
+		if err := p.Host.Isolate(ctx, p.Cfg.Network); err != nil {
 			return nil, err
 		}
 	}
 
-	template := pool.Template
+	template := strconv.Itoa(pool.Template)
 	if pool.Image != "" {
 		if p.Templates == nil {
 			return nil, fmt.Errorf("pool %q uses an image but image support is not configured", req.Pool)
@@ -259,7 +277,7 @@ func (p *Provisioner) Spawn(ctx context.Context, req Request) (res *Result, err 
 		return nil, fmt.Errorf("create JIT runner config: %w", err)
 	}
 
-	if err := p.Host.EnsurePool(ctx, p.Cfg.Proxmox.Pool); err != nil {
+	if err := p.Host.Prepare(ctx, p.Cfg.Proxmox.Pool); err != nil {
 		return nil, err
 	}
 	step := func(s string) {
@@ -269,16 +287,18 @@ func (p *Provisioner) Spawn(ctx context.Context, req Request) (res *Result, err 
 	}
 	// Logged before the clone, which can take a minute or more on storage without linked clones.
 	step("provisioning")
-	cctx, cancel := context.WithTimeout(ctx, cloneTimeout)
-	err = p.Host.Exec(cctx, pve.LXCClone(template, id, name, p.Cfg.Proxmox.Pool, p.Cfg.Proxmox.Storage,
-		pool.FullClone || p.NoLinkedClones))
-	timedOut := cctx.Err() == context.DeadlineExceeded
-	cancel()
-	if timedOut {
-		return nil, fmt.Errorf("pct clone %d of template %d did not finish within %s and was stopped; check for a "+
-			"leftover CT %d (pct unlock %d && pct destroy %d): %w", id, template, cloneTimeout, id, id, id, err)
+	tags := append(Tags(req.Pool, t.Owner(), pool.Mode, template, p.now()), req.Tags...)
+	if jit.Runner.ID != 0 {
+		tags = append(tags, RunnerIDTag(jit.Runner.ID))
 	}
-	if err != nil {
+	spec := guest.Spec{Template: template, Name: name, Cores: pool.Cores, MemoryMB: pool.MemoryMB, DiskGB: pool.DiskGB,
+		Tags: tags, Description: "GitHub Actions runner managed by pve-runners", Nameservers: p.Cfg.Network.DNS,
+		ResourcePool: p.Cfg.Proxmox.Pool, Storage: p.Cfg.Proxmox.Storage, Full: pool.FullClone || p.NoLinkedClones,
+		Bridge: pool.Bridge, VLAN: pool.VLAN, Isolate: isolate}
+	if pool.Cache {
+		spec.CacheDir = CacheDir(p.Cfg, t.Owner())
+	}
+	if err = p.Host.Create(ctx, id, spec); err != nil {
 		return nil, err
 	}
 	defer func() {
@@ -291,15 +311,7 @@ func (p *Provisioner) Spawn(ctx context.Context, req Request) (res *Result, err 
 			}
 		}
 	}()
-	tags := append(Tags(req.Pool, t.Owner(), pool.Mode, template, p.now()), req.Tags...)
-	if jit.Runner.ID != 0 {
-		tags = append(tags, RunnerIDTag(jit.Runner.ID))
-	}
-	spec := pve.LXCSpec{Cores: pool.Cores, MemoryMB: pool.MemoryMB, Tags: tags,
-		Bridge: pool.Bridge, VLAN: pool.VLAN, Nameservers: p.Cfg.Network.DNS,
-		Description: "GitHub Actions runner managed by pve-runners"}
 	if pool.Cache {
-		spec.CacheDir = CacheDir(p.Cfg, t.Owner())
 		// The parent can be passed through but not listed. The owner's folder is open to every user
 		// in the container, whose IDs are shifted on the host, with the sticky bit so files stay
 		// their creator's.
@@ -310,29 +322,13 @@ func (p *Provisioner) Spawn(ctx context.Context, req Request) (res *Result, err 
 			return nil, err
 		}
 	}
-	if err = p.Host.Exec(ctx, pve.LXCSet(id, spec)); err != nil {
+	if err = p.Host.Configure(ctx, id, spec); err != nil {
 		return nil, err
 	}
 	// Tagged now, so the next spawn counts this guest and can't pick its ID.
 	p.mu.Unlock()
 	locked = false
-	if pool.DiskGB > 0 {
-		err = p.Host.Exec(ctx, pve.LXCResize(id, pool.DiskGB))
-		if pve.ResizeNotNeeded(err) {
-			err = nil
-		}
-		if err != nil {
-			return nil, err
-		}
-	}
-	if isolate {
-		for _, c := range pve.GuestFirewallCmds(p.Host.Node, id) {
-			if err = p.Host.Exec(ctx, c); err != nil {
-				return nil, err
-			}
-		}
-	}
-	if err = p.Host.Exec(ctx, pve.LXCStart(id)); err != nil {
+	if err = p.Host.Boot(ctx, id, spec); err != nil {
 		return nil, err
 	}
 	// Every file goes in before the runner service starts. Images before the unit was disabled at boot
@@ -352,7 +348,7 @@ func (p *Provisioner) Spawn(ctx context.Context, req Request) (res *Result, err 
 		return nil, err
 	}
 	step("files pushed")
-	if err = p.Host.Exec(ctx, pve.LXCExec(id, "sh", "-c", start)); err != nil {
+	if err = p.Host.GuestExec(ctx, id, "sh", "-c", start); err != nil {
 		return nil, fmt.Errorf("runner service did not start in %d: %w", id, err)
 	}
 	step("service started")
@@ -401,12 +397,12 @@ exec systemctl is-active gh-runner.service`
 
 // Clean readies a kept guest (pool.reuse_for) for another job of its repo.
 func (p *Provisioner) Clean(ctx context.Context, id int) error {
-	return p.Host.Exec(ctx, pve.LXCExec(id, "sh", "-c", cleanScript))
+	return p.Host.GuestExec(ctx, id, "sh", "-c", cleanScript)
 }
 
 // DiskUsedPercent reports how full a guest's root disk is.
 func (p *Provisioner) DiskUsedPercent(ctx context.Context, id int) (int, error) {
-	out, err := p.Host.Output(ctx, pve.LXCExec(id, "df", "--output=pcent", "/"))
+	out, err := p.Host.GuestOutput(ctx, id, "df", "--output=pcent", "/")
 	if err != nil {
 		return 0, err
 	}
@@ -424,10 +420,15 @@ func ParseDfPercent(out []byte) (int, error) {
 
 // Rearm hands a kept guest a new single-use runner config and starts its runner again.
 func (p *Provisioner) Rearm(ctx context.Context, id int, jit *github.JITConfig) error {
+	if p.Gate != nil {
+		if err := p.Gate(ctx); err != nil {
+			return err
+		}
+	}
 	if err := p.pushFile(ctx, id, jit.EncodedJITConfig, "/etc/gh-runner/jitconfig", "0600"); err != nil {
 		return err
 	}
-	if err := p.Host.Exec(ctx, pve.LXCExec(id, "sh", "-c", armScript)); err != nil {
+	if err := p.Host.GuestExec(ctx, id, "sh", "-c", armScript); err != nil {
 		return fmt.Errorf("runner service did not start again in %d: %w", id, err)
 	}
 	return nil
@@ -471,7 +472,7 @@ func (p *Provisioner) pushFile(ctx context.Context, id int, secret, dst, perms s
 	if err := f.Close(); err != nil {
 		return err
 	}
-	return p.Host.Exec(ctx, pve.LXCPush(id, f.Name(), dst, perms))
+	return p.Host.Push(ctx, id, f.Name(), dst, perms)
 }
 
 // PrepareTemplate installs the runner into an existing, running container and converts it to a

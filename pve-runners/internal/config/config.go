@@ -26,6 +26,9 @@ import (
 // DefaultRepo publishes the tool's releases and runner images. They moved from LegacyRepo into the
 // DellServerTools monorepo (its pve-runners/ folder); configs naming the old repo are moved on load.
 const (
+	// DockerListen is the manager's default API address: loopback, shared by tailscale serve.
+	DockerListen = "127.0.0.1:8788"
+
 	DefaultRepo = "ServerTooling/DellServerTools"
 	LegacyRepo  = "ServerTooling/proxmox-github-runners"
 )
@@ -42,8 +45,12 @@ type Config struct {
 	Version int `yaml:"version"`
 	// HostID names this host in runner names so several independent hosts can serve the same orgs
 	// and labels without clashing; GitHub spreads jobs across them. Defaults to proxmox.node.
-	HostID  string           `yaml:"host_id,omitempty"`
-	Proxmox Proxmox          `yaml:"proxmox"`
+	HostID string `yaml:"host_id,omitempty"`
+	// Backend is where runners run: proxmox (containers on a Proxmox VE host, as root) or docker
+	// (rootless Docker containers on a Linux PC, run by the GitHub runner manager; see Machine).
+	Backend string           `yaml:"backend,omitempty"`
+	Machine Machine          `yaml:"machine,omitempty"`
+	Proxmox Proxmox          `yaml:"proxmox,omitempty"`
 	GitHub  GitHub           `yaml:"github"`
 	Targets []Target         `yaml:"targets"`
 	Pools   map[string]*Pool `yaml:"pools"`
@@ -73,6 +80,130 @@ type Proxmox struct {
 	MinFreeMemoryMB int    `yaml:"min_free_memory_mb"`
 	// Bridge is the network bridge runner NICs (and image templates) attach to; a pool can override it.
 	Bridge string `yaml:"bridge"`
+}
+
+// Machine configures the GitHub runner manager on a Linux PC (backend: docker): runners are containers
+// of a rootless Docker daemon that belongs to a dedicated user, never the person's own.
+type Machine struct {
+	// DockerHost is that daemon's socket; empty is the service user's own rootless socket
+	// (unix://$XDG_RUNTIME_DIR/docker.sock).
+	DockerHost string `yaml:"docker_host,omitempty"`
+	// IDRange numbers runner containers (gh-runner-<id>); only containers in it are ever touched.
+	IDRange [2]int `yaml:"id_range"`
+	// MaxRunners caps runners at once; 0 works it out from the shares below (one runner per 8 GB).
+	MaxRunners int `yaml:"max_runners"`
+	// CPUPercent and MemoryPercent are the share of the PC's cores and memory runners may use together;
+	// pools whose cores or memory_mb are 0 split it between MaxRunners.
+	CPUPercent    int `yaml:"cpu_percent"`
+	MemoryPercent int `yaml:"memory_percent"`
+	// MinFreeMemoryMB is left for the PC itself before another runner starts.
+	MinFreeMemoryMB int `yaml:"min_free_memory_mb"`
+	// Availability says when runners take new jobs: always, idle (not while the PC is busy with other
+	// work) or hours (only inside Hours). Running jobs always finish.
+	Availability string `yaml:"availability"`
+	// Hours is a daily window such as 22:00-07:00 (local time) for availability: hours.
+	Hours string `yaml:"hours,omitempty"`
+	// BusyCPUPercent and BusyMemoryPercent: with availability idle, the PC counts as busy while load
+	// outside the runners is above these (share of all cores / of all memory).
+	BusyCPUPercent    int `yaml:"busy_cpu_percent"`
+	BusyMemoryPercent int `yaml:"busy_memory_percent"`
+
+	// resolved are the automatic values worked out for this PC by Resolve.
+	resolved struct{ max, cores, memoryMB int }
+}
+
+// Availability modes.
+const (
+	AvailableAlways = "always"
+	AvailableIdle   = "idle"
+	AvailableHours  = "hours"
+)
+
+// Backends.
+const (
+	BackendProxmox = "proxmox"
+	BackendDocker  = "docker"
+)
+
+// Docker reports whether runners are rootless Docker containers (the GitHub runner manager).
+func (c *Config) Docker() bool { return c.Backend == BackendDocker }
+
+// MaxRunners caps runners on this host across all pools and orgs.
+func (c *Config) MaxRunners() int {
+	if c.Docker() {
+		if c.Machine.MaxRunners > 0 {
+			return c.Machine.MaxRunners
+		}
+		return max(1, c.Machine.resolved.max)
+	}
+	return c.Proxmox.MaxRunners
+}
+
+// MaxRunnersKey names the setting MaxRunners comes from, for messages.
+func (c *Config) MaxRunnersKey() string {
+	if c.Docker() {
+		return "machine.max_runners"
+	}
+	return "proxmox.max_runners"
+}
+
+// MinFreeMemoryMB is the memory left for the host itself before another runner starts.
+func (c *Config) MinFreeMemoryMB() int {
+	if c.Docker() {
+		return c.Machine.MinFreeMemoryMB
+	}
+	return c.Proxmox.MinFreeMemoryMB
+}
+
+// RunnerIDRange is where runner guest IDs come from.
+func (c *Config) RunnerIDRange() [2]int {
+	if c.Docker() {
+		return c.Machine.IDRange
+	}
+	return c.Proxmox.VMIDRange
+}
+
+// autoRunnerMB is the memory one automatic runner gets.
+const autoRunnerMB = 8192
+
+// Resolve works out the automatic sizes for a PC with cpus threads and memMB of memory: max runners
+// (when machine.max_runners is 0) and the cores and memory of pools that leave them at 0. It returns a
+// copy; the file keeps its zeros, so the sizes follow the PC if it changes.
+func (c *Config) Resolve(cpus, memMB int) *Config {
+	out := *c
+	if !c.Docker() {
+		return &out
+	}
+	budgetCPU := max(1, cpus*c.Machine.CPUPercent/100)
+	budgetMB := max(1024, memMB*c.Machine.MemoryPercent/100)
+	n := c.Machine.MaxRunners
+	if n <= 0 {
+		n = max(1, min(budgetMB/autoRunnerMB, budgetCPU))
+	}
+	out.Machine.resolved.max = n
+	out.Machine.resolved.cores = max(1, budgetCPU/n)
+	out.Machine.resolved.memoryMB = max(1024, budgetMB/n)
+	out.Pools = make(map[string]*Pool, len(c.Pools))
+	for name, p := range c.Pools {
+		cp := *p
+		if cp.Cores == 0 {
+			cp.Cores = out.Machine.resolved.cores
+		}
+		if cp.MemoryMB == 0 {
+			cp.MemoryMB = out.Machine.resolved.memoryMB
+		}
+		if cp.Max == 0 || cp.Max > n {
+			cp.Max = n
+		}
+		out.Pools[name] = &cp
+	}
+	return &out
+}
+
+// AutoSize reports what Resolve worked out: max runners and each automatic runner's cores and memory.
+func (c *Config) AutoSize() (maxRunners, cores, memoryMB int) {
+	r := c.Machine.resolved
+	return r.max, r.cores, r.memoryMB
 }
 
 type GitHub struct {
@@ -261,6 +392,8 @@ func Default() *Config {
 		Version: CurrentVersion,
 		Proxmox: Proxmox{MaxRunners: 4, VMIDRange: [2]int{9000, 9499}, Pool: "gh-runners", MinFreeMemoryMB: 2048,
 			Bridge: "vmbr0"},
+		Machine: Machine{IDRange: [2]int{9000, 9099}, CPUPercent: 50, MemoryPercent: 50, MinFreeMemoryMB: 4096,
+			Availability: AvailableAlways, BusyCPUPercent: 70, BusyMemoryPercent: 85},
 		GitHub: GitHub{
 			APIURL:        "https://api.github.com",
 			RunnerVersion: buildinfo.RunnerVersion,
@@ -299,6 +432,18 @@ func Initial(node string) *Config {
 	return c
 }
 
+// InitialPC is the GitHub runner manager's first config on a Linux PC: one pool on the default image,
+// sized automatically.
+func InitialPC(hostID string) *Config {
+	c := Default()
+	c.Backend = BackendDocker
+	c.HostID = hostID
+	c.Web.Listen = DockerListen
+	c.Pools["default"] = &Pool{Image: DefaultImage, Labels: []string{"linux-pc"}}
+	c.applyDefaults()
+	return c
+}
+
 // Init writes Initial(node) to path unless a non-empty file is already there, and reports whether it
 // wrote. Existing configs are never overwritten.
 func Init(path, node string) (bool, error) {
@@ -312,6 +457,28 @@ func Init(path, node string) (bool, error) {
 
 func (c *Config) applyDefaults() {
 	d := Default()
+	if c.Backend == "" {
+		c.Backend = BackendProxmox
+	}
+	m, dm := &c.Machine, d.Machine
+	if m.IDRange == [2]int{} {
+		m.IDRange = dm.IDRange
+	}
+	if m.CPUPercent == 0 {
+		m.CPUPercent = dm.CPUPercent
+	}
+	if m.MemoryPercent == 0 {
+		m.MemoryPercent = dm.MemoryPercent
+	}
+	if m.Availability == "" {
+		m.Availability = dm.Availability
+	}
+	if m.BusyCPUPercent == 0 {
+		m.BusyCPUPercent = dm.BusyCPUPercent
+	}
+	if m.BusyMemoryPercent == 0 {
+		m.BusyMemoryPercent = dm.BusyMemoryPercent
+	}
 	if c.Proxmox.VMIDRange == [2]int{} {
 		c.Proxmox.VMIDRange = d.Proxmox.VMIDRange
 	}
@@ -372,6 +539,10 @@ func (c *Config) applyDefaults() {
 	}
 	if c.Web.Listen == "" {
 		c.Web.Listen = d.Web.Listen
+		if c.Docker() {
+			// The manager's API stays on loopback; tailscale serve shares it on the tailnet.
+			c.Web.Listen = DockerListen
+		}
 	}
 	if c.Autoscale.StartGrace == 0 {
 		c.Autoscale.StartGrace = d.Autoscale.StartGrace
@@ -400,6 +571,13 @@ func (c *Config) applyDefaults() {
 		if p.Mode == "" {
 			p.Mode = "ephemeral"
 		}
+		if p.Warm > 0 && p.WarmFor == 0 {
+			p.WarmFor = 30 * time.Minute
+		}
+		if c.Docker() {
+			// Cores, memory and max stay 0 here: Resolve sizes them from the PC's shares at start.
+			continue
+		}
 		// Default runner size: 4 cores, 8 GB RAM, 40 GB disk.
 		if p.Cores == 0 {
 			p.Cores = 4
@@ -412,9 +590,6 @@ func (c *Config) applyDefaults() {
 		}
 		if p.Max == 0 {
 			p.Max = c.Proxmox.MaxRunners
-		}
-		if p.Warm > 0 && p.WarmFor == 0 {
-			p.WarmFor = 30 * time.Minute
 		}
 		// Always attach a NIC with the firewall flag so isolation holds whatever the template had.
 		if p.Bridge == "" {
@@ -536,15 +711,22 @@ func (c *Config) Validate() error {
 	if c.HostID != "" && !labelRe.MatchString(c.HostID) {
 		add("host_id %q may only use letters, digits, '.', '_' and '-'", c.HostID)
 	}
+	if c.Backend != "" && c.Backend != BackendProxmox && c.Backend != BackendDocker {
+		add("backend must be proxmox or docker, got %q", c.Backend)
+	}
 	lo, hi := c.Proxmox.VMIDRange[0], c.Proxmox.VMIDRange[1]
-	if lo < 100 || hi < lo {
-		add("proxmox.vmid_range must be [low, high] with 100 <= low <= high, got [%d, %d]", lo, hi)
-	}
-	if !bridgeRe.MatchString(c.Proxmox.Bridge) {
-		add("proxmox.bridge %q is not a valid bridge name", c.Proxmox.Bridge)
-	}
-	if c.Proxmox.MaxRunners < 1 || c.Proxmox.MaxRunners > hi-lo+1 {
-		add("proxmox.max_runners must be between 1 and the size of vmid_range (%d), got %d", hi-lo+1, c.Proxmox.MaxRunners)
+	if c.Docker() {
+		c.validateMachine(add)
+	} else {
+		if lo < 100 || hi < lo {
+			add("proxmox.vmid_range must be [low, high] with 100 <= low <= high, got [%d, %d]", lo, hi)
+		}
+		if !bridgeRe.MatchString(c.Proxmox.Bridge) {
+			add("proxmox.bridge %q is not a valid bridge name", c.Proxmox.Bridge)
+		}
+		if c.Proxmox.MaxRunners < 1 || c.Proxmox.MaxRunners > hi-lo+1 {
+			add("proxmox.max_runners must be between 1 and the size of vmid_range (%d), got %d", hi-lo+1, c.Proxmox.MaxRunners)
+		}
 	}
 	for i, a := range c.Network.Allow {
 		if a.Proto != "tcp" && a.Proto != "udp" {
@@ -599,7 +781,7 @@ func (c *Config) Validate() error {
 	ilo, ihi := c.Images.VMIDRange[0], c.Images.VMIDRange[1]
 	if ilo < 100 || ihi < ilo {
 		add("images.vmid_range must be [low, high] with 100 <= low <= high, got [%d, %d]", ilo, ihi)
-	} else if ilo <= hi && lo <= ihi {
+	} else if ilo <= hi && lo <= ihi && !c.Docker() {
 		add("images.vmid_range [%d, %d] overlaps proxmox.vmid_range [%d, %d]", ilo, ihi, lo, hi)
 	}
 	if c.Images.RootfsGB < 4 {
@@ -624,12 +806,16 @@ func (c *Config) Validate() error {
 			add("pools.%s.mode must be ephemeral or permanent", name)
 		}
 		switch {
+		case c.Docker() && p.Image == "":
+			add("pools.%s needs an image (a published runner image such as ubuntu-latest)", name)
+		case c.Docker() && p.Template != 0:
+			add("pools.%s.template only works on Proxmox; use image", name)
 		case (p.Template == 0) == (p.Image == ""):
 			add("pools.%s needs exactly one of image (a published template image) or template (a container ID)", name)
 		case p.Image != "":
 			if !imageRe.MatchString(p.Image) {
 				add("pools.%s.image %q must be a name like ubuntu-latest, optionally pinned as name@template-name-date-run", name, p.Image)
-			} else if p.DiskGB > 0 && p.DiskGB < c.Images.RootfsGB {
+			} else if !c.Docker() && p.DiskGB > 0 && p.DiskGB < c.Images.RootfsGB {
 				add("pools.%s.disk_gb (%d) is smaller than images.rootfs_gb (%d); Proxmox can't shrink disks", name, p.DiskGB, c.Images.RootfsGB)
 			}
 		case p.Template < 100:
@@ -640,13 +826,13 @@ func (c *Config) Validate() error {
 		if p.Bridge != "" && !bridgeRe.MatchString(p.Bridge) {
 			add("pools.%s.bridge %q is not a valid bridge name", name, p.Bridge)
 		}
-		if p.Min > p.Max {
+		if p.Max > 0 && p.Min > p.Max {
 			add("pools.%s.min (%d) is larger than max (%d)", name, p.Min, p.Max)
 		}
-		if p.Min < 0 || p.Warm < 0 || p.WarmFor < 0 {
-			add("pools.%s: min, warm and warm_for can't be negative", name)
+		if p.Min < 0 || p.Warm < 0 || p.WarmFor < 0 || p.Max < 0 || p.Cores < 0 || p.MemoryMB < 0 {
+			add("pools.%s: cores, memory_mb, max, min, warm and warm_for can't be negative", name)
 		}
-		if p.Warm > p.Max {
+		if p.Max > 0 && p.Warm > p.Max {
 			add("pools.%s.warm (%d) is larger than max (%d)", name, p.Warm, p.Max)
 		}
 		switch {
@@ -703,9 +889,83 @@ func (c *Config) Validate() error {
 	return errors.Join(errs...)
 }
 
+// validateMachine checks the machine: section (backend: docker).
+func (c *Config) validateMachine(add func(string, ...any)) {
+	m := c.Machine
+	if m.IDRange[0] < 1 || m.IDRange[1] < m.IDRange[0] || m.IDRange[1] > 999999 {
+		add("machine.id_range must be [low, high] with 1 <= low <= high <= 999999, got [%d, %d]", m.IDRange[0], m.IDRange[1])
+	}
+	if m.MaxRunners < 0 || m.MaxRunners > m.IDRange[1]-m.IDRange[0]+1 {
+		add("machine.max_runners must be 0 (automatic) or at most the size of id_range, got %d", m.MaxRunners)
+	}
+	for _, f := range []struct {
+		name string
+		v    int
+	}{{"cpu_percent", m.CPUPercent}, {"memory_percent", m.MemoryPercent},
+		{"busy_cpu_percent", m.BusyCPUPercent}, {"busy_memory_percent", m.BusyMemoryPercent}} {
+		if f.v < 1 || f.v > 100 {
+			add("machine.%s must be 1-100, got %d", f.name, f.v)
+		}
+	}
+	if m.MinFreeMemoryMB < 0 {
+		add("machine.min_free_memory_mb can't be negative")
+	}
+	switch m.Availability {
+	case AvailableAlways, AvailableIdle:
+	case AvailableHours:
+		if _, _, err := ParseHours(m.Hours); err != nil {
+			add("machine.hours: %v", err)
+		}
+	default:
+		add("machine.availability must be always, idle or hours, got %q", m.Availability)
+	}
+	if m.DockerHost != "" && !strings.HasPrefix(m.DockerHost, "unix://") {
+		add("machine.docker_host %q must be a unix:// socket (the runner user's rootless daemon)", m.DockerHost)
+	}
+	if host, _, err := net.SplitHostPort(c.Web.Listen); err == nil {
+		if ip := net.ParseIP(host); ip == nil || !ip.IsLoopback() {
+			// tailscale serve shares it on the tailnet; on a PC it must never listen on the LAN.
+			add("web.listen %q must be a loopback address such as %s with backend docker", c.Web.Listen, DockerListen)
+		}
+	}
+}
+
+// ParseHours reads a daily window "HH:MM-HH:MM" into minutes after midnight; the end may be earlier
+// than the start (a window over midnight).
+func ParseHours(s string) (start, end int, err error) {
+	a, b, ok := strings.Cut(strings.ReplaceAll(s, " ", ""), "-")
+	if !ok {
+		return 0, 0, fmt.Errorf("%q must look like 22:00-07:00", s)
+	}
+	parse := func(t string) (int, error) {
+		tm, err := time.Parse("15:04", t)
+		if err != nil {
+			return 0, fmt.Errorf("%q must look like 22:00-07:00", s)
+		}
+		return tm.Hour()*60 + tm.Minute(), nil
+	}
+	if start, err = parse(a); err != nil {
+		return 0, 0, err
+	}
+	if end, err = parse(b); err != nil {
+		return 0, 0, err
+	}
+	if start == end {
+		return 0, 0, fmt.Errorf("%q starts and ends at the same time", s)
+	}
+	return start, end, nil
+}
+
+// Dir holds the config's secrets (App keys, tokens). The GitHub runner manager runs as its own user and
+// points it at that user's config folder with SetDir.
+var Dir = DefaultDir
+
+// SetDir moves where secrets are kept (and so where KeyPath points).
+func SetDir(dir string) { Dir = dir }
+
 // KeyPath is where setup stores the App private key for an owner.
 func KeyPath(owner string) string {
-	return filepath.Join(DefaultDir, "apps", strings.ToLower(owner)+".pem")
+	return filepath.Join(Dir, "apps", strings.ToLower(owner)+".pem")
 }
 
 // PoolNames returns pool names sorted for stable output.

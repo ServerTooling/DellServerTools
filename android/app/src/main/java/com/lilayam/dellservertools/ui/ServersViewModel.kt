@@ -20,6 +20,8 @@ import com.lilayam.dellservertools.core.claude.ClaudeHostClient
 import com.lilayam.dellservertools.core.claude.ClaudeSigner
 import com.lilayam.dellservertools.core.proxmox.FirewallScope
 import com.lilayam.dellservertools.core.proxmox.GuestType
+import com.lilayam.dellservertools.core.proxmox.RunnersApiException
+import com.lilayam.dellservertools.core.proxmox.RunnersClient
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -157,6 +159,13 @@ class ServersViewModel(application: Application) : AndroidViewModel(application)
         return ClaudeHostClient(profile.host, profile.port, profile.deviceName, secret, appVersion = BuildConfig.VERSION_NAME)
     }
 
+    /** A client for a paired GitHub runner manager, or null when it isn't paired (yet). */
+    fun managerClient(profile: ServerProfile): RunnersClient? {
+        if (profile.type != ServerType.RUNNER_MANAGER || profile.deviceName.isBlank()) return null
+        val secret = claudeDeviceSecret(profile) ?: return null
+        return RunnersClient.signed(profile.host, profile.port, profile.deviceName, secret)
+    }
+
     // ------------------------------------------------------------ navigation
 
     fun navigate(screen: Screen) = _state.update { it.copy(backStack = it.backStack + screen, pairing = PairingState()) }
@@ -178,6 +187,10 @@ class ServersViewModel(application: Application) : AndroidViewModel(application)
             ServerType.LINUX_CLAUDE -> {
                 // Tailscale identity plus the paired secret: no password. Unpaired: pair first.
                 if (claudeClient(profile) == null) edit(profile) else navigate(Screen.ClaudeHost(profile.id))
+                return
+            }
+            ServerType.RUNNER_MANAGER -> {
+                if (managerClient(profile) == null) edit(profile) else navigate(Screen.Runners(profile.id))
                 return
             }
         }
@@ -253,7 +266,7 @@ class ServersViewModel(application: Application) : AndroidViewModel(application)
 
     fun newProfile(type: ServerType) = navigate(
         Screen.Edit(
-            ServerProfile(type = type, name = "", host = "", username = if (type == ServerType.LINUX_CLAUDE) "" else "root"),
+            ServerProfile(type = type, name = "", host = "", username = if (type == ServerType.LINUX_CLAUDE || type == ServerType.RUNNER_MANAGER) "" else "root"),
             isNew = true,
         ),
     )
@@ -277,9 +290,10 @@ class ServersViewModel(application: Application) : AndroidViewModel(application)
      * and kept only if the agent accepts the code. Without one, an already paired PC's name/host/port are saved.
      */
     fun saveLinuxPc(profile: ServerProfile, code: String) {
+        val pairCommand = pairCommand(profile)
         if (code.isBlank()) {
             if (claudeDeviceSecret(profile) == null) {
-                _state.update { it.copy(pairing = PairingState(error = "Enter the code from `claude-rc pair` on the PC.")) }
+                _state.update { it.copy(pairing = PairingState(error = "Enter the code from `$pairCommand` on the PC.")) }
                 return
             }
             upsert(profile)
@@ -291,33 +305,53 @@ class ServersViewModel(application: Application) : AndroidViewModel(application)
         _state.update { it.copy(pairing = PairingState(busy = true)) }
         viewModelScope.launch {
             val result = withContext(Dispatchers.IO) {
-                runCatching { ClaudeHostClient.pair(profile.host, profile.port, deviceName, secret, code,
-                    appVersion = BuildConfig.VERSION_NAME) }
+                runCatching {
+                    if (profile.type == ServerType.RUNNER_MANAGER) {
+                        RunnersClient.pair(profile.host, profile.port, deviceName, secret, code)
+                    } else {
+                        ClaudeHostClient.pair(profile.host, profile.port, deviceName, secret, code,
+                            appVersion = BuildConfig.VERSION_NAME).hostname
+                    }
+                }
             }
-            result.onSuccess { info ->
+            result.onSuccess { hostname ->
                 secrets.save(profile.id, SecretKind.CLAUDE_DEVICE, secret)
                 upsert(profile.copy(deviceName = deviceName))
                 _state.update { it.copy(pairing = PairingState()) }
                 back()
-                showMessage("Paired with ${info.hostname.ifBlank { profile.host }} as $deviceName.")
+                showMessage("Paired with ${hostname.ifBlank { profile.host }} as $deviceName.")
             }.onFailure { e ->
                 _state.update { it.copy(pairing = PairingState(error = describePairing(e, profile))) }
             }
         }
     }
 
+    private fun pairCommand(profile: ServerProfile) =
+        if (profile.type == ServerType.RUNNER_MANAGER) "gh-runner-manager pair" else "claude-rc pair"
+
     private fun describePairing(e: Throwable, profile: ServerProfile): String {
         val causes = generateSequence(e) { it.cause }.toList()
+        val (status, code) = when (e) {
+            is ClaudeApiException -> e.httpStatus to e.code
+            is RunnersApiException -> e.httpStatus to e.code
+            else -> 0 to ""
+        }
+        val installer = if (profile.type == ServerType.RUNNER_MANAGER) {
+            "the runner manager set up (pve-runners/gh-runner-manager-setup.sh)"
+        } else {
+            "the agent installed (linux-agent/install.sh)"
+        }
         return when {
-            e is ClaudeApiException && e.code == "bad_code" ->
-                "Wrong or expired code. Run `claude-rc pair` on the PC again and enter the new code."
-            e is ClaudeApiException && e.code == "rate_limited" -> "Too many tries. Wait a minute, then try again."
-            e is ClaudeApiException && e.httpStatus == 403 ->
+            code == "bad_code" ->
+                "Wrong or expired code. Run `${pairCommand(profile)}` on the PC again and enter the new code."
+            code == "rate_limited" -> "Too many tries. Wait a minute, then try again."
+            status == 403 ->
                 "The PC refused this phone's Tailscale account. Sign in to Tailscale as the PC's owner."
             e is ClaudeApiException -> e.message ?: "The agent refused (${e.code})."
+            e is RunnersApiException -> e.message ?: "The runner manager refused (${e.code})."
             causes.any { it is java.net.UnknownHostException || it is java.net.ConnectException } ->
-                "Can't reach ${profile.host}:${profile.port}. Is Tailscale on (on this phone and the PC), and is the " +
-                    "agent installed (linux-agent/install.sh)?"
+                "Can't reach ${profile.host}:${profile.port}. Is Tailscale on (on this phone and the PC), and is " +
+                    "$installer?"
             causes.any { it is java.net.SocketTimeoutException } -> "${profile.host} didn't answer in time."
             else -> e.message ?: e.javaClass.simpleName
         }

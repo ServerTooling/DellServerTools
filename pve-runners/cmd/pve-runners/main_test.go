@@ -23,6 +23,38 @@ var cliOnly = map[string]string{
 // Everything the CLI can do should be doable from the settings page; a new command needs a button
 // or a reason here.
 func TestEveryCommandIsOnTheSettingsPage(t *testing.T) {
+	everyCommandHasAButton(t, "pve-runners", usage)
+}
+
+// pcCLIOnly are the GitHub runner manager's own commands with no button.
+var pcCLIOnly = map[string]string{
+	"pair":           "pairing is how the app gets access in the first place",
+	"devices list":   "a lost phone must be revocable without the app",
+	"devices revoke": "a lost phone must be revocable without the app",
+	"probe":          "its result is a warning in the status at the top",
+}
+
+func TestEveryManagerCommandIsInTheApp(t *testing.T) {
+	pc = true
+	t.Cleanup(func() { pc = false })
+	for k, v := range pcCLIOnly {
+		cliOnly[k] = v
+	}
+	t.Cleanup(func() {
+		for k := range pcCLIOnly {
+			delete(cliOnly, k)
+		}
+	})
+	everyCommandHasAButton(t, managerName, pcUsage)
+	var busy atomic.Bool
+	for _, a := range webActions("/nonexistent/config.yaml", &busy) {
+		if a.Name == "template-prepare" {
+			t.Error("a PC has no templates to prepare")
+		}
+	}
+}
+
+func everyCommandHasAButton(t *testing.T, bin, usage string) {
 	buttons := map[string]bool{}
 	var busy atomic.Bool
 	for _, a := range webActions("/nonexistent/config.yaml", &busy) {
@@ -34,7 +66,7 @@ func TestEveryCommandIsOnTheSettingsPage(t *testing.T) {
 			t.Errorf("action %s needs a label and a Run", a.Name)
 		}
 	}
-	line := regexp.MustCompile(`(?m)^  pve-runners ([a-z]+)(?: ([a-z|]+))?`)
+	line := regexp.MustCompile(`(?m)^  ` + bin + ` ([a-z]+)(?: ([a-z|]+))?`)
 	for _, m := range line.FindAllStringSubmatch(usage, -1) {
 		cmd, subs := m[1], strings.Split(m[2], "|")
 		for _, sub := range subs {
@@ -49,12 +81,12 @@ func TestEveryCommandIsOnTheSettingsPage(t *testing.T) {
 				name = "config-show"
 			}
 			if id := strings.ReplaceAll(name, " ", "-"); !buttons[id] {
-				t.Errorf("`pve-runners %s` has no button on the settings page", name)
+				t.Errorf("`%s %s` has no button on the settings page", bin, name)
 			}
 		}
 	}
 	if !buttons["update-now"] {
-		t.Error("`pve-runners update --now` has no button on the settings page")
+		t.Errorf("`%s update --now` has no button on the settings page", bin)
 	}
 }
 
