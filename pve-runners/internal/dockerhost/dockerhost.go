@@ -21,6 +21,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/ServerTooling/DellServerTools/pve-runners/internal/config"
 	"github.com/ServerTooling/DellServerTools/pve-runners/internal/guest"
@@ -233,6 +234,30 @@ func (h *Host) Destroy(ctx context.Context, id int) error {
 	}
 	return nil
 }
+
+// DestroyGuest destroys g only while its ID still holds the same runner (same created tag); a runner
+// made since under that ID is left alone, and one already gone is no error.
+func (h *Host) DestroyGuest(ctx context.Context, g pve.Guest) error {
+	mu, _ := destroyLocks.LoadOrStore(g.VMID, &sync.Mutex{})
+	mu.(*sync.Mutex).Lock()
+	defer mu.(*sync.Mutex).Unlock()
+	if want := g.TagValue("created"); want != "" {
+		st, err := h.readState(g.VMID)
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if (pve.Guest{RawTags: strings.Join(st.Tags, ";")}).TagValue("created") != want {
+			return nil
+		}
+	}
+	return h.Destroy(ctx, g.VMID)
+}
+
+// destroyLocks serializes DestroyGuest per ID: reconcile and the autoscaler can pick the same runner.
+var destroyLocks sync.Map // int -> *sync.Mutex
 
 // state is one runner's mutable record: its runner name, tags and notes (what the job is).
 type state struct {

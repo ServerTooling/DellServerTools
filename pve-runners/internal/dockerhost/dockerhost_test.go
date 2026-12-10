@@ -1,6 +1,8 @@
 package dockerhost
 
 import (
+	"github.com/ServerTooling/DellServerTools/pve-runners/internal/pve"
+
 	"context"
 	"errors"
 	"net"
@@ -126,6 +128,28 @@ func TestDestroy(t *testing.T) {
 	// Gone already: only the leftover volume is removed.
 	f.calls = nil
 	if err := h.Destroy(context.Background(), 9050); err != nil || len(f.calls) != 2 {
+		t.Fatalf("%v %q", err, f.calls)
+	}
+}
+
+func TestDestroyGuestOnlyTheSameRunner(t *testing.T) {
+	h, f := newHost(t)
+	ctx := context.Background()
+	old := pve.Guest{VMID: 9000, RawTags: "gh-runner;created-100"}
+	// A new runner was made under the same ID since the list was read: it stays.
+	_ = h.writeState(9000, state{Name: "x", Tags: []string{"gh-runner", "created-200"}})
+	if err := h.DestroyGuest(ctx, old); err != nil || len(f.calls) != 0 {
+		t.Fatalf("%v %q", err, f.calls)
+	}
+	// Still the same runner: destroyed.
+	_ = h.writeState(9000, state{Name: "x", Tags: []string{"gh-runner", "created-100"}})
+	if err := h.DestroyGuest(ctx, old); err != nil || !slices.Contains(f.calls,
+		"docker --host unix:///run/user/1001/docker.sock rm -f -v gh-runner-9000") {
+		t.Fatalf("%v %q", err, f.calls)
+	}
+	// Gone already: nothing to do.
+	f.calls = nil
+	if err := h.DestroyGuest(ctx, old); err != nil || len(f.calls) != 0 {
 		t.Fatalf("%v %q", err, f.calls)
 	}
 }

@@ -19,6 +19,9 @@ type Host interface {
 	Runners(ctx context.Context) ([]Guest, error)
 	// Destroy stops (if needed) and removes an owned guest; one that is already gone is no error.
 	Destroy(ctx context.Context, id int) error
+	// DestroyGuest destroys g only while its ID still holds that same guest (same created tag): a caller
+	// acting on a list must not take a new runner that has since been made under the same ID.
+	DestroyGuest(ctx context.Context, g Guest) error
 	// SetTags replaces a guest's tags; SetLabel also replaces its notes.
 	SetTags(ctx context.Context, id int, tags []string) error
 	SetLabel(ctx context.Context, id int, tags []string, notes string) error
