@@ -1,11 +1,16 @@
 package com.lilayam.dellservertools.ui
 
 import android.app.Application
+import android.content.Intent
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.lilayam.dellservertools.BuildConfig
 import com.lilayam.dellservertools.core.JnlpParser
+import com.lilayam.dellservertools.alerts.NeedsYouNotifier
+import com.lilayam.dellservertools.core.claude.AlertOpen
+import com.lilayam.dellservertools.core.claude.AlertRef
+import com.lilayam.dellservertools.core.claude.AlertRouting
 import com.lilayam.dellservertools.core.claude.ChatTarget
 import com.lilayam.dellservertools.core.Reachability
 import com.lilayam.dellservertools.core.ServerProfile
@@ -191,6 +196,35 @@ class ServersViewModel(application: Application) : AndroidViewModel(application)
         }
         val needsPassword = !(profile.type == ServerType.PROXMOX && profile.usesApiToken)
         openWithPassword(profile, target, needsPassword)
+    }
+
+    /**
+     * A tap on a Claude alert: the PC's Control Deck first (back from anything opened below goes there), then, when the
+     * alert is about [ref], what [AlertRouting] finds for it: its in-app chat, its build, or its Remote Control link in
+     * the Claude app. Anything else, or any failure, leaves the deck (its Now page) showing. A tap only looks: see
+     * [AlertRouting] for what it never does.
+     */
+    fun openAlert(profileId: String, ref: AlertRef?) {
+        val p = profile(profileId) ?: return
+        val deck = Screen.ClaudeHost(profileId)
+        if (_state.value.screen != deck) open(p)
+        val client = claudeClient(p)
+        if (ref == null || client == null || _state.value.screen != deck) return
+        viewModelScope.launch {
+            val target = withContext(Dispatchers.IO) { AlertRouting.open(client, ref) }
+            // The user went elsewhere while the PC answered: leave them there.
+            if (_state.value.screen != deck) return@launch
+            when (target) {
+                AlertOpen.Deck -> return@launch
+                is AlertOpen.Chat -> navigate(Screen.ClaudeChat(profileId, target.folder, target = ChatTarget.Chat(target.chatId)))
+                is AlertOpen.Build -> navigate(Screen.Builds(profileId, target.runId))
+                is AlertOpen.Link -> {
+                    val view = Intent(Intent.ACTION_VIEW, Uri.parse(target.url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    runCatching { getApplication<Application>().startActivity(view) }.onFailure { return@launch }
+                }
+            }
+            withContext(Dispatchers.IO) { NeedsYouNotifier(getApplication()).opened(profileId, ref.sessionId) }
+        }
     }
 
     /** The iDRAC6 screen preview (needs the iDRAC password for its web interface). */

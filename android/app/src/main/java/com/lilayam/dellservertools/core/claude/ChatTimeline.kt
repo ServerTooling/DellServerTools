@@ -84,6 +84,8 @@ data class OutgoingMessage(
     val voice: Boolean,
     val files: List<ChatFile>,
     val failed: Boolean = false,
+    /** Why the PC refused it, in a plain sentence, when that is known ([ChatSendFailure]); null for older cached ones. */
+    val failReason: String? = null,
 )
 
 /** One row of the chat screen, built from the events by [ChatTimeline.build]. */
@@ -92,7 +94,8 @@ sealed interface ChatItem {
 
     /** [time] is when the PC got it (Unix seconds); 0 while it is still the phone's own, or from older data. */
     data class Message(override val key: String, val text: String, val voice: Boolean, val files: List<ChatFile>,
-                       val pending: Boolean = false, val failed: Boolean = false, val time: Double = 0.0) : ChatItem
+                       val pending: Boolean = false, val failed: Boolean = false, val time: Double = 0.0,
+                       val failReason: String? = null) : ChatItem
 
     /**
      * Claude's reply in one turn (its text blocks). [spoken] is what was said aloud, for a voice turn. [seq] is the
@@ -278,11 +281,34 @@ object ChatTimeline {
         }
         for (m in outgoing) {
             if (m.id in confirmed) continue
-            items += ChatItem.Message("o${m.id}", m.text, m.voice, m.files, pending = !m.failed, failed = m.failed)
+            items += ChatItem.Message("o${m.id}", m.text, m.voice, m.files, pending = !m.failed, failed = m.failed,
+                failReason = m.failReason)
         }
         val openPermission = items.lastOrNull { it is ChatItem.Permission && it.open } as ChatItem.Permission?
         val mode = events.lastOrNull { it is ChatEvent.ModeChanged && PermissionMode.fromWire(it.mode) != null }
             ?.let { PermissionMode.fromWire((it as ChatEvent.ModeChanged).mode) }
         return ChatView(items, mode, open > 0 || outgoing.any { !it.failed && it.id !in confirmed }, openPermission)
+    }
+}
+
+/**
+ * A long message of the user's own (a pasted log) shows folded: the first lines, then "Show all". The whole text is
+ * kept and sent as it is; only the bubble is shorter, so what follows it ("Not sent" and why) stays on screen.
+ */
+object LongMessage {
+    const val MAX_LINES = 12
+    const val MAX_CHARS = 600
+
+    /** The folded text, or null when [text] is short enough to show whole. */
+    fun preview(text: String): String? {
+        val lines = text.trimEnd().lines()
+        if (lines.size <= MAX_LINES && text.length <= MAX_CHARS) return null
+        return lines.take(MAX_LINES).joinToString("\n").take(MAX_CHARS).trimEnd() + "…"
+    }
+
+    /** "Show all (500 lines)" or, for one long line, "Show all (4,800 characters)". */
+    fun showAllLabel(text: String): String {
+        val lines = text.trimEnd().lines().size
+        return if (lines > MAX_LINES) "Show all ($lines lines)" else "Show all (${"%,d".format(java.util.Locale.ROOT, text.length)} characters)"
     }
 }

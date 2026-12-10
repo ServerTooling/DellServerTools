@@ -97,6 +97,57 @@ class NeedsYouNotifierTest {
     }
 
     @Test
+    fun theTapOnAWaitCarriesTheSessionAndIsOwnedByIt() {
+        agent.liveSessions += FakeClaudeHost.Live("t1", "myproject", "scratch", "needs_you", "question", "Which branch?", null)
+        agent.liveSessions += FakeClaudeHost.Live("t2", "myproject", "other", "needs_you", "question", "Which tag?", null)
+        poll()
+        val taps = posted().map { shadowOf(it.contentIntent).savedIntent }
+        assertEquals(setOf("t1", "t2"), taps.map { it.getStringExtra(NeedsYouNotifier.EXTRA_SESSION) }.toSet())
+        assertEquals(setOf("myproject"), taps.map { it.getStringExtra(NeedsYouNotifier.EXTRA_FOLDER) }.toSet())
+        // Extras don't tell PendingIntents apart: the data does.
+        assertEquals(2, taps.map { it.dataString }.toSet().size)
+        assertEquals(NeedsYouNotifier.refOf(taps[0])!!.sessionId, taps[0].getStringExtra(NeedsYouNotifier.EXTRA_SESSION))
+    }
+
+    @Test
+    fun aBuildWaitCarriesItsRun() {
+        agent.liveSessions += FakeClaudeHost.Live("b1", null, "Build", "needs_you", "permission", "Bash: make", null, run = "r1")
+        poll()
+        val tap = shadowOf(posted().single().contentIntent).savedIntent
+        assertEquals("r1", tap.getStringExtra(NeedsYouNotifier.EXTRA_RUN))
+        assertNull(tap.getStringExtra(NeedsYouNotifier.EXTRA_FOLDER))
+    }
+
+    @Test
+    fun theFinishedTapCarriesTheSessionOnlyWhileOneFinished() {
+        agent.liveSessions += FakeClaudeHost.Live("a", "myproject", "Write the docs", "working")
+        agent.liveSessions += FakeClaudeHost.Live("b", "myproject", "Fix the tests", "working")
+        poll()
+        agent.liveSessions.clear()
+        agent.liveSessions += FakeClaudeHost.Live("a", "myproject", "Write the docs", "idle")
+        agent.liveSessions += FakeClaudeHost.Live("b", "myproject", "Fix the tests", "working")
+        poll()
+        val one = shadowOf(posted().single().contentIntent).savedIntent
+        assertEquals("pc1", one.getStringExtra(NeedsYouNotifier.EXTRA_PROFILE))
+        assertEquals("a", one.getStringExtra(NeedsYouNotifier.EXTRA_SESSION))
+        assertEquals("myproject", one.getStringExtra(NeedsYouNotifier.EXTRA_FOLDER))
+
+        agent.liveSessions.clear()
+        agent.liveSessions += FakeClaudeHost.Live("a", "myproject", "Write the docs", "idle")
+        agent.liveSessions += FakeClaudeHost.Live("b", "myproject", "Fix the tests", "gone")
+        poll()
+        val many = shadowOf(posted().single().contentIntent).savedIntent
+        assertEquals("pc1", many.getStringExtra(NeedsYouNotifier.EXTRA_PROFILE))
+        assertNull(many.getStringExtra(NeedsYouNotifier.EXTRA_SESSION))
+
+        // Opening one session straight from its alert reads that one only.
+        notifier.opened(profile.id, "a")
+        assertEquals(listOf("b"), notifier.finished().items.map { it.sessionId })
+        notifier.opened(profile.id, "b")
+        assertTrue(posted().isEmpty())
+    }
+
+    @Test
     fun finishedSessionsAreBatchedIntoOneLowPriorityNotification() {
         agent.liveSessions += FakeClaudeHost.Live("a", "myproject", "Write the docs", "working")
         agent.liveSessions += FakeClaudeHost.Live("b", "myproject", "Fix the tests", "working")

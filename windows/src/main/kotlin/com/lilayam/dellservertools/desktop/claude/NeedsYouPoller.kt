@@ -2,6 +2,9 @@ package com.lilayam.dellservertools.desktop.claude
 
 import com.lilayam.dellservertools.core.ServerProfile
 import com.lilayam.dellservertools.core.claude.AlertMemory
+import com.lilayam.dellservertools.core.claude.AlertRef
+import com.lilayam.dellservertools.core.claude.AlertRouting
+
 import com.lilayam.dellservertools.core.claude.ClaudeHostClient
 import com.lilayam.dellservertools.core.claude.FinishedBatch
 import com.lilayam.dellservertools.core.claude.FinishedItem
@@ -29,6 +32,8 @@ data class DesktopAlert(
     val profileId: String,
     /** The Remote Control link a click opens, or null to open the PC's Control Deck. */
     val link: String? = null,
+    /** The one session it is about (a batch of several has none): a click without a link opens it, see [AlertRouting]. */
+    val ref: AlertRef? = null,
 ) {
     enum class Kind { NEEDS_YOU, FINISHED, RUNNER_FAILURE, REMINDER }
 }
@@ -54,10 +59,15 @@ class NeedsYouPoller(
     var lastAlert: DesktopAlert? = null
         private set
 
-    private val _openRequest = MutableStateFlow<String?>(null)
+    private val _openRequest = MutableStateFlow<OpenRequest?>(null)
 
-    /** A Linux PC whose Control Deck the app should show (a click on an alert without a link); see [consumeOpen]. */
-    val openRequest: StateFlow<String?> = _openRequest.asStateFlow()
+    /**
+     * A Linux PC's Control Deck the app should show (a click on an alert without a link), and the session to open
+     * there if the alert was about one; see [consumeOpen].
+     */
+    val openRequest: StateFlow<OpenRequest?> = _openRequest.asStateFlow()
+
+    data class OpenRequest(val profileId: String, val ref: AlertRef? = null)
 
     fun start(periodMs: Long = 60_000, firstDelayMs: Long = 5_000) {
         job?.cancel()
@@ -104,12 +114,13 @@ class NeedsYouPoller(
         val d = SessionAlerts.decide(memory[profile.id] ?: AlertMemory(), sessions)
         memory[profile.id] = d.memory
         d.notify.forEach { s ->
-            show(DesktopAlert(DesktopAlert.Kind.NEEDS_YOU, SessionAlerts.title(s), SessionAlerts.text(s, host), profile.id, link(s)))
+            show(DesktopAlert(DesktopAlert.Kind.NEEDS_YOU, SessionAlerts.title(s), SessionAlerts.text(s, host), profile.id, link(s),
+                AlertRef(s.sessionId, s.folder, s.run)))
         }
         batch = batch.prune(nowSeconds())
         if (d.finished.isNotEmpty()) {
-            batch = batch.add(d.finished.map { FinishedItem(profile.id, host, it.sessionId, it.name, nowSeconds()) })
-            show(DesktopAlert(DesktopAlert.Kind.FINISHED, batch.title, batch.text, profile.id))
+            batch = batch.add(d.finished.map { FinishedItem(profile.id, host, it.sessionId, it.name, nowSeconds(), it.folder, it.run) })
+            show(DesktopAlert(DesktopAlert.Kind.FINISHED, batch.title, batch.text, profile.id, ref = batch.single?.ref))
         }
     }
 
@@ -125,8 +136,14 @@ class NeedsYouPoller(
     fun openLast(browse: (String) -> Boolean = { ExternalLinks.open(it) }): Boolean {
         val a = lastAlert ?: return false
         if (a.link != null && browse(a.link)) return true
-        _openRequest.value = a.profileId
+        _openRequest.value = OpenRequest(a.profileId, a.ref)
         return false
+    }
+
+    /** [sessionId] of [profileId] was opened straight from its alert: it is read, the rest of the batch stays. */
+    @Synchronized
+    fun opened(profileId: String, sessionId: String) {
+        batch = batch.without(profileId, sessionId)
     }
 
     fun consumeOpen() {

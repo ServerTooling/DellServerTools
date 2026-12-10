@@ -505,6 +505,39 @@ class ScreenshotTest : ProxmoxE2ETestBase() {
         }
     }
 
+    /** A message the agent refuses as too long: "Not sent", the reason, no Retry, the text kept. */
+    @Test
+    fun claudeTooLongScreens() {
+        agent.hasChat = true
+        agent.chatSendMaxBody = 4096  // an older agent
+        ClaudeChatViewModel.startService = false
+        try {
+            launch()
+            waitForText("Linux PC (Claude)")
+            tap("add-linux-claude")
+            waitForText("Pairing code")
+            type("field-name", "mypc")
+            type("field-host", "127.0.0.1")
+            type("field-port", agent.port.toString(), replace = true)
+            type("field-pair-code", "123456")
+            tap("save")
+            waitForText("Linux · Claude · 127.0.0.1:${agent.port}")
+            waitUntil(15_000) { compose.onAllNodesWithText("Paired with", substring = true).fetchSemanticsNodes().isEmpty() }
+            compose.onAllNodesWithText("mypc").onLast().performClick()
+            deckTap("mode-app-myproject")
+            waitForTag("mode-confirm-myproject")
+            compose.onNodeWithTag("mode-confirm-myproject").performClick()
+            waitForTag("chat-input")
+            compose.onNodeWithTag("chat-input").performTextInput("error: line\n".repeat(500))
+            compose.onNodeWithTag("chat-send").performClick()
+            waitForTag("msg-fail-reason")
+            hideKeyboard()
+            shot("34-chat-too-long")
+        } finally {
+            ClaudeChatViewModel.startService = true
+        }
+    }
+
     @Test
     fun claudeRenameScreens() {
         agent.hasChat = true
