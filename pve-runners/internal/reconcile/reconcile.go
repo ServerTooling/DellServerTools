@@ -54,10 +54,15 @@ func Once(ctx context.Context, cfg *config.Config, h guest.Host, now time.Time) 
 	}
 	actions := Plan(cfg, runners, now)
 	actions = append(actions, deadRunners(ctx, cfg, h, runners, actions, now)...)
+	byID := map[int]pve.Guest{}
+	for _, g := range runners {
+		byID[g.VMID] = g
+	}
 	var done []Action
 	var errs []error
 	for _, a := range actions {
-		if err := h.Destroy(ctx, a.VMID); err != nil {
+		// The list is from the start of the pass; the autoscaler may have replaced a runner since.
+		if err := h.DestroyGuest(ctx, byID[a.VMID]); err != nil {
 			errs = append(errs, fmt.Errorf("destroy %d: %w", a.VMID, err))
 			continue
 		}
