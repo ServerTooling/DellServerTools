@@ -35,6 +35,9 @@ import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -189,11 +192,25 @@ private fun OverviewTab(state: RunnersUiState, settings: RunnersSettings) {
                 item { Text("No runners right now. They start when a job is queued.") }
             } else {
                 items(status.runners, key = { it.id }) { r ->
+                    val uriHandler = LocalUriHandler.current
                     Card(Modifier.fillMaxWidth().testTag("runner-${r.id}")) {
                         Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
                                 Text("${r.id}  ${r.name}", style = MaterialTheme.typography.titleSmall)
                                 Text("${r.pool} · ${r.owner} · ${r.age}", fontSize = 12.sp)
+                                r.job?.let { job ->
+                                    Text(job.source, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                    job.what?.let { Text(it, fontSize = 12.sp) }
+                                    job.runUrl?.let { url ->
+                                        Text(
+                                            "Open run on GitHub", fontSize = 12.sp, color = MaterialTheme.colorScheme.primary,
+                                            textDecoration = TextDecoration.Underline,
+                                            modifier = Modifier.clickable { runCatching { uriHandler.openUri(url) } }.testTag("runner-run-${r.id}"),
+                                        )
+                                    }
+                                }
+                                r.usage?.let { Text(it, fontSize = 12.sp, modifier = Modifier.testTag("runner-usage-${r.id}")) }
+                                if (r.otherTags.isNotEmpty()) Text(r.otherTags.joinToString("  ") { "#$it" }, fontSize = 12.sp)
                             }
                             Text(r.status, fontFamily = FontFamily.Monospace)
                         }

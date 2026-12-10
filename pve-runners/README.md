@@ -52,8 +52,7 @@ On the Proxmox host, as root:
 curl -fsSL https://raw.githubusercontent.com/ServerTooling/DellServerTools/main/pve-runners/install.sh | sh
 ```
 
-It installs the newest `pve-runners-build-<n>` release (`PVE_RUNNERS_CHANNEL=stable` for the newest
-`pve-runners-v<x.y.z>`, `PVE_RUNNERS_TAG=<tag>` for a given one). The repository's "latest" release is
+It installs the newest `pve-runners-v<x.y.z>` release (`PVE_RUNNERS_TAG=<tag>` for a given one). The repository's "latest" release is
 the Android app's, so the installer looks the tag up itself instead of using `releases/latest`.
 
 The installer writes `/etc/pve-runners/config.yaml` with every setting at its default and a comment
@@ -147,7 +146,7 @@ usage, and self-update. Only private repositories are served, as on Proxmox.
 **One-time setup** (the only step that needs root; it is idempotent, so run it again to repair):
 
 ```bash
-curl -fsSLO https://github.com/ServerTooling/DellServerTools/releases/download/<pve-runners-build-N>/gh-runner-manager-setup.sh
+curl -fsSLO https://github.com/ServerTooling/DellServerTools/releases/download/<pve-runners-vX.Y.Z>/gh-runner-manager-setup.sh
 sudo bash gh-runner-manager-setup.sh --check   # what is missing; changes nothing
 sudo bash gh-runner-manager-setup.sh --pair    # set up, then print a pairing code for the app
 ```
@@ -296,8 +295,9 @@ pruned as before; the next weekly image build replaces them. A pool pinned to an
 
 The workflows live at the repository root: `.github/workflows/pve-runners.yml` (tests, on changes
 under `pve-runners/`), `pve-runners-release.yml` and `pve-runners-templates.yml`. Every push to `main`
-that touches `pve-runners/` publishes `pve-runners-build-<n>`; a `pve-runners-v<x.y.z>` tag publishes a
-stable release. None is ever marked "latest" (that is the Android app's).
+that touches `pve-runners/` publishes `pve-runners-v<x.y.z>`: one patch above the newest one, or
+`pve-runners/VERSION` when that is higher (raise it only for a minor or major bump). Releases up to
+`pve-runners-build-8` were numbered by run; hosts on them move to the versions. None is ever marked "latest" (that is the Android app's).
 
 Releases and images are signed with the **Android app's release key**: the `ANDROID_KEYSTORE_BASE64`,
 `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` and `ANDROID_KEY_PASSWORD` secrets the app's release

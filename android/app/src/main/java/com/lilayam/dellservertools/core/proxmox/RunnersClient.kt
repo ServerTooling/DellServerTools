@@ -13,7 +13,33 @@ import org.json.JSONObject
 /** [code] is the GitHub runner manager's stable token (`bad_code`, `unknown_device`, `not_owner`, ...); else empty. */
 class RunnersApiException(val httpStatus: Int, message: String, val code: String = "") : IOException(message)
 
-data class RunnerRow(val id: Int, val name: String, val status: String, val pool: String, val owner: String, val age: String)
+data class RunnerRow(
+    val id: Int,
+    val name: String,
+    val status: String,
+    val pool: String,
+    val owner: String,
+    val age: String,
+    /** The runner's tags, the same on Proxmox and on a PC; the job's repo, PR, workflow and run once it has one. */
+    val tags: List<String> = emptyList(),
+    /** Cores in use, memory in use and its limit (bytes); 0 when the service doesn't report them. */
+    val cores: Double = 0.0,
+    val mem: Long = 0,
+    val maxMem: Long = 0,
+) {
+    /** The job it runs, read from its tags as on the Proxmox container cards. */
+    val job: RunnerJob? get() = RunnerJob.fromTags(tags)
+
+    /** The tags left once the job's own are spelled out by [job]. */
+    val otherTags: List<String> get() = if (job != null) tags.filterNot(RunnerJob::isJobTag) else tags
+
+    /** "1.3 cores · 1.0 GiB / 8.0 GiB", or null when the service sent no usage. */
+    val usage: String?
+        get() = listOfNotNull(
+            if (cores > 0) "%.1f cores".format(java.util.Locale.ROOT, cores) else null,
+            if (maxMem > 0) "${Format.bytes(mem)} / ${Format.bytes(maxMem)}" else null,
+        ).joinToString(" · ").ifEmpty { null }
+}
 
 /** What `pve-runners status` reports. */
 data class RunnersStatus(
@@ -243,16 +269,20 @@ object RunnersJson {
     private fun JSONArray?.strings(): List<String> =
         if (this == null) emptyList() else (0 until length()).map { optString(it) }
 
+    /** The release tag as people read it: pve-runners-v1.0.3 is "1.0.3"; older pve-runners-build-8 is "build-8". */
+    fun version(tag: String): String = tag.removePrefix("pve-runners-v").removePrefix("pve-runners-")
+
     fun status(o: JSONObject): RunnersStatus {
         val rows = o.optJSONArray("runners")
         return RunnersStatus(
-            version = o.optString("version"),
+            version = version(o.optString("version")),
             host = o.optString("host"),
             max = o.optInt("max"),
             runners = if (rows == null) emptyList() else (0 until rows.length()).map {
                 val r = rows.getJSONObject(it)
                 RunnerRow(r.optInt("id"), r.optString("name"), r.optString("status"), r.optString("pool"),
-                    r.optString("owner"), r.optString("age"))
+                    r.optString("owner"), r.optString("age"), r.optJSONArray("tags").strings(), r.optDouble("cores", 0.0),
+                    r.optLong("mem"), r.optLong("maxmem"))
             },
             pending = o.optJSONArray("pending").strings(),
             storage = o.optString("storage"),

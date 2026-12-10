@@ -393,7 +393,7 @@ private fun ResourceCard(resource: ClusterResource, onClick: () -> Unit) {
 
 /** What a GitHub runner container is building, with a link to the run on GitHub. */
 @Composable
-private fun RunnerJobLines(job: RunnerJob, vmid: Int?) {
+internal fun RunnerJobLines(job: RunnerJob, vmid: Int?) {
     val uriHandler = LocalUriHandler.current
     Column(Modifier.testTag("runner-job-$vmid")) {
         Text(job.source, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)

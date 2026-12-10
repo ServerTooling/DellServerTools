@@ -263,7 +263,8 @@ func startPCWeb(ctx context.Context, cfg *config.Config, cfgPath string, imageBu
 func pcStatusReport(ctx context.Context, cfg *config.Config) (*setup.StatusReport, error) {
 	cfg = resolved(cfg)
 	d := dockerHost(cfg)
-	runners, err := d.Runners(ctx)
+	// With usage, so the app's runner cards show CPU and memory as they do for Proxmox containers.
+	runners, err := dockerhost.WithStats{Host: d}.Runners(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -291,7 +292,8 @@ func statusRow(g pve.Guest) setup.RunnerRow {
 	if _, err := fmt.Sscan(g.TagValue("created"), &sec); err == nil && sec > 0 {
 		age = time.Since(time.Unix(sec, 0)).Round(time.Second).String()
 	}
-	return setup.RunnerRow{ID: g.VMID, Name: g.Name, Status: g.Status, Pool: g.TagValue("pool"), Owner: g.TagValue("owner"), Age: age}
+	return setup.RunnerRow{ID: g.VMID, Name: g.Name, Status: g.Status, Pool: g.TagValue("pool"), Owner: g.TagValue("owner"),
+		Age: age, Tags: g.Tags(), Cores: g.CPU * g.MaxCPU, Mem: g.Mem, MaxMem: g.MaxMem}
 }
 
 // pcConfigInit writes the PC's first config, pointing at this user's rootless Docker socket.

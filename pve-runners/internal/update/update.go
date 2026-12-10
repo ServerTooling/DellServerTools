@@ -64,8 +64,8 @@ func (r Release) Asset(name string) (Asset, bool) {
 // components publish their own releases, including plain build-N and vX.Y.Z tags for the Android app,
 // so only tags with these prefixes are ever tool updates.
 const (
-	BuildTagPrefix  = "pve-runners-build-" // every push to main: the edge channel
-	StableTagPrefix = "pve-runners-v"      // tagged versions: the stable channel (and edge)
+	BuildTagPrefix  = "pve-runners-build-" // pushes to main until versions were numbered automatically
+	StableTagPrefix = "pve-runners-v"      // every push to main since then (next-version.sh), and pushed tags
 )
 
 // OnChannel reports whether a release tag belongs to a channel. Edge takes every tool build
@@ -212,8 +212,9 @@ func stableVersion(tag string) []int {
 	return v
 }
 
-// newestTag picks from tag names (no publish dates): the highest build number on edge, the highest
-// version on stable.
+// newestTag picks from tag names (no publish dates): the highest version, and on edge, when there is
+// none, the highest build number. Every version is newer than every build: main published build-N
+// before it numbered its releases vX.Y.Z, so an edge host still on a build moves to the versions.
 func newestTag(tags []string, channel string, skip []string) string {
 	best := ""
 	for _, t := range tags {
@@ -223,11 +224,11 @@ func newestTag(tags []string, channel string, skip []string) string {
 		switch {
 		case best == "":
 			best = t
-		case channel == "stable":
-			if slices.Compare(stableVersion(t), stableVersion(best)) > 0 {
+		case stableVersion(t) != nil:
+			if stableVersion(best) == nil || slices.Compare(stableVersion(t), stableVersion(best)) > 0 {
 				best = t
 			}
-		case buildNumber(t) > buildNumber(best) || (buildNumber(best) < 0 && buildNumber(t) >= 0):
+		case stableVersion(best) == nil && buildNumber(t) > buildNumber(best):
 			best = t
 		}
 	}

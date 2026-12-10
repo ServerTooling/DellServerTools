@@ -27,6 +27,13 @@ type RunnerRow struct {
 	Pool   string `json:"pool"`
 	Owner  string `json:"owner"`
 	Age    string `json:"age"`
+	// Tags are the runner's tags, the same on Proxmox and on a PC (owner, pool, and the job's repo, pr,
+	// wf, job and run once it has one), so the app shows one card for both.
+	Tags []string `json:"tags"`
+	// Cores in use, and memory in use and its limit in bytes; 0 when unknown.
+	Cores  float64 `json:"cores,omitempty"`
+	Mem    int64   `json:"mem,omitempty"`
+	MaxMem int64   `json:"maxmem,omitempty"`
 }
 
 // Print writes the report as the CLI shows it.

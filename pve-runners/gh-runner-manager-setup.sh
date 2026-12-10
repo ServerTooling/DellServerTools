@@ -297,7 +297,7 @@ say "$NAME"
 BIN_DIR=""
 user_exists && BIN_DIR="$(rhome)/.local/bin"
 newest_tag() {
-  local pattern='pve-runners-build-[0-9]+'
+  local pattern='pve-runners-(v[0-9]+\.[0-9]+\.[0-9]+|build-[0-9]+)'
   [ "$CHANNEL" = stable ] && pattern='pve-runners-v[0-9]+\.[0-9]+\.[0-9]+'
   curl -fsSL "https://api.github.com/repos/$REPO/releases?per_page=100" 2>/dev/null |
     grep -oE "\"tag_name\": *\"$pattern\"" | head -n 1 | grep -oE "$pattern" || true

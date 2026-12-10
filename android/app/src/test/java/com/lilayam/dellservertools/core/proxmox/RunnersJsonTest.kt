@@ -69,7 +69,7 @@ class RunnersJsonTest {
     fun `status and actions parse`() {
         val status = RunnersJson.status(
             JSONObject(
-                """{"version":"build-30","host":"pve1","max":10,"runners":[{"id":9000,"name":"gh-pve1-default-9000",
+                """{"version":"pve-runners-v1.0.3","host":"pve1","max":10,"runners":[{"id":9000,"name":"gh-pve1-default-9000",
                 "status":"running","pool":"default","owner":"example-org","age":"3m"}],"pending":null,"storage":"local-zfs",
                 "warnings":["w1"]}""",
             ),
@@ -78,6 +78,19 @@ class RunnersJsonTest {
         assertEquals(emptyList<String>(), status.pending)
         assertEquals(listOf("w1"), status.warnings)
         assertEquals(10, status.max)
+        assertEquals("1.0.3", status.version)
+        val tagged = RunnersJson.status(
+            JSONObject(
+                """{"runners":[{"id":9001,"tags":["gh-runner","owner-example-org","pool-default","repo-example-repo","run-7"],
+                "cores":0.25,"mem":1073741824,"maxmem":8589934592}]}""",
+            ),
+        ).runners.single()
+        assertEquals("example-org/example-repo", tagged.job?.source)
+        assertEquals(listOf("gh-runner", "owner-example-org", "pool-default"), tagged.otherTags)
+        assertEquals("0.3 cores · 1.0 GiB / 8.0 GiB", tagged.usage)
+        assertNull(status.runners.single().usage)
+        assertEquals("build-8", RunnersJson.version("pve-runners-build-8"))
+        assertEquals("dev", RunnersJson.version("dev"))
 
         val idle = RunnersJson.action(JSONObject("""{"name":"spawn","label":"Start a runner","group":"Runners","args":["pool"],"confirm":"Sure?"}"""))
         assertEquals(listOf("pool"), idle.args)

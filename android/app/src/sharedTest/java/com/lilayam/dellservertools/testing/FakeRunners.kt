@@ -88,7 +88,10 @@ class FakeRunners(private val accepts: (String) -> Boolean) {
     private fun status() = JSONObject()
         .put("version", "build-30").put("host", "pve1").put("max", values["proxmox.max_runners"]!!.toInt())
         .put("runners", JSONArray().put(JSONObject().put("id", 9000).put("name", "gh-pve1-default-9000").put("status", "running")
-            .put("pool", "default").put("owner", "example-org").put("age", "3m")))
+            .put("pool", "default").put("owner", "example-org").put("age", "3m")
+            .put("tags", JSONArray(listOf("gh-runner", "owner-example-org", "pool-default", "repo-example-repo", "pr-12",
+                "branch-feature-login", "wf-ci", "job-unit-2-4", "run-42")))
+            .put("cores", 1.5).put("mem", 1L shl 30).put("maxmem", 8L shl 30)))
         .put("pending", JSONArray(statusPending)).put("storage", "local-zfs")
         .put("warnings", JSONArray(statusWarnings))
         .toString()

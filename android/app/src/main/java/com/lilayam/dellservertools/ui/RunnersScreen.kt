@@ -231,6 +231,12 @@ private fun OverviewTab(state: RunnersUiState, settings: RunnersSettings) {
                                         Text(r.name, style = BlueprintText.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     }
                                     Text("${r.pool} · ${r.owner} · ${r.age}", style = BlueprintText.meta)
+                                    // The same lines as a Proxmox container card, so a PC runner shows its job too.
+                                    r.job?.let { RunnerJobLines(it, r.id) }
+                                    r.usage?.let { Text(it, style = BlueprintText.meta, modifier = Modifier.testTag("runner-usage-${r.id}")) }
+                                    if (r.otherTags.isNotEmpty()) {
+                                        Text(r.otherTags.joinToString("  ") { "#$it" }, style = BlueprintText.meta)
+                                    }
                                 }
                                 StatusBadge(r.status, if (r.status == "running") Tone.OK else Tone.NEUTRAL)
                             }
