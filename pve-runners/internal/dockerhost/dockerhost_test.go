@@ -70,7 +70,7 @@ func TestCreateCmdExactArgv(t *testing.T) {
 		Cores: 4, MemoryMB: 8192, CacheDir: "/home/runner-user/cache/example-org", Nameservers: []string{"192.0.2.53", "bad;arg"}})
 	want := "docker --host unix:///run/user/1001/docker.sock create --name gh-runner-9003 --hostname gh-mypc-default-9003 " +
 		"--label gh-runner=1 --label gh-runner.id=9003 --privileged --cgroupns private --tmpfs /run --tmpfs /run/lock " +
-		"--stop-signal SIGRTMIN+3 --env container=docker --volume gh-runner-9003-docker:/var/lib/docker --cpus 4 " +
+		"--stop-signal SIGRTMIN+3 --env container=docker --volume gh-runner-9003-docker:/var/lib/docker --volume gh-runner-9003-containerd:/var/lib/containerd --cpus 4 " +
 		"--memory 8192m --memory-swap 8192m --volume /home/runner-user/cache/example-org:/opt/pve-cache --dns 192.0.2.53 " +
 		"gh-runner-image:ubuntu-latest-20261201-7 /sbin/init"
 	if got.String() != want {
@@ -88,7 +88,8 @@ func TestConfigureTagsBeforeCreate(t *testing.T) {
 		t.Fatalf("state %+v %v", st, err)
 	}
 	// No seed volume (the fake fails inspect only when told): here inspect succeeds, so it copies first.
-	if !strings.Contains(f.calls[1], " run --rm --network none --volume gh-runner-seed-img:/from:ro --volume gh-runner-9003-docker:/to --entrypoint cp img -a /from/. /to/") ||
+	if !strings.Contains(f.calls[1], " run --rm --network none --volume gh-runner-seed-img:/from:ro --volume gh-runner-9003-docker:/to "+
+		"--volume gh-runner-seed-img-containerd:/fromc:ro --volume gh-runner-9003-containerd:/toc --entrypoint sh img -c cp -a /from/. /to/ && cp -a /fromc/. /toc/") ||
 		!strings.Contains(f.calls[2], " create --name gh-runner-9003 ") {
 		t.Fatalf("calls %q", f.calls)
 	}
@@ -99,7 +100,7 @@ func TestConfigureTagsBeforeCreate(t *testing.T) {
 
 func TestConfigureWithoutSeed(t *testing.T) {
 	h, f := newHost(t)
-	f.fail["volume inspect gh-runner-seed-img"] = true
+	f.fail["volume inspect gh-runner-seed-img gh-runner-seed-img-containerd"] = true
 	if err := h.Configure(context.Background(), 9003, guest.Spec{Template: "img", Name: "n"}); err != nil {
 		t.Fatal(err)
 	}
@@ -118,7 +119,7 @@ func TestDestroy(t *testing.T) {
 		t.Fatal(err)
 	}
 	d := "docker --host unix:///run/user/1001/docker.sock "
-	want := []string{d + ps, d + "rm -f -v gh-runner-9000", d + "volume rm -f gh-runner-9000-docker"}
+	want := []string{d + ps, d + "rm -f -v gh-runner-9000", d + "volume rm -f gh-runner-9000-docker gh-runner-9000-containerd"}
 	if !slices.Equal(f.calls, want) {
 		t.Fatalf("calls %q", f.calls)
 	}

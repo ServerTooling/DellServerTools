@@ -101,9 +101,9 @@ func TestDockerEnsurePreloadsIntoASeedVolume(t *testing.T) {
 		}
 	}
 	base := "gh-runner-image:ubuntu-latest-20261008-2"
-	wantCalls := []string{lsKey, "rm -f gh-runner-preload", "volume rm -f " + seed,
+	wantCalls := []string{lsKey, "rm -f gh-runner-preload", "volume rm -f " + seed + " " + seed + "-containerd",
 		"run -d --name gh-runner-preload --privileged --cgroupns private --tmpfs /run --tmpfs /run/lock --stop-signal SIGRTMIN+3 " +
-			"--env container=docker --volume " + seed + ":/var/lib/docker " + base + " /sbin/init",
+			"--env container=docker --volume " + seed + ":/var/lib/docker --volume " + seed + "-containerd:/var/lib/containerd " + base + " /sbin/init",
 		"exec gh-runner-preload sh -c " + preloadScript + " preload postgres:16",
 		"exec gh-runner-preload sh -c systemctl stop docker.socket docker containerd; sync",
 		"rm -f gh-runner-preload", "tag " + base + " " + want}
@@ -136,7 +136,7 @@ func TestDockerPrune(t *testing.T) {
 	if len(removed) != 1 || removed[0].What != "image gh-runner-image:ubuntu-latest-20260801-1" {
 		t.Fatalf("removed %+v", removed)
 	}
-	if !slices.Contains(d.calls, "docker --host "+sock+" volume rm -f gh-runner-seed-ubuntu-latest-20260801-1") {
+	if !slices.Contains(d.calls, "docker --host "+sock+" volume rm -f gh-runner-seed-ubuntu-latest-20260801-1 gh-runner-seed-ubuntu-latest-20260801-1-containerd") {
 		t.Fatalf("calls %q", d.calls)
 	}
 }

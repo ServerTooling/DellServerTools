@@ -60,6 +60,18 @@ func Name(id int) string { return Prefix + strconv.Itoa(id) }
 // folder, so the Docker images preloaded in the template come along.
 func VolumeName(id int) string { return Name(id) + "-docker" }
 
+// ContainerdVolumeName is runner id's volume for /var/lib/containerd. Docker's containerd image store
+// (the default since Docker 29) keeps image layers and build mounts there, not under /var/lib/docker,
+// and an overlay mount on the container's own overlay root fails with "invalid argument": every
+// pull, `docker run` and `docker build` in a job did. Like VolumeName it starts as a copy of the
+// image's folder, so images baked into the template stay.
+func ContainerdVolumeName(id int) string { return Name(id) + "-containerd" }
+
+// VolumeArgs mounts a runner's (or the preload container's) Docker folders from the two volumes.
+func VolumeArgs(docker, containerd string) []string {
+	return []string{"--volume", docker + ":/var/lib/docker", "--volume", containerd + ":/var/lib/containerd"}
+}
+
 // SeedVolume holds the Docker images preloaded for a runner image (images.docker_images); a runner's
 // own volume starts as a copy of it, so jobs find them on disk.
 func SeedVolume(image string) string {
@@ -77,8 +89,11 @@ func SeedVolume(image string) string {
 // SeedCopyCmd copies a seed volume into a new runner's volume, using the runner image's own cp with no
 // network.
 func (h *Host) SeedCopyCmd(id int, image string) pve.Cmd {
-	return h.DockerCmd("run", "--rm", "--network", "none", "--volume", SeedVolume(image)+":/from:ro",
-		"--volume", VolumeName(id)+":/to", "--entrypoint", "cp", image, "-a", "/from/.", "/to/")
+	seed := SeedVolume(image)
+	return h.DockerCmd("run", "--rm", "--network", "none",
+		"--volume", seed+":/from:ro", "--volume", VolumeName(id)+":/to",
+		"--volume", seed+"-containerd:/fromc:ro", "--volume", ContainerdVolumeName(id)+":/toc",
+		"--entrypoint", "sh", image, "-c", "cp -a /from/. /to/ && cp -a /fromc/. /toc/")
 }
 
 // DockerCmd builds a docker CLI call on h's daemon.
@@ -226,7 +241,7 @@ func (h *Host) Destroy(ctx context.Context, id int) error {
 	}
 	// The volume is named, so rm -v leaves it; a spawn that failed before the container existed may
 	// have left one too. Neither can belong to anything else: the name carries our prefix and ID.
-	if err := h.Exec(ctx, h.DockerCmd("volume", "rm", "-f", VolumeName(id))); err != nil {
+	if err := h.Exec(ctx, h.DockerCmd("volume", "rm", "-f", VolumeName(id), ContainerdVolumeName(id))); err != nil {
 		return err
 	}
 	if err := os.Remove(h.statePath(id)); err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -423,8 +438,8 @@ func (h *Host) CreateCmd(id int, s guest.Spec) pve.Cmd {
 	args := []string{"create", "--name", Name(id), "--hostname", s.Name,
 		"--label", Label + "=1", "--label", IDLabel + "=" + strconv.Itoa(id),
 		"--privileged", "--cgroupns", "private", "--tmpfs", "/run", "--tmpfs", "/run/lock",
-		"--stop-signal", "SIGRTMIN+3", "--env", "container=docker",
-		"--volume", VolumeName(id) + ":/var/lib/docker"}
+		"--stop-signal", "SIGRTMIN+3", "--env", "container=docker"}
+	args = append(args, VolumeArgs(VolumeName(id), ContainerdVolumeName(id))...)
 	if s.Cores > 0 {
 		args = append(args, "--cpus", strconv.Itoa(s.Cores))
 	}
@@ -456,7 +471,7 @@ func (h *Host) Configure(ctx context.Context, id int, s guest.Spec) error {
 	}
 	// A filled volume isn't seeded from the image by Docker, so the seed carries the image's own
 	// preloaded images too (it was made from the image the same way).
-	if h.Exec(ctx, h.DockerCmd("volume", "inspect", SeedVolume(s.Template))) == nil {
+	if h.Exec(ctx, h.DockerCmd("volume", "inspect", SeedVolume(s.Template), SeedVolume(s.Template)+"-containerd")) == nil {
 		if err := h.Exec(ctx, h.SeedCopyCmd(id, s.Template)); err != nil {
 			return fmt.Errorf("copy preloaded Docker images: %w", err)
 		}
