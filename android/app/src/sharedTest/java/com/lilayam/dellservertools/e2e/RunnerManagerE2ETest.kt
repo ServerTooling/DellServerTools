@@ -65,6 +65,7 @@ class RunnerManagerE2ETest : E2ETest() {
         waitForText("1 / 4 runners")
         waitForText("gh-runner-manager · pve1 · build-30")
         // A PC runner's card shows its job, a link to the run, its usage and its other tags, like a Proxmox container's.
+        compose.onNodeWithTag("runners-overview").performScrollToNode(hasTestTag("runner-9000"))
         waitForText("example-org/example-repo · PR #12 (feature-login)")
         waitForText("ci › unit-2-4 · run 42")
         waitForText("1.5 cores · 1.0 GiB / 8.0 GiB")
