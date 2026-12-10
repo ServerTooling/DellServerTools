@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -416,7 +417,26 @@ func (h *Host) NextFreeIDIn(ctx context.Context, rng [2]int) (int, error) {
 
 // Destroy stops (if needed) and destroys an owned LXC. It re-reads the guest first so a stale list
 // can never lead to destroying something that has since been reused.
-func (h *Host) Destroy(ctx context.Context, id int) error {
+func (h *Host) Destroy(ctx context.Context, id int) error { return h.destroy(ctx, id, "") }
+
+// DestroyGuest destroys g only while its ID still holds the same container (same created tag). Callers
+// that decided from a guest list use it: by the time they act, the autoscaler may have destroyed that
+// container and cloned a new runner under the same ID, which must not go with it.
+func (h *Host) DestroyGuest(ctx context.Context, g Guest) error {
+	return h.destroy(ctx, g.VMID, g.TagValue("created"))
+}
+
+// destroyLocks serializes destroys of one ID within the service. Reconcile and the autoscaler both end
+// expired kept runners and could pick the same one at once: the second `pct destroy` then failed with
+// "Configuration file ... does not exist", or its re-read caught the guest mid-destroy, its tags already
+// gone, and refused it as not ours.
+var destroyLocks sync.Map // int -> *sync.Mutex
+
+func (h *Host) destroy(ctx context.Context, id int, created string) error {
+	mu, _ := destroyLocks.LoadOrStore(id, &sync.Mutex{})
+	mu.(*sync.Mutex).Lock()
+	defer mu.(*sync.Mutex).Unlock()
+
 	gs, err := h.Guests(ctx)
 	if err != nil {
 		return err
@@ -424,6 +444,12 @@ func (h *Host) Destroy(ctx context.Context, id int) error {
 	for _, g := range gs {
 		if g.VMID != id {
 			continue
+		}
+		if g.Lock == "destroyed" {
+			return nil // a destroy started elsewhere (another process, the web UI) is finishing it
+		}
+		if created != "" && h.Owned(g) && g.TagValue("created") != created {
+			return nil // the container meant is gone; this is a newer runner under the same ID
 		}
 		if !h.Owned(g) || g.Type != "lxc" {
 			return fmt.Errorf("%w: %d (%s)", ErrNotOwned, id, g.Name)
@@ -434,9 +460,17 @@ func (h *Host) Destroy(ctx context.Context, id int) error {
 				return err
 			}
 		}
-		return h.Exec(ctx, LXCDestroy(id))
+		if err := h.Exec(ctx, LXCDestroy(id)); err != nil && !guestGone(err) {
+			return err
+		}
+		return nil
 	}
 	return nil // already gone
+}
+
+// guestGone is pct's answer for an ID whose config was removed meanwhile, by a destroy outside the service.
+func guestGone(err error) bool {
+	return strings.Contains(err.Error(), "Configuration file") && strings.Contains(err.Error(), "does not exist")
 }
 
 // RunnerUnitStateCmd asks systemd in a runner guest for the state of its one-job runner unit.

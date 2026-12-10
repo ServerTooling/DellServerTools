@@ -429,13 +429,18 @@ func (m *Manager) create(ctx context.Context, name, release, file string) (id in
 var preloadTimeout = 20 * time.Minute
 
 // preloadScript waits for the guest's network and Docker, then pulls every image given as an argument.
-// It tries them all and fails if any failed, so one bad name doesn't cost the others.
+// It tries them all and fails if any failed, so one bad name doesn't cost the others. Each pull gets three
+// tries: a connection reset mid-layer fails the pull (seen on a host's home link), and one reset would
+// otherwise cost the whole template.
 const preloadScript = `i=0
 until ip -4 route show default | grep -q . && systemctl is-active -q docker; do
   i=$((i+1)); [ "$i" -ge 120 ] && { echo "no network or docker after 120 s" >&2; exit 1; }; sleep 1
 done
 rc=0
-for ref in "$@"; do docker pull -q "$ref" || rc=1; done
+for ref in "$@"; do
+  for try in 1 2 3; do docker pull -q "$ref" && continue 2; sleep $((try * 10)); done
+  rc=1
+done
 exit $rc`
 
 // sealScript readies the guest to be cloned again: Docker's files flushed, and no machine ID or journal
