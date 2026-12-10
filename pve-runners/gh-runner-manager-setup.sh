@@ -302,10 +302,14 @@ newest_tag() {
   curl -fsSL "https://api.github.com/repos/$REPO/releases?per_page=100" 2>/dev/null |
     grep -oE "\"tag_name\": *\"$pattern\"" | head -n 1 | grep -oE "$pattern" || true
 }
-if [ -n "$BIN_DIR" ] && [ -x "$BIN_DIR/$NAME" ]; then
-  ok "installed ($("$BIN_DIR/$NAME" version 2>/dev/null | head -n1); it updates itself)"
+installed=""
+[ -n "$BIN_DIR" ] && [ -x "$BIN_DIR/$NAME" ] && installed=$("$BIN_DIR/$NAME" version 2>/dev/null | head -n1)
+# A local build ("dev") never updates itself, so a run without GH_RUNNER_BIN swaps it for a release.
+if [ -n "$installed" ] && { [ -n "${GH_RUNNER_BIN:-}" ] || ! printf '%s' "$installed" | grep -q ' dev\b'; }; then
+  ok "installed ($installed; it updates itself)"
 else
-  todo "install the binary into ~$RUSER/.local/bin"
+  if [ -n "$installed" ]; then todo "replace the local build ($installed) with a release, which updates itself"
+  else todo "install the binary into ~$RUSER/.local/bin"; fi
   if [ "$MODE" = setup ]; then
     tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
     if [ -n "${GH_RUNNER_BIN:-}" ]; then
@@ -324,6 +328,7 @@ else
     # The same binary as pve-runners: installed under this name, it is the PC's manager.
     install -d -o "$RUSER" -g "$RUSER" -m 0755 "$(rhome)/.local" "$BIN_DIR"
     install -o "$RUSER" -g "$RUSER" -m 0755 "$tmp/bin" "$BIN_DIR/$NAME"
+    REPLACED=1
   fi
 fi
 
@@ -359,7 +364,10 @@ if user_exists; then
     todo "default config (one pool, sized automatically)"
     act as_user "$BIN_DIR/$NAME" config init
   fi
-  if as_user systemctl --user is-active -q "$NAME.service" 2>/dev/null; then ok "service running"; else
+  if [ "${REPLACED:-0}" = 1 ] && as_user systemctl --user is-active -q "$NAME.service" 2>/dev/null; then
+    todo "restart the service on the new binary"
+    act as_user systemctl --user restart "$NAME.service"
+  elif as_user systemctl --user is-active -q "$NAME.service" 2>/dev/null; then ok "service running"; else
     todo "start the service"
     act as_user systemctl --user enable --now "$NAME.service"
   fi

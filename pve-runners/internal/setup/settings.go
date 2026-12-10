@@ -78,7 +78,7 @@ func (s *Server) servicePage(w http.ResponseWriter, r *http.Request) {
 	msg := s.errMsg
 	s.errMsg = ""
 	s.mu.Unlock()
-	render(w, serviceTmpl, map[string]any{"Host": s.Cfg.HostID, "Error": msg})
+	render(w, serviceTmpl, map[string]any{"Host": s.Cfg.HostID, "Error": msg, "PC": s.Cfg.Docker()})
 }
 
 // slug turns a section title into an anchor, such as "Logs (Grafana Loki)" into "logs-grafana-loki".

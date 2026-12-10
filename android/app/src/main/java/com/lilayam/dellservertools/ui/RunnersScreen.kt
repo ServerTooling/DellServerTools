@@ -1,5 +1,6 @@
 package com.lilayam.dellservertools.ui
 
+import com.lilayam.dellservertools.core.proxmox.PoolSummary
 import com.lilayam.dellservertools.ui.theme.BigCount
 import com.lilayam.dellservertools.ui.theme.Blueprint
 import com.lilayam.dellservertools.ui.theme.BlueprintText
@@ -259,8 +260,7 @@ private fun OverviewTab(state: RunnersUiState, settings: RunnersSettings) {
                 ListCard {
                     settings.pools.forEachIndexed { i, p ->
                         fun v(key: String) = p.fields.firstOrNull { it.name.endsWith(".$key") }?.value.orEmpty()
-                        val warm = v("warm").takeIf { it.isNotBlank() && it != "0" }?.let { " · $it warm" }.orEmpty()
-                        SummaryRow(i == 0, p.title.removePrefix("Pool "), "${v("cores")} cores · ${v("memory_mb")} MB · max ${v("max")}$warm")
+                        SummaryRow(i == 0, p.title.removePrefix("Pool "), PoolSummary.text(v("cores"), v("memory_mb"), v("max"), v("warm")))
                     }
                 }
             }

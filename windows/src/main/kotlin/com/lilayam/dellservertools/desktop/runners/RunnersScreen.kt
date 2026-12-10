@@ -1,5 +1,6 @@
 package com.lilayam.dellservertools.desktop.runners
 
+import com.lilayam.dellservertools.core.proxmox.PoolSummary
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -212,8 +213,7 @@ private fun OverviewTab(state: RunnersUiState, settings: RunnersSettings) {
         heading("Pools")
         items(settings.pools, key = { "p-" + it.id }) { p ->
             fun v(key: String) = p.fields.firstOrNull { it.name.endsWith(".$key") }?.value.orEmpty()
-            val warm = v("warm").takeIf { it.isNotBlank() && it != "0" }?.let { " · $it warm" }.orEmpty()
-            SummaryRow(p.title.removePrefix("Pool "), "${v("cores")} cores · ${v("memory_mb")} MB · max ${v("max")}$warm")
+            SummaryRow(p.title.removePrefix("Pool "), PoolSummary.text(v("cores"), v("memory_mb"), v("max"), v("warm")))
         }
     }
 }
