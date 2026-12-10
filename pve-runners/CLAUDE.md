@@ -76,8 +76,9 @@ SKIP_ROLES=go,helm templates/build.sh ubuntu-latest /tmp/out    # local image bu
 - Tests only against in-repo fakes (`pvetest.Fake`, `githubtest.Fake`), never a live host or GitHub.
 - Dependencies: only `gopkg.in/yaml.v3` so far; add others only with a clear reason.
 - Kotlin-style "comments explain why, not what"; gofmt; ~120 columns.
-- Releases share the repository with the other components. Tags are `pve-runners-build-<n>` (main,
-  edge), `pve-runners-v<x.y.z>` (stable) and `pve-runners-template-<name>-<date>-<run>` (images); all
+- Releases share the repository with the other components. Tags are `pve-runners-v<x.y.z>` (every push to
+  main, numbered by `.github/scripts/next-version.sh` from `VERSION`, which a PR raises only for a minor or
+  major bump; both channels), the older `pve-runners-build-<n>` (edge, up to build-8) and `pve-runners-template-<name>-<date>-<run>` (images); all
   are published with `--latest=false`, since "latest" is the Android app's. Updates and the installer
   never use `releases/latest` and only ever consider `pve-runners-*` tags. Workflows:
   `.github/workflows/pve-runners*.yml` at the repository root, path-filtered to `pve-runners/**`.

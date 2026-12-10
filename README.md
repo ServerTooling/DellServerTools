@@ -11,7 +11,7 @@ This repository holds every component, each in its own folder with its own relea
 | --- | --- | --- |
 | [`android/`](android) | the app | `v<x.y.z>` on every app change to `main` (numbered automatically); always the "latest" release |
 | [`linux-agent/`](linux-agent) | claude-rc agent for Linux PCs | `linux-agent-v<x.y.z>` on every change to `main` (numbered automatically) |
-| [`pve-runners/`](pve-runners) | ephemeral GitHub Actions runners on the Proxmox host (Go service) | `pve-runners-build-<n>` on every runner change to `main`, `pve-runners-v<x.y.z>` tags, `pve-runners-template-…` images |
+| [`pve-runners/`](pve-runners) | ephemeral GitHub Actions runners on the Proxmox host (Go service) | `pve-runners-v<x.y.z>` on every runner change to `main`, `pve-runners-template-…` images |
 | [`pc-console/`](pc-console) | Windows launcher for the iDRAC6 Java console | none (run from a checkout) |
 
 ## Features
@@ -219,8 +219,8 @@ reads `releases/latest`.
   one in a PR (e.g. to `1.2.0` or `2.0.0`) to bump the minor or major version. The app's Android version code still
   comes from the workflow's run number, so it keeps growing and installed apps keep updating.
 - **pve-runners** ([pve-runners-release.yml](.github/workflows/pve-runners-release.yml)): every push to `main`
-  that changes `pve-runners/` publishes `pve-runners-build-<n>` (the edge channel); a `pve-runners-v<x.y.z>` tag
-  publishes a stable release; [pve-runners-templates.yml](.github/workflows/pve-runners-templates.yml) publishes
+  that changes `pve-runners/` publishes `pve-runners-v<x.y.z>`, numbered automatically like the app and agent
+  (raise `pve-runners/VERSION` only for a minor or major bump; releases up to `pve-runners-build-8` were numbered by run); [pve-runners-templates.yml](.github/workflows/pve-runners-templates.yml) publishes
   runner images as `pve-runners-template-<name>-<date>-<run>`. None is marked latest. Hosts update themselves from
   the signed releases. They are signed with the app's release key (the keystore secrets below), so pve-runners
   needs no secret of its own; a leak of that key would let someone sign both app updates and pve-runners

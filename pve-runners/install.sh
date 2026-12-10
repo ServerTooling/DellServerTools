@@ -4,14 +4,14 @@
 # After this, the service keeps itself updated from this repo's releases.
 #
 # The repository is a monorepo whose "latest" release is the Android app's, so this finds the newest
-# pve-runners-build-N release itself (PVE_RUNNERS_CHANNEL=stable: the newest pve-runners-vX.Y.Z), or
+# pve-runners release itself (pve-runners-vX.Y.Z; edge also takes the old pve-runners-build-N), or
 # installs PVE_RUNNERS_TAG when set.
 set -eu
 
 REPO="ServerTooling/DellServerTools"
 CHANNEL="${PVE_RUNNERS_CHANNEL:-edge}"
 case "$CHANNEL" in
-  edge) PATTERN='pve-runners-build-[0-9]+' ;;
+  edge) PATTERN='pve-runners-(v[0-9]+\.[0-9]+\.[0-9]+|build-[0-9]+)' ;;
   stable) PATTERN='pve-runners-v[0-9]+\.[0-9]+\.[0-9]+' ;;
   *) echo "PVE_RUNNERS_CHANNEL must be edge or stable." >&2; exit 1 ;;
 esac
@@ -25,7 +25,8 @@ case "$(uname -m)" in
 esac
 
 # Newest tag of the channel: the API lists releases newest first; when it is rate limited, git's tag
-# list on github.com (not counted against the limit) is used, taking the highest number.
+# list on github.com (not counted against the limit) is used, taking the highest number (a version sorts
+# after every build-N).
 newest_tag() {
   tag=$(curl -fsSL "https://api.github.com/repos/$REPO/releases?per_page=100" 2>/dev/null |
     grep -oE "\"tag_name\": *\"$PATTERN\"" | head -n 1 | grep -oE "$PATTERN" || true)

@@ -243,10 +243,13 @@ object RunnersJson {
     private fun JSONArray?.strings(): List<String> =
         if (this == null) emptyList() else (0 until length()).map { optString(it) }
 
+    /** The release tag as people read it: pve-runners-v1.0.3 is "1.0.3"; older pve-runners-build-8 is "build-8". */
+    fun version(tag: String): String = tag.removePrefix("pve-runners-v").removePrefix("pve-runners-")
+
     fun status(o: JSONObject): RunnersStatus {
         val rows = o.optJSONArray("runners")
         return RunnersStatus(
-            version = o.optString("version"),
+            version = version(o.optString("version")),
             host = o.optString("host"),
             max = o.optInt("max"),
             runners = if (rows == null) emptyList() else (0 until rows.length()).map {

@@ -179,9 +179,9 @@ func TestLatestFallsBackToGitTagsWhenRateLimited(t *testing.T) {
 	f.publish("pve-runners-build-12", 100, "b12", false)
 	f.limited = true
 	// build-900/v9.0.0 are the Android app's, linux-agent-v… the agent's: never tool updates. Build
-	// numbers compare as numbers (12 > 9), versions as versions.
-	f.refs = advertise("build-900", "pve-runners-build-9", "pve-runners-build-12", "pve-runners-v1.10.0",
-		"pve-runners-v1.9.0", "pve-runners-template-ubuntu-latest-20261010-1", "v9.0.0", "linux-agent-v1.1.0")
+	// numbers compare as numbers (12 > 9).
+	f.refs = advertise("build-900", "pve-runners-build-9", "pve-runners-build-12",
+		"pve-runners-template-ubuntu-latest-20261010-1", "v9.0.0", "linux-agent-v1.1.0")
 	ctx := context.Background()
 	r, err := f.updater.Latest(ctx)
 	if err != nil || r == nil || r.Tag != "pve-runners-build-12" {
@@ -195,6 +195,9 @@ func TestLatestFallsBackToGitTagsWhenRateLimited(t *testing.T) {
 	if r, err := f.updater.Latest(ctx); r != nil || err != nil {
 		t.Fatalf("already current: %+v %v", r, err)
 	}
+	// Versions compare as versions (1.10.0 > 1.9.0).
+	f.refs = advertise("build-900", "pve-runners-build-9", "pve-runners-build-12", "pve-runners-v1.10.0",
+		"pve-runners-v1.9.0", "v9.0.0")
 	f.updater.Version, f.updater.Channel = "pve-runners-v1.9.0", "stable"
 	if r, err := f.updater.Latest(ctx); err != nil || r == nil || r.Tag != "pve-runners-v1.10.0" {
 		t.Fatalf("stable takes the highest version, never a build: %+v %v", r, err)
@@ -205,8 +208,14 @@ func TestLatestFallsBackToGitTagsWhenRateLimited(t *testing.T) {
 	if r, err := f.updater.Latest(ctx); err != nil || r == nil || r.Tag != "pve-runners-v1.9.0" {
 		t.Fatalf("a skipped (rolled back) release is passed over: %+v %v", r, err)
 	}
+	// Edge prefers versions over builds: main numbers its releases vX.Y.Z since it stopped publishing
+	// build-N, so a host still on a build moves to them.
+	f.updater.Version, f.updater.Channel = "pve-runners-build-12", "edge"
+	if r, err := f.updater.Latest(ctx); err != nil || r == nil || r.Tag != "pve-runners-v1.9.0" {
+		t.Fatalf("edge takes the highest version over any build: %+v %v", r, err)
+	}
 	f.refs = advertise("build-900", "v9.0.0")
-	f.updater.Version, f.updater.Channel = "pve-runners-build-1", "edge"
+	f.updater.Version = "pve-runners-build-1"
 	if _, err := f.updater.Latest(ctx); err == nil || !RateLimited(err) {
 		t.Fatalf("no tool tags should fail and keep the 403: %v", err)
 	}

@@ -1,8 +1,11 @@
 name: pve-runners release
 
-# Every push to main that touches pve-runners/ publishes a pve-runners-build-<n> release that
-# installed hosts pick up on the edge channel. Pushing a pve-runners-v<x.y.z> tag publishes a stable
-# release. Neither is ever marked "latest": that is the Android app's release (release.yml), which
+# Every push to main that touches pve-runners/ publishes a pve-runners-v<x.y.z> release, numbered like
+# the app and agent: one patch above the newest pve-runners-v release, or pve-runners/VERSION when that is
+# higher (raise it in a PR to bump the minor or major version; see .github/scripts/next-version.sh).
+# Installed hosts pick it up on either channel. Pushing a pve-runners-v<x.y.z> tag publishes that version.
+# Releases up to pve-runners-build-8 were numbered by run instead; hosts move from those to the versions.
+# None is ever marked "latest": that is the Android app's release (release.yml), which
 # its in-app updater finds through releases/latest. Hosts list the releases and keep only
 # pve-runners-* tags, and verify the signature on SHA256SUMS before installing. It is signed with the
 # Android app's release key (the keystore secrets release.yml uses); builds embed its public half from
@@ -13,6 +16,7 @@ on:
     paths:
       - "pve-runners/**"
       - ".github/workflows/pve-runners-release.yml"
+      - ".github/scripts/next-version.sh"
     # Tag pushes ignore path filters, so a pve-runners-v* tag always publishes.
     tags: ["pve-runners-v*"]
   workflow_dispatch:
@@ -58,7 +62,7 @@ jobs:
 
       - name: Release tag
         run: |
-          if [ "${GITHUB_REF_TYPE}" = tag ]; then TAG="${GITHUB_REF_NAME}"; else TAG="pve-runners-build-${GITHUB_RUN_NUMBER}"; fi
+          if [ "${GITHUB_REF_TYPE}" = tag ]; then TAG="${GITHUB_REF_NAME}"; else TAG="pve-runners-v$(../.github/scripts/next-version.sh VERSION pve-runners-v)"; fi
           echo "TAG=$TAG" >> "$GITHUB_ENV"
 
       - name: Pin and verify actions/runner
@@ -110,6 +114,6 @@ jobs:
           if [ "${GITHUB_REF_TYPE}" = tag ]; then
             notes="pve-runners stable release $TAG."
           else
-            notes="pve-runners build from main at ${GITHUB_SHA::7}. Hosts on the edge channel install this automatically."
+            notes="pve-runners from main at ${GITHUB_SHA::7}. Installed hosts update to this automatically."
           fi
           gh release create "$TAG" dist/* --target "$GITHUB_SHA" --title "$TAG" --notes "$notes" --latest=false
