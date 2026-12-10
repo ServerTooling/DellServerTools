@@ -735,7 +735,7 @@ func (l *Listener) remove(ctx context.Context, g pve.Guest, reason string, force
 			}
 		}
 	}
-	if err := l.Host.Destroy(ctx, g.VMID); err != nil {
+	if err := l.Host.DestroyGuest(ctx, g); err != nil {
 		// Unregistered, so it can't take a job; its runner exits and reconcile destroys it.
 		l.log().Warn("destroy runner", "listener", l.Name(), "vmid", g.VMID, "err", err)
 		return true

@@ -21,3 +21,11 @@
     dest: /etc/default/locale
     content: "LANG=en_US.UTF-8\n"
     mode: "0644"
+
+# Jobs install packages too (e.g. `playwright install --with-deps`): retry a download whose connection
+# drops or times out, instead of failing the job at the first miss.
+- name: Retry failed apt downloads
+  ansible.builtin.copy:
+    dest: /etc/apt/apt.conf.d/80-retries
+    content: "Acquire::Retries \"5\";\n"
+    mode: "0644"

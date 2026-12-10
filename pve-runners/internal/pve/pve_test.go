@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ServerTooling/DellServerTools/pve-runners/internal/pve"
 	"github.com/ServerTooling/DellServerTools/pve-runners/internal/pve/pvetest"
@@ -296,5 +297,56 @@ func TestGuestMAC(t *testing.T) {
 		if got := pve.GuestMAC(id); got != want {
 			t.Errorf("GuestMAC(%d) = %s, want %s", id, got, want)
 		}
+	}
+}
+
+// Reconcile and the autoscaler can both end the same expired kept runner at once; only one destroy
+// runs and neither reports an error (seen on a host as "Configuration file ... does not exist" and as
+// "refusing to touch a guest this tool does not own" for a guest caught mid-destroy).
+func TestConcurrentDestroysOfOneGuestRunOnce(t *testing.T) {
+	f := pvetest.New(pve.Guest{VMID: 9002, Type: "lxc", Status: "running", RawTags: "gh-runner;created-100"})
+	f.Delay = 20 * time.Millisecond
+	h := host(f)
+	g, _ := f.Guest(9002)
+	errs := make(chan error, 2)
+	go func() { errs <- h.Destroy(context.Background(), 9002) }()
+	go func() { errs <- h.DestroyGuest(context.Background(), g) }()
+	for range 2 {
+		if err := <-errs; err != nil {
+			t.Fatal(err)
+		}
+	}
+	want := []string{"pct stop 9002", "pct destroy 9002 --purge 1 --force 1"}
+	if got := f.Mutations(); !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %v want %v", got, want)
+	}
+}
+
+// A guest picked from an older list whose ID now holds a newer runner is left alone.
+func TestDestroyGuestSparesANewerRunnerUnderTheSameID(t *testing.T) {
+	old := pve.Guest{VMID: 9002, Type: "lxc", Status: "running", RawTags: "gh-runner;created-100"}
+	f := pvetest.New(pve.Guest{VMID: 9002, Type: "lxc", Status: "running", RawTags: "gh-runner;created-200"})
+	if err := host(f).DestroyGuest(context.Background(), old); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.Mutations(); len(got) != 0 {
+		t.Fatalf("want no mutation, got %v", got)
+	}
+}
+
+// A destroy finished or underway outside the service counts as done, not as a failure.
+func TestDestroyOfAGuestGoneMeanwhileSucceeds(t *testing.T) {
+	f := pvetest.New(pve.Guest{VMID: 9002, Type: "lxc", Status: "stopped", RawTags: "gh-runner"})
+	f.FailOn["pct destroy 9002"] = errors.New("exit status 2: Configuration file 'nodes/pve1/lxc/9002.conf' does not exist")
+	if err := host(f).Destroy(context.Background(), 9002); err != nil {
+		t.Fatal(err)
+	}
+
+	f = pvetest.New(pve.Guest{VMID: 9002, Type: "lxc", Status: "stopped", Lock: "destroyed"})
+	if err := host(f).Destroy(context.Background(), 9002); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.Mutations(); len(got) != 0 {
+		t.Fatalf("want no mutation, got %v", got)
 	}
 }

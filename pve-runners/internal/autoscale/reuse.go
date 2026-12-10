@@ -171,7 +171,7 @@ func (l *Listener) makeRoom(ctx context.Context, kept []pve.Guest, n int) {
 
 func (l *Listener) destroyKept(ctx context.Context, g pve.Guest, reason string) {
 	// Its runner already left GitHub when its job ended, so there is nothing to unregister.
-	if err := l.Host.Destroy(ctx, g.VMID); err != nil {
+	if err := l.Host.DestroyGuest(ctx, g); err != nil {
 		l.log().Warn("destroy kept runner", "listener", l.Name(), "vmid", g.VMID, "err", err)
 		return
 	}
