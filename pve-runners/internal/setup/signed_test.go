@@ -84,6 +84,10 @@ func TestSignedAPIPairsAndSigns(t *testing.T) {
 			t.Fatalf("login %q: %d", login, code)
 		}
 	}
+	if code, b := none.do(t, srv, "GET", "/", owner, nil); code != 200 || !strings.Contains(string(b), "gh-runner-manager") ||
+		strings.Contains(string(b), "Proxmox") {
+		t.Fatalf("owner page names the PC's manager: %d %s", code, b)
+	}
 	if code, b := none.do(t, srv, "GET", "/api/v1/status", owner, nil); code != 401 || !strings.Contains(string(b), `"unsigned"`) {
 		t.Fatalf("unsigned: %d %s", code, b)
 	}

@@ -9,10 +9,10 @@ const logo = `<svg width="26" height="26" viewBox="0 0 24 24" fill="none" aria-h
 
 // serviceTmpl is all a browser gets from the service: the settings moved to the app.
 var serviceTmpl = template.Must(template.New("service").Parse(page + `
-<div style="display:flex;align-items:center;gap:.6rem;margin:2rem 0 1.25rem">` + logo + `<h1 style="margin:0">pve-runners <span class="muted" style="font-weight:400">on {{.Host}}</span></h1></div>
+<div style="display:flex;align-items:center;gap:.6rem;margin:2rem 0 1.25rem">` + logo + `<h1 style="margin:0">{{if .PC}}gh-runner-manager{{else}}pve-runners{{end}} <span class="muted" style="font-weight:400">on {{.Host}}</span></h1></div>
 {{if .Error}}<p class="err">{{.Error}}</p>{{end}}
-<div class="card"><p style="margin:0">Status, settings and actions are in the Dell Server Tools app: open this Proxmox server there
-and tap <b>GitHub runners (pve-runners)</b>. Adding an org or account starts in the app too.</p></div></body></html>`))
+<div class="card"><p style="margin:0">Status, settings and actions are in the Dell Server Tools app: {{if .PC}}open this PC's GitHub runner manager there.{{else}}open this Proxmox server there
+and tap <b>GitHub runners (pve-runners)</b>.{{end}} Adding an org or account starts in the app too.</p></div></body></html>`))
 
 // savedTmpl ends adding an org or account, which happens in the browser.
 var savedTmpl = template.Must(template.New("saved").Parse(page + `
