@@ -83,7 +83,7 @@ class LogsViewModel(app: Application) : AndroidViewModel(app) {
         val s = LokiSettings.normalized(url, user, tokenToUse)
         store.save(s)
         LogShipWorker.schedule(getApplication())
-        AppLog.info("logs", "Logs to Grafana Loki turned on")
+        AppLog.always("logs", "Logs to Grafana Loki turned on")
         _state.update { it.copy(formError = null) }
         reload()
         sendNow(alsoPcs = true)

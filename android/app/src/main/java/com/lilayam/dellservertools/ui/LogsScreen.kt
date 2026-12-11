@@ -108,6 +108,24 @@ fun LogsScreen(vms: AppViewModels) {
                     }
                 }
             }
+            if (state.pcs.isNotEmpty()) {
+                item(key = "pcs-label") { SectionLabel("Linux PCs [${state.pcs.size}]") }
+                items(state.pcs, key = { "pc/${it.profileId}" }) { pc ->
+                    Card(Modifier.fillMaxWidth().testTag("logs-pc-${pc.profileId}")) {
+                        Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(pc.name, style = BlueprintText.name)
+                                Text(pc.status, style = BlueprintText.meta, modifier = Modifier.testTag("logs-pc-status-${pc.profileId}"))
+                            }
+                            StatusBadge(
+                                when (pc.ok) { true -> "ON"; false -> "CHECK"; null -> "OFF" },
+                                when (pc.ok) { true -> Tone.OK; false -> Tone.WARN; null -> Tone.NEUTRAL },
+                            )
+                        }
+                    }
+                }
+            }
             item(key = "form-label") { SectionLabel("Loki") }
             item(key = "form") {
                 Card(Modifier.fillMaxWidth()) {
@@ -150,28 +168,10 @@ fun LogsScreen(vms: AppViewModels) {
                             }
                         }
                         Text(
-                            "Saving also sets up every Linux PC below. A GitHub runner manager has its own Logs section in " +
+                            "Saving also sets up every Linux PC above. A GitHub runner manager has its own Logs section in " +
                                 "its settings, with a button that copies these.",
                             style = BlueprintText.meta,
                         )
-                    }
-                }
-            }
-            if (state.pcs.isNotEmpty()) {
-                item(key = "pcs-label") { SectionLabel("Linux PCs [${state.pcs.size}]") }
-                items(state.pcs, key = { "pc/${it.profileId}" }) { pc ->
-                    Card(Modifier.fillMaxWidth().testTag("logs-pc-${pc.profileId}")) {
-                        Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                Text(pc.name, style = BlueprintText.name)
-                                Text(pc.status, style = BlueprintText.meta, modifier = Modifier.testTag("logs-pc-status-${pc.profileId}"))
-                            }
-                            StatusBadge(
-                                when (pc.ok) { true -> "ON"; false -> "CHECK"; null -> "OFF" },
-                                when (pc.ok) { true -> Tone.OK; false -> Tone.WARN; null -> Tone.NEUTRAL },
-                            )
-                        }
                     }
                 }
             }

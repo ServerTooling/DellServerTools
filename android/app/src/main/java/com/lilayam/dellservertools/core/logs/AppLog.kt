@@ -71,11 +71,14 @@ object AppLog {
 
     fun info(source: String, message: String) = record(LogLevel.INFO, source, message, null)
 
+    /** A line written even if the same one was just written: saving Loki settings must always test them. */
+    fun always(source: String, message: String) = record(LogLevel.INFO, source, message, null, repeatOk = true)
+
     /** An error a screen is about to show: [shown] is the sentence on screen, [e] what caused it. */
     fun shown(source: String, shown: String, e: Throwable) =
         record(LogLevel.ERROR, source, if (shown == e.message) "" else shown, e)
 
-    fun record(level: LogLevel, source: String, message: String, e: Throwable?, stack: Boolean = false) {
+    fun record(level: LogLevel, source: String, message: String, e: Throwable?, stack: Boolean = false, repeatOk: Boolean = false) {
         val s = spool ?: return
         val text = LogScrub.scrub(compose(message, e, stack)).take(MAX_LINE)
         val now = nowMillis()
@@ -83,7 +86,7 @@ object AppLog {
         val key = "$level|$source|$text"
         synchronized(lastSeen) {
             val last = lastSeen[key]
-            if (last != null && now - last < REPEAT_WINDOW_MS) return
+            if (!repeatOk && last != null && now - last < REPEAT_WINDOW_MS) return
             lastSeen[key] = now
             if (lastSeen.size > 500) lastSeen.entries.removeIf { now - it.value >= REPEAT_WINDOW_MS }
         }
