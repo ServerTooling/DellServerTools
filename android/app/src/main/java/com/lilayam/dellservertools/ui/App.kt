@@ -120,6 +120,7 @@ fun DellServerToolsApp(vms: AppViewModels, onExit: () -> Unit) {
                     is Screen.ClaudeHost -> WithProfile(vms, screen.profileId) { ClaudeHostScreen(it, vms) }
                     is Screen.Memory -> WithProfile(vms, screen.profileId) { MemoryScreen(it, vms, screen.open) }
                     Screen.Reminders -> RemindersScreen(vms)
+                    Screen.Logs -> LogsScreen(vms)
                     is Screen.Search -> WithProfile(vms, screen.profileId) { SearchScreen(it, vms) }
                     is Screen.Builds -> WithProfile(vms, screen.profileId) { BuildsScreen(it, screen.runId, vms) }
                     is Screen.MemoryShare -> MemoryShareScreen(screen, vms)

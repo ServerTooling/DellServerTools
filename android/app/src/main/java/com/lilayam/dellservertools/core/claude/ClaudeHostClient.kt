@@ -120,6 +120,9 @@ data class ClaudeHostInfo(
 
     /** `GET search`: literal text search over conversations and memory notes (feature `search`). */
     val hasSearch: Boolean get() = "search" in features
+
+    /** The agent can send its own log to Grafana Loki (`GET`/`POST /api/v1/logs`). */
+    val hasLogs: Boolean get() = "logs" in features
 }
 
 data class ClaudeFolders(val folders: List<ClaudeFolder>, val defaults: ClaudeDefaults, val user: String?)
@@ -185,6 +188,15 @@ class ClaudeHostClient(
     /** Applies [change] on the PC (under its lock, so another device's change is never lost) and returns the result. */
     fun changeFolderPrefs(change: FolderPrefsChange): FolderPrefs =
         FolderPrefsJson.prefs(JSONObject(request("POST", "/api/v1/folder_prefs", FolderPrefsJson.change(change))))
+
+    /** Whether and how the agent sends its log to Loki. Only when the agent's features hold `logs`. */
+    fun logs(): AgentLogs = AgentLogsJson.parse(JSONObject(request("GET", "/api/v1/logs")))
+
+    /** Sets up (or, with null, turns off) the agent's log shipping; the agent sends at once and answers how it went. */
+    fun setLogs(s: com.lilayam.dellservertools.core.logs.LokiSettings?): AgentLogs {
+        val body = if (s == null) JSONObject().put("clear", true) else JSONObject().put("url", s.url).put("user", s.user).put("token", s.token)
+        return AgentLogsJson.parse(JSONObject(request("POST", "/api/v1/logs", body)))
+    }
 
     fun checkUpdate(): ClaudeUpdateCheck = ClaudeHostJson.updateCheck(JSONObject(request("GET", "/api/v1/update")))
 
@@ -560,4 +572,27 @@ object ClaudeHostJson {
     )
 
     fun updateResult(o: JSONObject) = ClaudeUpdateResult(o.optString("from"), o.optString("to"), o.optBoolean("updated"), o.optString("output"))
+}
+
+/** The agent's log shipping (linux-agent/API.md "Logs"); the token never comes back. */
+data class AgentLogs(
+    val configured: Boolean,
+    val url: String,
+    val user: String,
+    val tokenSet: Boolean,
+    val lastPushEpochSeconds: Long?,
+    val lastError: String?,
+    val shipped: Long,
+)
+
+object AgentLogsJson {
+    fun parse(o: JSONObject) = AgentLogs(
+        configured = o.optBoolean("configured"),
+        url = o.optString("url"),
+        user = o.optString("user"),
+        tokenSet = o.optBoolean("tokenSet"),
+        lastPushEpochSeconds = if (o.isNull("lastPush")) null else o.optLong("lastPush").takeIf { it > 0 },
+        lastError = if (o.isNull("lastError")) null else o.optString("lastError").ifBlank { null },
+        shipped = o.optLong("shipped"),
+    )
 }

@@ -164,6 +164,7 @@ themselves and log `compact` events (see the chat events). `session_state`: `GET
 sessions need you); a client polls it only when the feature is listed.
 `runs`: specs and builds (see "Specs and runs"); without it a client hides them.
 `folder_prefs`: which folders are shown and pinned (see "`GET /api/v1/folder_prefs`"); without it a client shows all.
+`logs`: the agent can send its log to Grafana Loki (see "`GET /api/v1/logs`"); without it a client offers no log settings.
 `capabilities`: what the PC adds to audio/video attachments (`ffmpeg`: frames and 16 kHz audio; `whisper`:
 a transcript, when `whisper-cli`/`whisper-cpp` and `WHISPER_MODEL` exist).
 
@@ -320,6 +321,28 @@ Response **200**: the same object as `GET`. Errors: `400 bad_request` (not lists
 A folder made with `POST create` starts shown; every other new folder starts hidden (not in `shown`) once the view
 is configured. The file is `folder-prefs.json` in the agent's config folder, written atomically, mode 0600.
 A client without the `folder_prefs` feature shows every folder and offers no Hide, Show or pin.
+
+### `GET /api/v1/logs`, `POST /api/v1/logs` (additive; feature `logs`)
+
+The agent's own log (the journal of its user units `claude-rc-web` and `claude-rc-autostart`) sent to Grafana Loki's
+push API, as streams labelled `{service="claude-rc", host="<short hostname>", unit="claude-rc-web"|"claude-rc-autostart"}`.
+Off until a client sets it up. Lines are scrubbed first: logins and email addresses become `<login>`, `token=`,
+`password:`, `Bearer …` and similar values `<redacted>`, and long hex strings (secrets, signatures) `<hex>`. The
+agent checks every 60 s, sends up to 1000 lines a round, and keeps its journal position (in its cache folder) until
+Loki takes the lines, so an outage delays lines rather than losing them; a refused push (4xx other than 429) is
+skipped so it can't stall shipping. With no saved position it starts 30 minutes back.
+
+`GET` answers `{"configured": true, "url": "https://logs-prod-000.grafana.net", "user": "123456", "tokenSet": true,
+"lastPush": 1765400000, "lastError": null, "shipped": 120}`. The token is never returned. `lastPush` (epoch seconds,
+or `null`) and `shipped` (lines since the agent started) count accepted pushes; `lastError` is a fixed sentence such
+as `"Loki refused the user or token (401)"`, or `null`.
+
+`POST` takes `{"url": "https://logs-prod-000.grafana.net", "user": "123456", "token": "glc_…"}` (`user` empty sends
+the token as a bearer token; a blank or missing `token` keeps the saved one) or `{"clear": true}` to turn it off.
+`url` must be `https://` (plain `http://` only to the PC itself), without credentials, query or fragment. Saving
+sends right away, and the response (**200**, the same object as `GET`) already says whether Loki took the lines.
+Errors: `400 bad_url`, `400 bad_user`, `400 bad_token` (also when no token was ever given). Kept in `loki.json` in
+the agent's config folder, mode 0600.
 
 ### `GET /api/v1/update`
 

@@ -1,5 +1,6 @@
 package com.lilayam.dellservertools.ui
 
+import com.lilayam.dellservertools.core.logs.AppLog
 import android.app.Application
 import android.content.pm.ApplicationInfo
 import androidx.annotation.VisibleForTesting
@@ -58,7 +59,10 @@ class UpdateViewModel(application: Application) : AndroidViewModel(application) 
                         )
                     },
                     // A failed automatic check (offline, rate limited) isn't worth interrupting anyone for.
-                    onFailure = { e -> s.copy(checking = false, message = if (manual) "Update check failed: ${e.message}" else null) },
+                    onFailure = { e ->
+                        AppLog.warn("update", "Update check failed", e)
+                        s.copy(checking = false, message = if (manual) "Update check failed: ${e.message}" else null)
+                    },
                 )
             }
         }
@@ -82,7 +86,10 @@ class UpdateViewModel(application: Application) : AndroidViewModel(application) 
                 }
             }
             _state.update { it.copy(progress = null) }
-            result.onFailure { e -> _state.update { it.copy(message = "Update failed: ${e.message}") } }
+            result.onFailure { e ->
+                AppLog.error("update", "Update failed", e)
+                _state.update { it.copy(message = "Update failed: ${e.message}") }
+            }
         }
     }
 

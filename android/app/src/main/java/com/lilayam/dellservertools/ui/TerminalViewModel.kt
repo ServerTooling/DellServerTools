@@ -1,5 +1,6 @@
 package com.lilayam.dellservertools.ui
 
+import com.lilayam.dellservertools.core.logs.AppLog
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -278,7 +279,10 @@ class TerminalViewModel(application: Application) : AndroidViewModel(application
         _state.update { it.copy(lines = lines) }
     }
 
-    private fun describeError(e: Throwable, profile: ServerProfile): String {
+    private fun describeError(e: Throwable, profile: ServerProfile): String =
+        describeErrorText(e, profile).also { AppLog.shown("ssh", it, e) }
+
+    private fun describeErrorText(e: Throwable, profile: ServerProfile): String {
         val causes = generateSequence(e) { it.cause }.toList()
         val what = if (profile.type == ServerType.IDRAC6) "the iDRAC" else "the Proxmox host"
         return when {

@@ -1,5 +1,6 @@
 package com.lilayam.dellservertools.alerts
 
+import com.lilayam.dellservertools.core.logs.AppLog
 import android.app.Application
 import android.content.Context
 import androidx.work.Constraints
@@ -28,16 +29,20 @@ class NeedsYouWorker(context: Context, params: WorkerParameters) : CoroutineWork
         val app = applicationContext as Application
         val secrets = SecretStore(app)
         val notifier = NeedsYouNotifier(app)
+        var asked = 0
+        var failed = 0
         ProfileStore(app).load()
             .filter { it.type == ServerType.LINUX_CLAUDE && it.deviceName.isNotBlank() }
             .forEach { p ->
                 val secret = secrets.load(p.id, SecretKind.CLAUDE_DEVICE) ?: return@forEach
                 // One PC off or unreachable must not keep the others from being asked; the next run tries again.
+                asked++
                 runCatching {
                     NeedsYouNotifier.poll(ClaudeHostClient(p.host, p.port, p.deviceName, secret,
                         appVersion = BuildConfig.VERSION_NAME), p, notifier)
-                }
+                }.onFailure { failed++; AppLog.warn("needs-you", "Couldn't ask ${p.displayName}", it) }
             }
+        if (asked > 0) AppLog.info("needs-you", "Background check: $asked asked, $failed unreachable")
         Result.success()
     }
 

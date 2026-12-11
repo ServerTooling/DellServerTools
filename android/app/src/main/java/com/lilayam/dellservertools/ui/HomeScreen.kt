@@ -29,6 +29,7 @@ import androidx.compose.material.icons.filled.DesktopWindows
 import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Terminal
+import androidx.compose.material.icons.automirrored.filled.Article
 import androidx.compose.material.icons.automirrored.filled.HelpOutline
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
@@ -100,6 +101,9 @@ fun HomeScreen(profiles: List<ServerProfile>, vm: ServersViewModel, update: Upda
         ScreenHeader(title = "Dell Server Tools", eyebrow = "Homelab") {
             IconButton(onClick = { vm.navigate(Screen.Reminders) }, modifier = Modifier.testTag("open-reminders")) {
                 Icon(Icons.Filled.Notifications, "Reminders")
+            }
+            IconButton(onClick = { vm.navigate(Screen.Logs) }, modifier = Modifier.testTag("open-logs")) {
+                Icon(Icons.AutoMirrored.Filled.Article, "Logs")
             }
             IconButton(onClick = { showHelp = true }) { Icon(Icons.AutoMirrored.Filled.HelpOutline, "Help") }
         }

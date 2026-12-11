@@ -1,5 +1,6 @@
 package com.lilayam.dellservertools.ui
 
+import com.lilayam.dellservertools.core.logs.AppLog
 import android.app.Application
 import android.graphics.BitmapFactory
 import androidx.compose.ui.graphics.ImageBitmap
@@ -131,7 +132,10 @@ class IdracScreenViewModel(application: Application) : AndroidViewModel(applicat
         viewModelScope.launch(Dispatchers.IO) { lock.withLock { c.logout() } }
     }
 
-    private fun describe(e: Throwable): String {
+    /** The sentence the screen shows; what caused it also goes to the app's log. */
+    private fun describe(e: Throwable): String = describeText(e).also { AppLog.shown("idrac", it, e) }
+
+    private fun describeText(e: Throwable): String {
         val causes = generateSequence(e) { it.cause }.toList()
         return when {
             causes.any { it is UnknownHostException } -> "Unknown host. Check the iDRAC address."

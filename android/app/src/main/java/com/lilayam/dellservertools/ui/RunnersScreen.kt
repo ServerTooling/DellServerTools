@@ -426,8 +426,26 @@ private fun GroupCard(g: SettingsGroup, state: RunnersUiState, vm: RunnersViewMo
         if (expanded) {
             Column(Modifier.padding(start = 12.dp, end = 12.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 g.fields.forEach { f -> SettingField(f, state.edits, vm) }
+                if (g.fields.any { it.name == "loki_token" }) UseAppLoki(vm)
             }
         }
+    }
+}
+
+/** Fills the Loki fields from the app's Logs settings, so Grafana is typed in once; saving still needs Save. */
+@Composable
+private fun UseAppLoki(vm: RunnersViewModel) {
+    val app = androidx.compose.ui.platform.LocalContext.current.applicationContext as android.app.Application
+    val loki = androidx.compose.runtime.remember { LokiStore(app).load() }
+    if (loki.configured) {
+        OutlinedButton(onClick = {
+            vm.edit("logs.url", loki.url)
+            vm.edit("logs.user", loki.user)
+            vm.edit("loki_token", loki.token)
+        }, modifier = Modifier.testTag("use-app-loki")) { Text("Use the app's Logs settings") }
+    } else {
+        Text("Set up Logs on the app's Home screen to fill these in with one tap.",
+            style = MaterialTheme.typography.bodySmall, modifier = Modifier.testTag("use-app-loki-hint"))
     }
 }
 

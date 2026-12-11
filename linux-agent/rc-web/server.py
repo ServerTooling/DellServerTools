@@ -42,6 +42,7 @@ import chat_runner  # noqa: E402
 import claude_env  # noqa: E402
 import devices  # noqa: E402
 import folder_prefs  # noqa: E402
+import logship  # noqa: E402
 import memory  # noqa: E402
 import runs  # noqa: E402
 import search  # noqa: E402
@@ -234,7 +235,7 @@ def agent_info(user=None):
             "hostname": socket.gethostname(), "defaults": claude_defaults(), "user": user,
             "features": ["chat", "permission_mode", "sessions", "move_to_remote_control", "rename_session",
                          "reactions", "auto_compact", "memory", "session_state", "assistant", "quick_question", "runs",
-                         "search", "folder_prefs"],
+                         "search", "folder_prefs", "logs"],
             "capabilities": chat_runner.capabilities(),
             # An API key in the agent's environment: Claude children never see it (claude_env.py), but the app warns.
             "apiKeyPresent": claude_env.api_key_present()}
@@ -242,6 +243,7 @@ def agent_info(user=None):
 
 DISK_SIZES = stats.DiskSizes()
 USAGE = usage.UsageScanner()
+LOGS = logship.Shipper()
 
 
 def host_stats():
@@ -880,6 +882,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(200, USAGE.snapshot())
         if url.path == "/api/v1/folder_prefs":
             return self._json(200, folder_prefs.get(folders()))
+        if url.path == "/api/v1/logs":
+            return self._json(200, LOGS.view())
         return self._json(404, {"error": "not found", "code": "not_found"})
 
     def do_POST(self):
@@ -920,6 +924,13 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(e.status, {"error": str(e), "code": e.code})
             except OSError:  # the preferences folder can't be written: say so rather than dropping the connection
                 return self._json(500, {"error": "preferences could not be saved", "code": "internal"})
+        if self.path == "/api/v1/logs":
+            try:
+                return self._json(200, LOGS.configure(req))
+            except logship.LogsError as e:
+                return self._json(e.status, {"error": str(e), "code": e.code})
+            except OSError:
+                return self._json(500, {"error": "settings could not be saved", "code": "internal"})
         try:
             if self.path == "/api/v1/mode":
                 return self._json(*set_mode(req))
@@ -1086,6 +1097,7 @@ def main():
         print(f"claude-rc agent: Home assistant: {problem}", file=sys.stderr, flush=True)
     # Chats left on the previous version's code by an update move to this code now, or once Claude is done.
     threading.Thread(target=chat.refresh_all, args=(ENV,), daemon=True).start()
+    threading.Thread(target=LOGS.run, daemon=True).start()  # does nothing until the app sets up Loki
     try:
         RUNS.recover()  # before any request, so it can't meet a build being started
     except Exception as e:  # a broken run history must not keep the agent down

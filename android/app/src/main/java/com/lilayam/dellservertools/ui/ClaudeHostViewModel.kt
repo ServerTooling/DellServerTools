@@ -1,5 +1,6 @@
 package com.lilayam.dellservertools.ui
 
+import com.lilayam.dellservertools.core.logs.AppLog
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.lilayam.dellservertools.core.claude.ClaudeActionResult
@@ -323,7 +324,10 @@ class ClaudeHostViewModel : ViewModel() {
     private fun List<ClaudeFolder>.withStatus(f: ClaudeFolder): List<ClaudeFolder> =
         if (any { it.name == f.name }) map { if (it.name == f.name) f else it } else this + f
 
-    private fun describe(e: Throwable): String {
+    /** The sentence the screen shows; what caused it also goes to the app's log. */
+    private fun describe(e: Throwable): String = describeText(e).also { AppLog.shown("claude", it, e) }
+
+    private fun describeText(e: Throwable): String {
         val causes = generateSequence(e) { it.cause }.toList()
         return when {
             e is ClaudeApiException -> when (e.code) {

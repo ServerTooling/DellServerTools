@@ -1,5 +1,6 @@
 package com.lilayam.dellservertools.alerts
 
+import com.lilayam.dellservertools.core.logs.AppLog
 import android.app.Application
 import android.content.Context
 import androidx.work.Constraints
@@ -35,12 +36,15 @@ class RunnerFailureWorker(context: Context, params: WorkerParameters) : Coroutin
         val secrets = SecretStore(app)
         val trust = TrustStore(app)
         val profiles = ProfileStore(app).load().filter { watched.watching(it.id) }
+        var asked = 0
+        var failed = 0
         // A GitHub runner manager signs with its paired secret; nothing else to store.
         profiles.filter { it.type == ServerType.RUNNER_MANAGER && it.deviceName.isNotBlank() }.forEach { p ->
             val secret = secrets.load(p.id, SecretKind.CLAUDE_DEVICE) ?: return@forEach
+            asked++
             runCatching {
                 RunnerFailureNotifier.check(RunnersClient.signed(p.host, p.port, p.deviceName, secret), p, notifier)
-            }
+            }.onFailure { failed++; AppLog.warn("runner-alerts", "Couldn't check ${p.displayName}", it) }
         }
         profiles
             .filter { it.type == ServerType.PROXMOX }
@@ -52,10 +56,12 @@ class RunnerFailureWorker(context: Context, params: WorkerParameters) : Coroutin
                         ?.let { ProxmoxCredentials.Password(p.proxmoxUser, it) }
                 } ?: return@forEach
                 val pin = trust.fingerprintFor(TrustStore.tlsId(p.host, p.port))
+                asked++
                 runCatching {
                     RunnerFailureNotifier.check(RunnersClient(ProxmoxClient(p.host, p.port, creds, pin), p.host, p.runnersPort), p, notifier)
-                }
+                }.onFailure { failed++; AppLog.warn("runner-alerts", "Couldn't check ${p.displayName}", it) }
             }
+        if (asked > 0) AppLog.info("runner-alerts", "Background check: $asked asked, $failed unreachable")
         Result.success()
     }
 

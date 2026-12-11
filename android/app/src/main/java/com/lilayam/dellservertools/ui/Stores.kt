@@ -123,3 +123,43 @@ class TrustStore(app: Application) : HostKeyStore {
         fun tlsId(host: String, port: Int) = "tls:$host:$port"
     }
 }
+
+/**
+ * Where the app's logs go (Grafana Loki). URL and user in app-private storage; the token encrypted in [SecretStore]
+ * like every other secret, under an id no server profile can have. Also what's last known about shipping.
+ */
+class LokiStore(private val app: Application) {
+    private val prefs = app.getSharedPreferences("loki", Context.MODE_PRIVATE)
+    private val secrets by lazy { SecretStore(app) }
+
+    fun load(): com.lilayam.dellservertools.core.logs.LokiSettings =
+        com.lilayam.dellservertools.core.logs.LokiSettings(
+            prefs.getString(KEY_URL, "").orEmpty(), prefs.getString(KEY_USER, "").orEmpty(),
+            secrets.load(SECRET_ID, SecretKind.API_TOKEN).orEmpty(),
+        )
+
+    fun save(s: com.lilayam.dellservertools.core.logs.LokiSettings?) {
+        prefs.edit().putString(KEY_URL, s?.url.orEmpty()).putString(KEY_USER, s?.user.orEmpty())
+            .remove(KEY_LAST_OK).remove(KEY_LAST_ERROR).apply()
+        secrets.save(SECRET_ID, SecretKind.API_TOKEN, s?.token)
+    }
+
+    /** Epoch millis of the last accepted push, or 0. */
+    val lastOk: Long get() = prefs.getLong(KEY_LAST_OK, 0)
+    val lastError: String? get() = prefs.getString(KEY_LAST_ERROR, null)
+
+    fun noteResult(r: com.lilayam.dellservertools.core.logs.ShipResult, nowMillis: Long) {
+        val e = prefs.edit()
+        if (r.error != null) e.putString(KEY_LAST_ERROR, r.error) else e.remove(KEY_LAST_ERROR)
+        if (r.sent > 0 || r.error == null) e.putLong(KEY_LAST_OK, nowMillis)
+        e.apply()
+    }
+
+    private companion object {
+        const val SECRET_ID = "app-loki"
+        const val KEY_URL = "url"
+        const val KEY_USER = "user"
+        const val KEY_LAST_OK = "last_ok"
+        const val KEY_LAST_ERROR = "last_error"
+    }
+}

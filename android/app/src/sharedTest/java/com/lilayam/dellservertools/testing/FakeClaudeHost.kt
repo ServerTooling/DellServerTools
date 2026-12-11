@@ -170,6 +170,21 @@ class FakeClaudeHost : Closeable {
     @Volatile
     var prefsFailure: Int? = null
 
+    /** An agent with `logs` (it sends its own log to Grafana Loki), as linux-agent/API.md says. */
+    @Volatile
+    var hasLogs = false
+
+    /** What the PC holds for Loki (url, user, token); null = off. The token is never sent back. */
+    @Volatile
+    var logsConfig: Triple<String, String, String>? = null
+
+    /** What the agent says its last push did; null = fine. */
+    @Volatile
+    var logsError: String? = null
+
+    /** Every `POST logs` body, to assert what the app sent. */
+    val logsPosts = CopyOnWriteArrayList<JSONObject>()
+
     /** Makes a folder exist on the PC, as if cloned there by hand: it starts hidden (not shown) like the real agent's. */
     fun addFolder(name: String, lastUsed: Long? = null, health: String = "down") {
         folders[name] = Folder(health, false, if (health == "ok") "Remote Control active: https://claude.ai/code/session_$name" else "", lastUsed = lastUsed)
@@ -287,6 +302,17 @@ class FakeClaudeHost : Closeable {
                 .put("user", "Me").put("defaults", defaults()))
             path == "/api/v1/folder_prefs" && hasFolderPrefs -> prefsFailure?.let { error(it, "failed", "failed") }
                 ?: if (r.method == "GET") json(200, prefsJson()) else prefsChange(req)
+            path == "/api/v1/logs" && hasLogs -> {
+                if (r.method == "POST") {
+                    logsPosts.add(req)
+                    logsConfig = if (req.optBoolean("clear")) null else Triple(req.getString("url"), req.optString("user"),
+                        req.optString("token").ifBlank { logsConfig?.third.orEmpty() })
+                }
+                val c = logsConfig
+                json(200, JSONObject().put("configured", c != null).put("url", c?.first.orEmpty()).put("user", c?.second.orEmpty())
+                    .put("tokenSet", c != null).put("lastPush", if (c != null && logsError == null) 1765400000L else JSONObject.NULL)
+                    .put("lastError", if (c != null) logsError ?: JSONObject.NULL else JSONObject.NULL).put("shipped", if (c != null) 12 else 0))
+            }
             path == "/api/v1/action" && r.method == "POST" -> action(req)
             path == "/api/v1/create" && r.method == "POST" -> create(req)
             path == "/api/v1/update" && r.method == "GET" ->
@@ -575,6 +601,10 @@ class FakeClaudeHost : Closeable {
             if (hasFolderPrefs) {
                 val features = optJSONArray("features") ?: JSONArray().also { put("features", it) }
                 features.put("folder_prefs")
+            }
+            if (hasLogs) {
+                val features = optJSONArray("features") ?: JSONArray().also { put("features", it) }
+                features.put("logs")
             }
         }
 
