@@ -1,0 +1,91 @@
+name: Android tests and APK
+description: >
+  The Android build shared by android.yml (pull requests, merge queue, main) and android-branch.yml (branch
+  pre-builds): unit, integration and Robolectric E2E tests, the debug APK, and, when they pass, a record of the exact
+  tree tested so a later run of identical code can skip (see .github/scripts/tested_tree.py). Expects the repository
+  checked out at the commit to test.
+
+inputs:
+  record:
+    description: Upload the android-tested-<tree> record when everything passes ("false" for fork pull requests).
+    default: "true"
+
+runs:
+  using: composite
+  steps:
+    # The skip logic itself gates the required check.
+    - name: Skip logic tests
+      shell: bash
+      run: python3 -m unittest discover -s .github/scripts -p 'test_*.py'
+
+    - uses: actions/setup-java@v4
+      with:
+        distribution: temurin
+        java-version: "17"
+        cache: gradle
+
+    - uses: android-actions/setup-android@v3
+      with:
+        # The action's default package set includes the obsolete "tools"
+        # package, which Google removed from the SDK repository; requesting
+        # it makes sdkmanager exit 1. Install only platform-tools; Gradle
+        # (AGP) downloads the platform and build-tools it needs.
+        packages: platform-tools
+
+    # Robolectric fetches its android-all jars from Maven Central at test time, outside Gradle's cache; with
+    # several builds at once Central answers 429 and every Robolectric test class fails to start.
+    - uses: actions/cache@v4
+      with:
+        path: ~/.m2/repository/org/robolectric
+        key: robolectric-${{ hashFiles('android/app/build.gradle.kts') }}
+        restore-keys: robolectric-
+
+    # A synthetic voice and an offline recognizer, so speak mode's audio test (FakeVoiceAudioTest) runs too.
+    - name: Fake voice
+      shell: bash
+      working-directory: android
+      run: echo "FAKE_VOICE_MODEL=$(./tools/fake-voice/setup.sh "$RUNNER_TEMP/fake-voice" | tail -1)" >> "$GITHUB_ENV"
+
+    # Unit tests plus JVM integration tests (fake Proxmox HTTPS API, fake iDRAC6 SSH server, the real
+    # linux-agent with its scripted Claude, real synthesized speech).
+    - name: Unit and integration tests
+      shell: bash
+      working-directory: android
+      run: ./gradlew --no-daemon testDebugUnitTest
+
+    - name: Build debug APK
+      shell: bash
+      working-directory: android
+      run: ./gradlew --no-daemon assembleDebug
+
+    - uses: actions/upload-artifact@v4
+      with:
+        name: DellServerTools-debug-apk
+        path: android/app/build/outputs/apk/debug/app-debug.apk
+        retention-days: 14
+
+    - uses: actions/upload-artifact@v4
+      if: failure()
+      with:
+        name: unit-test-reports
+        path: android/app/build/reports/tests/
+        retention-days: 7
+
+    # Only reached when every step above passed. The tree, not the commit: a merge commit of an up-to-date branch,
+    # a merge queue commit and a fast-forwarded main all have the branch's tree when nothing else changed.
+    - name: Record the tested tree
+      if: inputs.record == 'true'
+      shell: bash
+      run: |
+        tree=$(git rev-parse 'HEAD^{tree}')
+        mkdir -p "$RUNNER_TEMP/tested-tree"
+        printf 'tree %s\ncommit %s\nevent %s\nrun %s\n' "$tree" "$(git rev-parse HEAD)" "$GITHUB_EVENT_NAME" \
+          "$GITHUB_RUN_ID" > "$RUNNER_TEMP/tested-tree/tested.txt"
+        echo "TESTED_TREE=$tree" >> "$GITHUB_ENV"
+
+    - uses: actions/upload-artifact@v4
+      if: inputs.record == 'true'
+      with:
+        name: android-tested-${{ env.TESTED_TREE }}
+        path: ${{ runner.temp }}/tested-tree/tested.txt
+        retention-days: 30

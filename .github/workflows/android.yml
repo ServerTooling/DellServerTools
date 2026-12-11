@@ -1,8 +1,8 @@
 name: Android
 
 on:
-  # Branches get CI through their pull request; a second push run for the same commit reported the same
-  # check name, and a red one blocked the merge after the PR run was green.
+  # Branch pushes are built by android-branch.yml under different check names: a push run here for the same
+  # commit as a PR run reported the same check name, and a red one blocked the merge after the PR run was green.
   push:
     branches: [main]
     paths:
@@ -10,6 +10,8 @@ on:
       # The app's contract tests run the real agent.
       - "linux-agent/**"
       - ".github/workflows/android.yml"
+      - ".github/actions/android-build/**"
+      - ".github/scripts/tested_tree.py"
   # No path filter on pull requests: "Unit + integration tests, APK" is a required check, and a workflow that
   # never starts never reports it, which blocks every PR that doesn't touch the app. The changes job decides
   # instead, and a skipped job counts as passed.
@@ -22,6 +24,11 @@ concurrency:
   group: android-${{ github.ref }}
   cancel-in-progress: true
 
+# Reading other runs' tested-tree records is all the token needs; there are no secrets here.
+permissions:
+  contents: read
+  actions: read
+
 jobs:
   changes:
     name: Android changes
@@ -30,82 +37,45 @@ jobs:
       android: ${{ steps.diff.outputs.android }}
     steps:
       - uses: actions/checkout@v4
-        if: github.event_name == 'pull_request'
         with:
-          fetch-depth: 0
+          # The whole history only where the diff needs it.
+          fetch-depth: ${{ github.event_name == 'pull_request' && '0' || '1' }}
+      # Skip when the PR doesn't touch the app, or when this exact tree already passed in a trusted run (a branch
+      # pre-build, the PR run, the merge queue): for pull_request the checkout is the merge commit, for
+      # merge_group the queue's commit, so an up-to-date branch that passed lets both go through without a
+      # rebuild. A manual run always builds.
       - id: diff
         env:
           EVENT: ${{ github.event_name }}
           BASE: ${{ github.event.pull_request.base.sha }}
           HEAD: ${{ github.event.pull_request.head.sha }}
+          GITHUB_TOKEN: ${{ github.token }}
         run: |
-          if [ "$EVENT" != pull_request ]; then
-            echo android=true >> "$GITHUB_OUTPUT"
-          elif git diff --name-only "$BASE...$HEAD" | grep -qE '^(android/|linux-agent/|\.github/workflows/android\.yml$)'; then
-            echo android=true >> "$GITHUB_OUTPUT"
-          else
+          tree=$(git rev-parse 'HEAD^{tree}')
+          if [ "$EVENT" = pull_request ] && ! python3 .github/scripts/tested_tree.py changed "$BASE" "$HEAD"; then
             echo android=false >> "$GITHUB_OUTPUT"
+          elif [ "$EVENT" != workflow_dispatch ] && run=$(python3 .github/scripts/tested_tree.py lookup "$tree"); then
+            echo "::notice::Tree $tree already passed in $run; skipping the build."
+            echo android=false >> "$GITHUB_OUTPUT"
+          else
+            echo android=true >> "$GITHUB_OUTPUT"
           fi
 
   test-and-build:
     name: Unit + integration tests, APK
     needs: changes
-    if: needs.changes.outputs.android == 'true'
+    # A skipped job counts as passed, and so does one skipped because the changes job failed: build then too.
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.android == 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    defaults:
-      run:
-        working-directory: android
-
     steps:
       - uses: actions/checkout@v4
-
-      - uses: actions/setup-java@v4
+      - uses: ./.github/actions/android-build
         with:
-          distribution: temurin
-          java-version: "17"
-          cache: gradle
-
-      - uses: android-actions/setup-android@v3
-        with:
-          # The action's default package set includes the obsolete "tools"
-          # package, which Google removed from the SDK repository; requesting
-          # it makes sdkmanager exit 1. Install only platform-tools; Gradle
-          # (AGP) downloads the platform and build-tools it needs.
-          packages: platform-tools
-
-      # Robolectric fetches its android-all jars from Maven Central at test time, outside Gradle's cache; with
-      # several builds at once Central answers 429 and every Robolectric test class fails to start.
-      - uses: actions/cache@v4
-        with:
-          path: ~/.m2/repository/org/robolectric
-          key: robolectric-${{ hashFiles('android/app/build.gradle.kts') }}
-          restore-keys: robolectric-
-
-      # A synthetic voice and an offline recognizer, so speak mode's audio test (FakeVoiceAudioTest) runs too.
-      - name: Fake voice
-        run: echo "FAKE_VOICE_MODEL=$(./tools/fake-voice/setup.sh "$RUNNER_TEMP/fake-voice" | tail -1)" >> "$GITHUB_ENV"
-
-      # Unit tests plus JVM integration tests (fake Proxmox HTTPS API, fake iDRAC6 SSH server, the real
-      # linux-agent with its scripted Claude, real synthesized speech).
-      - name: Unit and integration tests
-        run: ./gradlew --no-daemon testDebugUnitTest
-
-      - name: Build debug APK
-        run: ./gradlew --no-daemon assembleDebug
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: DellServerTools-debug-apk
-          path: android/app/build/outputs/apk/debug/app-debug.apk
-          retention-days: 14
-
-      - uses: actions/upload-artifact@v4
-        if: failure()
-        with:
-          name: unit-test-reports
-          path: android/app/build/reports/tests/
-          retention-days: 7
+          # A fork's record would be ignored anyway (see tested_tree.py); don't make one.
+          record: >-
+            ${{ github.event_name != 'pull_request'
+            || github.event.pull_request.head.repo.full_name == github.repository }}
 
   e2e:
     name: End-to-end UI tests (emulator)

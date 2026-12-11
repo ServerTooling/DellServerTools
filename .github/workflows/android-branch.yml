@@ -1,0 +1,65 @@
+name: Android branch pre-build
+
+# Builds a pushed branch before it has a pull request, so the PR (and the merge queue) can skip the build when the
+# code is unchanged: a passing run records its tree (see .github/scripts/tested_tree.py). Once the branch has an
+# open PR, android.yml's pull_request run covers it and this one stops building.
+#
+# This is a separate workflow on purpose, and none of its jobs is named like android.yml's: a push run reporting
+# the required check "Unit + integration tests, APK" on a PR's head commit used to block a merge after the PR run
+# was green (and a skipped one could count as passed). These check names are not required, so a red pre-build
+# never blocks a merge; the PR run decides.
+on:
+  push:
+    branches-ignore:
+      - main
+      # The merge queue's temporary branches are tested by android.yml's merge_group run.
+      - "gh-readonly-queue/**"
+
+concurrency:
+  group: android-branch-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  actions: read
+  pull-requests: read
+
+jobs:
+  gate:
+    name: Branch pre-build check
+    runs-on: ubuntu-latest
+    outputs:
+      build: ${{ steps.decide.outputs.build }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: decide
+        env:
+          BRANCH: ${{ github.ref_name }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          tree=$(git rev-parse 'HEAD^{tree}')
+          prs=$(python3 .github/scripts/tested_tree.py open-prs "$BRANCH" || echo 0)
+          if [ "$prs" != 0 ]; then
+            echo "::notice::$BRANCH has an open pull request; its run builds this commit."
+            echo build=false >> "$GITHUB_OUTPUT"
+          elif ! python3 .github/scripts/tested_tree.py changed origin/main HEAD; then
+            echo "::notice::No app changes against main; nothing to pre-build."
+            echo build=false >> "$GITHUB_OUTPUT"
+          elif run=$(python3 .github/scripts/tested_tree.py lookup "$tree"); then
+            echo "::notice::Tree $tree already passed in $run."
+            echo build=false >> "$GITHUB_OUTPUT"
+          else
+            echo build=true >> "$GITHUB_OUTPUT"
+          fi
+
+  pre-build:
+    name: Branch pre-build (tests, APK)
+    needs: gate
+    if: ${{ !cancelled() && (needs.gate.result != 'success' || needs.gate.outputs.build == 'true') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/android-build
