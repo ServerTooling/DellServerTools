@@ -1,6 +1,7 @@
 package com.lilayam.dellservertools.e2e
 
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertTextContains
@@ -183,6 +184,27 @@ class ClaudeHostE2ETest : E2ETest() {
         waitForText("Agent 1.1.0 is up to date.")
         compose.onNodeWithTag("claude-update-status").assertTextEquals("Agent 1.1.0 is up to date.")
         assertTrue(agent.refused.isEmpty())
+    }
+
+    @Test
+    fun trustQuestionAfterStartIsBroughtIntoView() {
+        addAndPair()
+        agent.asksTrustOnStart += "myproject"
+        compose.onNodeWithText("Workstation").performClick()
+        openDeckFolder("myproject")
+
+        // Start sits in the Details card, below the top of the page; the trust question shows up after it.
+        tapInDeck("start-myproject")
+        waitUntil { "myproject start" in agent.actions }
+        waitForTag("key-y-myproject")
+        // The answer card was put above what was on screen: the page scrolls up to it rather than leaving it out of sight.
+        waitUntil { runCatching { compose.onNodeWithTag("key-y-myproject").assertIsDisplayed() }.isSuccess }
+        compose.onNodeWithTag("health-myproject").assertIsDisplayed()
+
+        // The same keys sit under the terminal feed, where the question is read.
+        tapInDeck("feed-key-y-myproject")
+        waitUntil { "myproject key y" in agent.actions }
+        waitUntil { compose.onAllNodes(hasTestTag("feed-key-y-myproject")).fetchSemanticsNodes().isEmpty() }
     }
 
     @Test

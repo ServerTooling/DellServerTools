@@ -170,6 +170,9 @@ class FakeClaudeHost : Closeable {
     @Volatile
     var prefsFailure: Int? = null
 
+    /** Folders whose next `start` stops at Claude's one-time folder trust question, as a first Remote Control does. */
+    val asksTrustOnStart: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+
     /** Makes a folder exist on the PC, as if cloned there by hand: it starts hidden (not shown) like the real agent's. */
     fun addFolder(name: String, lastUsed: Long? = null, health: String = "down") {
         folders[name] = Folder(health, false, if (health == "ok") "Remote Control active: https://claude.ai/code/session_$name" else "", lastUsed = lastUsed)
@@ -604,7 +607,13 @@ class FakeClaudeHost : Closeable {
         val action = req.optString("action")
         var output = "claude-rc: did $action"
         when (action) {
-            "start", "restart" -> {
+            "start", "restart" -> if (asksTrustOnStart.remove(name)) {
+                f.health = "waiting"
+                f.trusted = false
+                f.screen = "Remote Control starts Claude Code sessions in this folder.\nQuick safety check: is this a project you " +
+                    "created or one you trust?\nTrust /home/me/repos/$name? [y/N]"
+                output = "claude-rc: started Remote Control in the background.\nclaude-rc: it's waiting for a one-time answer."
+            } else {
                 f.health = "ok"
                 f.screen = "Remote Control active: https://claude.ai/code/session_$name"
             }
@@ -622,6 +631,7 @@ class FakeClaudeHost : Closeable {
                 val key = req.optString("key")
                 if (key !in setOf("y", "n", "1", "2", "enter")) return error(400, "key_not_allowed", "key not allowed")
                 output = "sent $key"
+                if (key == "y") f.trusted = true
                 f.health = "ok"
                 f.screen = "Remote Control active"
             }
