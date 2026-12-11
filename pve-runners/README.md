@@ -280,6 +280,17 @@ healthy within 90 seconds it is rolled back and skipped. `update.channel: stable
 components (the Android app's `build-<n>`/`v*`, `linux-agent-v*`) publish releases of their own. When
 GitHub's API rate limit runs out, the tag list comes from git (`<repo>.git/info/refs`) instead.
 
+An update or restart never stops a job. Runners are separate guests (Proxmox containers, or containers
+of the runner user's own Docker on a PC), so the service can stop without them; it destroys nothing on
+the way out and logs `stopped listening; runners keep running`. On start it reads every runner from
+its tags and asks each one how far it got: busy ones are left to finish (GitHub refuses to unregister
+a runner with a job, a second guard), and it logs `runners found at start, left running` with the
+counts. Jobs queued while the service was down are claimed when the new message session opens, and
+reconcile removes runners only once they have finished. So installing an update by hand
+(`pve-runners update --now`, or the button in the app) is safe at any time. The one thing that does stop
+running jobs on a PC is restarting the runner user's Docker, which `gh-runner-manager-setup.sh` does
+when it changes that daemon's settings: run it while no job is running.
+
 ### Moving from proxmox-github-runners
 
 Hosts installed from `ServerTooling/proxmox-github-runners` pick up a last release there, built from
