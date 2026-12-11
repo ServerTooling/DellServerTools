@@ -105,9 +105,12 @@ class LogsViewModel(app: Application) : AndroidViewModel(app) {
     fun sendNow(alsoPcs: Boolean = false) {
         viewModelScope.launch {
             _state.update { it.copy(busy = true) }
-            val r = withContext(Dispatchers.IO) { LogShipWorker.ship(getApplication()) }
-            val settings = store.load()
-            val pcs = if (alsoPcs && settings.configured) withContext(Dispatchers.IO) { forEachPc { c -> c.setLogs(settings) } } else null
+            // One trip off the main thread: the phone's own send, then the PCs.
+            val (r, pcs) = withContext(Dispatchers.IO) {
+                val r = LogShipWorker.ship(getApplication())
+                val settings = store.load()
+                r to if (alsoPcs && settings.configured) forEachPc { c -> c.setLogs(settings) } else null
+            }
             reload()
             _state.update {
                 it.copy(busy = false, pcs = pcs ?: it.pcs,

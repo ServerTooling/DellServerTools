@@ -167,10 +167,18 @@ class LogsE2ETest : E2ETest() {
         openLogs()
         fill(loki.url, "123456", "glc_test_token")
         waitUntil { agent.logsConfig != null }
+        // Turn off is disabled while the save's send is still running.
+        show("logs-status")
+        waitForText("Sending · last", substring = true)
+        // ... and the "Sent N lines." snackbar would take the tap.
+        waitUntil(15_000) {
+            compose.onAllNodes(androidx.compose.ui.test.hasText("Sent ", substring = true)).fetchSemanticsNodes().isEmpty()
+        }
         show("logs-off")
         tap("logs-off")
-        waitUntil { agent.logsConfig == null }
         badgeSays("OFF")
+        // Waiting on the screen (not only the fake) lets the turn-off's work, queued on the main thread, run.
         waitForText("Not sending logs")
+        assertEquals(null, agent.logsConfig)
     }
 }
