@@ -1,6 +1,8 @@
 package com.lilayam.dellservertools.e2e
 
 import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -55,18 +57,33 @@ class LogsE2ETest : E2ETest() {
         waitForTag("logs-list")
     }
 
+    /** Brings a row of the Logs list into composition (the form sits below the PCs). */
+    private fun show(tag: String) {
+        waitForTag("logs-list")
+        compose.onNodeWithTag("logs-list").performScrollToNode(hasTestTag(tag))
+    }
+
     private fun fill(url: String, user: String, token: String) {
-        type("logs-url", url, replace = true)
-        type("logs-user", user, replace = true)
-        type("logs-token", token, replace = true)
+        for ((tag, text) in listOf("logs-url" to url, "logs-user" to user, "logs-token" to token)) {
+            show(tag)
+            type(tag, text, replace = true)
+        }
+        show("logs-save")
         tap("logs-save")
+    }
+
+    private fun badgeSays(text: String) = waitUntil {
+        runCatching {
+            show("logs-phone-badge")
+            compose.onNodeWithTag("logs-phone-badge").assertTextContains(text)
+        }.isSuccess
     }
 
     @Test
     fun offAtFirstAndABadUrlIsRefused() {
         launch()
         openLogs()
-        compose.onNodeWithTag("logs-phone-badge").assertTextContains("OFF")
+        badgeSays("OFF")
         fill("ftp://logs.example.org", "1", "glc_x")
         waitForTag("logs-form-error")
         compose.onNodeWithTag("logs-form-error").assertTextContains("Loki URL", substring = true)
@@ -94,9 +111,11 @@ class LogsE2ETest : E2ETest() {
         assertEquals(loki.url, sent.getString("url"))
         assertEquals("123456", sent.getString("user"))
         assertEquals("glc_test_token", sent.getString("token"))
+        show("logs-status")
         waitForText("Sending · last", substring = true)
-        waitUntil { runCatching { compose.onNodeWithTag("logs-phone-badge").assertTextContains("SENDING") }.isSuccess }
+        badgeSays("SENDING")
         // The token is not shown again.
+        show("logs-token")
         compose.onNodeWithText("Saved; leave empty to keep").assertExists()
         assertFalse(loki.lines().any { it.contains("glc_test_token") })
     }
@@ -116,6 +135,7 @@ class LogsE2ETest : E2ETest() {
         waitForText("Can't reach", substring = true)
         pressBack()
         openLogs()
+        show("logs-send-now")
         tap("logs-send-now")
         waitUntil { loki.lines().any { it.startsWith("[pairing]") } }
     }
@@ -129,7 +149,7 @@ class LogsE2ETest : E2ETest() {
         waitForText("Its agent is too old to send logs; update it")
         loki.status = 401
         fill(loki.url, "123456", "glc_wrong")
-        waitForTag("logs-phone-error")
+        waitUntil { runCatching { show("logs-phone-error") }.isSuccess }
         compose.onNodeWithTag("logs-phone-error").assertTextContains("Loki refused the user or token (401).")
         assertTrue(agent.logsPosts.isEmpty())
     }
@@ -141,9 +161,10 @@ class LogsE2ETest : E2ETest() {
         openLogs()
         fill(loki.url, "123456", "glc_test_token")
         waitUntil { agent.logsConfig != null }
+        show("logs-off")
         tap("logs-off")
         waitUntil { agent.logsConfig == null }
-        waitUntil { runCatching { compose.onNodeWithTag("logs-phone-badge").assertTextContains("OFF") }.isSuccess }
+        badgeSays("OFF")
         waitForText("Not sending logs")
     }
 }
