@@ -138,6 +138,9 @@ class LokiStore(private val app: Application) {
             secrets.load(SECRET_ID, SecretKind.API_TOKEN).orEmpty(),
         )
 
+    /** Set up, without decrypting the token: cheap enough to ask on every recorded error. */
+    val enabled: Boolean get() = !prefs.getString(KEY_URL, null).isNullOrBlank()
+
     fun save(s: com.lilayam.dellservertools.core.logs.LokiSettings?) {
         prefs.edit().putString(KEY_URL, s?.url.orEmpty()).putString(KEY_USER, s?.user.orEmpty())
             .remove(KEY_LAST_OK).remove(KEY_LAST_ERROR).apply()

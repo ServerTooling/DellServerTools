@@ -40,25 +40,28 @@ class LogShipWorker(context: Context, params: WorkerParameters) : CoroutineWorke
 
         fun spool(context: Context) = LogSpool(JsonFileStore(File(context.filesDir, "logs/app-log.json")))
 
-        /** One round now (the Logs screen's Send now, and the worker). */
-        fun ship(app: Application): ShipResult {
+        private val shipping = Any()
+
+        /** One round now (the Logs screen's Send now, and the worker); one at a time, so no batch goes twice. */
+        fun ship(app: Application): ShipResult = synchronized(shipping) {
             val store = LokiStore(app)
             val r = LogShipper(AppLog.spool ?: spool(app), host).shipOnce(store.load())
-            if (store.load().configured) store.noteResult(r, System.currentTimeMillis())
-            return r
+            if (store.enabled) store.noteResult(r, System.currentTimeMillis())
+            r
         }
 
         /** Hooks the log up at app start: the spool, the crash handler, and sends that follow errors. */
         fun install(app: Application) {
             AppLog.spool = spool(app)
-            AppLog.onRecord = { level -> if (level != LogLevel.INFO && LokiStore(app).load().configured) shipSoon(app) }
+            val store = LokiStore(app)
+            AppLog.onRecord = { level -> if (level != LogLevel.INFO && store.enabled) shipSoon(app) }
             val previous = Thread.getDefaultUncaughtExceptionHandler()
             Thread.setDefaultUncaughtExceptionHandler { t, e ->
                 // Written to the file before the process dies; it goes to Loki on the next start or run.
                 runCatching { AppLog.crash(t.name, e) }
                 previous?.uncaughtException(t, e)
             }
-            if (LokiStore(app).load().configured) schedule(app)
+            if (store.enabled) schedule(app)
         }
 
         /** Starts the periodic send once (WorkManager keeps it across app starts and reboots). */
