@@ -456,7 +456,10 @@ func (h *Host) CreateCmd(id int, s guest.Spec) pve.Cmd {
 			args = append(args, "--dns", ns)
 		}
 	}
-	args = append(args, s.Template, "/sbin/init")
+	// Docker sets up eth0 itself, so networkd never reports it online and wait-online held boot (and
+	// the runner, which starts once boot is done) for its full 2-minute timeout. systemd in a container
+	// reads kernel command line options from its arguments.
+	args = append(args, s.Template, "/sbin/init", "systemd.mask=systemd-networkd-wait-online.service")
 	return h.DockerCmd(args...)
 }
 
