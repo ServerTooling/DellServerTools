@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -41,6 +42,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -172,7 +174,13 @@ internal fun FolderPage(d: FolderPageData, a: FolderActions, nowSeconds: Long) {
     // An older agent without sessions: Chat opens the folder's chat, not a question (the either/or mode switch is shown).
     val tap: (Boolean) -> Unit = if (legacy) { speak -> a.openChat(f.name, speak, ChatTarget.Last) } else chatTap
     val canChat = (d.hasSessions || legacyInApp) && !d.busy && f.trusted
+    val waiting = f.health == ClaudeHealth.INPUT_REQUIRED
+    val list = rememberLazyListState()
+    // The answer card is inserted above whatever is on screen, usually a few seconds after Start was tapped further
+    // down; a lazy list keeps its scroll position, so the card would land out of sight. Bring it into view.
+    LaunchedEffect(f.name, waiting) { if (waiting) list.animateScrollToItem(0) }
     LazyColumn(
+        state = list,
         contentPadding = PaddingValues(start = 16.dp, top = 8.dp, end = 16.dp, bottom = 16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
         modifier = Modifier.testTag("claude-folder-open"),
@@ -260,6 +268,8 @@ internal fun FolderPage(d: FolderPageData, a: FolderActions, nowSeconds: Long) {
             }
         }
         if (showFeed && f.screen.isNotBlank()) item(key = "feed") { Terminal(f.screen, Color(0xFFBFEFFF), "feed-${f.name}") }
+        // The same keys again right under the question, so it can be answered where it is read.
+        if (waiting && f.screen.isNotBlank()) item(key = "feed-keys") { AnswerKeys(f, d.busy, a, "feed-key") }
         if (diskOpen) d.disk?.let { disk ->
             item(key = "worktrees") {
                 Column(Modifier.testTag("worktrees-${f.name}")) {
@@ -334,12 +344,19 @@ private fun WaitingCard(d: FolderPageData, a: FolderActions) {
         }
         if (f.health == ClaudeHealth.INPUT_REQUIRED) {
             Text("Read the terminal feed below, then answer:", color = c.waitText, fontSize = BodySp, modifier = Modifier.padding(top = 8.dp))
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.padding(top = 8.dp)) {
-                ClaudeKey.entries.forEach { k ->
-                    DeckButton(k.label, "key-${k.wire}-${f.name}", d.busy, modifier = Modifier.heightIn(min = 48.dp)) { a.sendKey(k) }
-                }
-            }
+            AnswerKeys(f, d.busy, a, "key")
+        }
+    }
+}
+
+/** Yes, No, 1, 2 and Enter, each typed into the folder's terminal. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun AnswerKeys(f: ClaudeFolder, busy: Boolean, a: FolderActions, tagPrefix: String) {
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier.padding(top = 8.dp)) {
+        ClaudeKey.entries.forEach { k ->
+            DeckButton(k.label, "$tagPrefix-${k.wire}-${f.name}", busy, modifier = Modifier.heightIn(min = 48.dp)) { a.sendKey(k) }
         }
     }
 }

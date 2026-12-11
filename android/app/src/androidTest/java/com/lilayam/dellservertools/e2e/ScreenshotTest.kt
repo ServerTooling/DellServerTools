@@ -400,6 +400,37 @@ class ScreenshotTest : ProxmoxE2ETestBase() {
 
     /** The Control Deck's pages with a fuller PC: needs you, favourites, many folders, hidden ones, a folder, System. */
     @Test
+    fun folderTrustQuestion() {
+        agent.hasChat = true
+        agent.hasSessions = true
+        agent.asksTrustOnStart += "myproject"
+        ClaudeChatViewModel.startService = false
+        try {
+            launch()
+            waitForText("Linux PC (Claude)")
+            tap("add-linux-claude")
+            waitForText("Pairing code")
+            type("field-name", "mypc")
+            type("field-host", "127.0.0.1")
+            type("field-port", agent.port.toString(), replace = true)
+            type("field-pair-code", "123456")
+            tap("save")
+            waitForText("Linux · Claude · 127.0.0.1:${agent.port}")
+            waitUntil(15_000) { compose.onAllNodesWithText("Paired with", substring = true).fetchSemanticsNodes().isEmpty() }
+            compose.onAllNodesWithText("mypc").onLast().performClick()
+            openDeckFolder("myproject")
+            deckTap("start-myproject")
+            waitForTag("key-y-myproject")
+            // The page has scrolled itself up to the answer card.
+            shot("35-trust-question-card")
+            deckShow("feed-key-y-myproject")
+            shot("36-trust-question-feed-keys")
+        } finally {
+            ClaudeChatViewModel.startService = true
+        }
+    }
+
+    @Test
     fun deckPages() {
         val now = System.currentTimeMillis() / 1000
         agent.apply {
