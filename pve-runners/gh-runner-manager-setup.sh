@@ -122,11 +122,9 @@ need zstd zstd
 need nft nftables
 need curl curl
 need tailscale tailscale
-if ! command -v slirp4netns >/dev/null 2>&1 && ! command -v pasta >/dev/null 2>&1; then
-  todo "slirp4netns (rootless network)"; pkgs+=(slirp4netns)
-else
-  ok "rootless network helper"
-fi
+# pasta, not slirp4netns: every runner's traffic goes through this one helper, and slirp4netns stalled
+# downloads for good when several runners fetched caches and images at once.
+need pasta passt
 if [ ${#pkgs[@]} -gt 0 ] && [ "$MODE" = setup ]; then
   command -v apt-get >/dev/null || die "install these yourself, then run this again: ${pkgs[*]}"
   for p in tailscale docker-ce-cli docker-ce-rootless-extras; do
@@ -290,6 +288,30 @@ else
   todo "install and start $RUSER's rootless dockerd"
   act as_user dockerd-rootless-setuptool.sh install
   act as_user systemctl --user enable --now docker.service
+fi
+# The daemon's network helper (see packages). pasta opens its sockets as the runner user, so the
+# firewall rule still matches all runner traffic; the probe at the end checks that.
+net_dropin() {
+  cat <<'EOF'
+[Service]
+Environment=DOCKERD_ROOTLESS_ROOTLESSKIT_NET=pasta
+Environment=DOCKERD_ROOTLESS_ROOTLESSKIT_PORT_DRIVER=implicit
+EOF
+}
+if user_exists; then
+  dropin="$(rhome)/.config/systemd/user/docker.service.d/network.conf"
+  if [ -f "$dropin" ] && [ "$(cat "$dropin")" = "$(net_dropin)" ]; then
+    ok "daemon network: pasta"
+  else
+    todo "switch $RUSER's dockerd network to pasta (restarts it: running runners stop)"
+    act runuser -u "$RUSER" -- mkdir -p "$(dirname "$dropin")"
+    act runuser -u "$RUSER" -- sh -c "cat > '$dropin'" < <(net_dropin)
+    act as_user systemctl --user daemon-reload
+    act as_user systemctl --user restart docker.service
+    if [ "$MODE" != check ] && ! as_user docker info >/dev/null 2>&1; then
+      die "$RUSER's dockerd did not start with pasta (journalctl --user -u docker as $RUSER); remove $dropin to go back"
+    fi
+  fi
 fi
 
 # --- the manager -----------------------------------------------------------------------------------
