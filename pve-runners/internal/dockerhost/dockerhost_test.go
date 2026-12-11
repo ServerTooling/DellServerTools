@@ -72,7 +72,7 @@ func TestCreateCmdExactArgv(t *testing.T) {
 		"--label gh-runner=1 --label gh-runner.id=9003 --privileged --cgroupns private --tmpfs /run --tmpfs /run/lock " +
 		"--stop-signal SIGRTMIN+3 --env container=docker --volume gh-runner-9003-docker:/var/lib/docker --volume gh-runner-9003-containerd:/var/lib/containerd --cpus 4 " +
 		"--memory 8192m --memory-swap 8192m --volume /home/runner-user/cache/example-org:/opt/pve-cache --dns 192.0.2.53 " +
-		"gh-runner-image:ubuntu-latest-20261201-7 /sbin/init"
+		"gh-runner-image:ubuntu-latest-20261201-7 /sbin/init systemd.mask=systemd-networkd-wait-online.service"
 	if got.String() != want {
 		t.Fatalf("got  %s\nwant %s", got, want)
 	}
