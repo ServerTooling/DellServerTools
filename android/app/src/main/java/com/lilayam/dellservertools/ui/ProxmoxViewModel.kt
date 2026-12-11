@@ -1,5 +1,6 @@
 package com.lilayam.dellservertools.ui
 
+import com.lilayam.dellservertools.core.logs.AppLog
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -775,7 +776,10 @@ class ProxmoxViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    private fun describe(e: Throwable): String {
+    /** The sentence the screen shows; what caused it also goes to the app's log. */
+    private fun describe(e: Throwable): String = describeText(e).also { AppLog.shown("proxmox", it, e) }
+
+    private fun describeText(e: Throwable): String {
         val causes = generateSequence(e) { it.cause }.toList()
         return when {
             causes.any { it is UnknownHostException } -> "Unknown host. Check the address."

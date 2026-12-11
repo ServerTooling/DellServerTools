@@ -536,6 +536,70 @@ class ScreenshotTest : ProxmoxE2ETestBase() {
         }
     }
 
+    /** The Logs screen (off, sending with a Linux PC set up, a refused token) and a runner manager's Logs settings. */
+    @Test
+    fun logsScreens() {
+        val loki = com.lilayam.dellservertools.testing.FakeLoki()
+        val manager = com.lilayam.dellservertools.testing.FakeRunnerManager()
+        agent.hasLogs = true
+        try {
+            launch()
+            waitForText("Linux PC (Claude)")
+            tap("add-linux-claude")
+            waitForText("Pairing code")
+            type("field-name", "mypc")
+            type("field-host", "127.0.0.1")
+            type("field-port", agent.port.toString(), replace = true)
+            type("field-pair-code", "123456")
+            tap("save")
+            waitForText("Online")
+            waitUntil(15_000) { compose.onAllNodesWithText("Paired with", substring = true).fetchSemanticsNodes().isEmpty() }
+            shot("l0-home-logs-button")
+            compose.onNodeWithTag("open-logs").performClick()
+            waitForText("Not sending logs")
+            shot("l1-logs-off")
+            type("logs-url", loki.url)
+            type("logs-user", "123456")
+            type("logs-token", "glc_example_token")
+            hideKeyboard()
+            tap("logs-save")
+            waitForText("Sending · last", substring = true)
+            waitUntil(15_000) { compose.onAllNodesWithText("Sent ", substring = true).fetchSemanticsNodes().isEmpty() }
+            compose.onNodeWithTag("logs-list").performScrollToNode(hasTestTag("logs-status"))
+            shot("l2-logs-sending")
+            loki.status = 401
+            tap("logs-save")
+            waitForTag("logs-phone-error")
+            waitUntil(15_000) { compose.onAllNodesWithText("Loki refused", substring = true).fetchSemanticsNodes().size < 2 }
+            compose.onNodeWithTag("logs-list").performScrollToNode(hasTestTag("logs-status"))
+            shot("l3-logs-refused")
+            loki.status = 204
+            back()
+
+            tap("add-runner-manager")
+            waitForText("Add GitHub runner manager")
+            type("field-name", "Runner PC")
+            type("field-host", "127.0.0.1")
+            type("field-port", manager.port.toString(), replace = true)
+            type("field-pair-code", "123456")
+            tap("save")
+            waitForText("GitHub runner manager · 127.0.0.1:${manager.port}")
+            waitUntil(15_000) { compose.onAllNodesWithText("Paired with", substring = true).fetchSemanticsNodes().isEmpty() }
+            compose.onAllNodesWithText("Runner PC").onLast().performClick()
+            waitForText("1 / 4 runners")
+            compose.onNodeWithTag("runners-tab-Settings").performClick()
+            waitForTag("runners-settings")
+            compose.onNodeWithTag("runners-settings").performScrollToNode(hasTestTag("group-s-logs-grafana-loki"))
+            tap("group-s-logs-grafana-loki")
+            compose.onNodeWithTag("runners-settings").performScrollToNode(hasTestTag("use-app-loki"))
+            tap("use-app-loki")
+            shot("l4-runner-manager-logs")
+        } finally {
+            manager.close()
+            loki.close()
+        }
+    }
+
     /** A message the agent refuses as too long: "Not sent", the reason, no Retry, the text kept. */
     @Test
     fun claudeTooLongScreens() {

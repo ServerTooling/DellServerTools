@@ -89,4 +89,36 @@ class RunnerManagerE2ETest : E2ETest() {
         // Every request after pairing was signed and accepted.
         assertTrue(manager.refused.isEmpty())
     }
+
+    /** The Loki fields fill from the app's Logs settings with one tap, so Grafana is typed in once. */
+    @Test
+    fun lokiSettingsFillFromTheApp() {
+        com.lilayam.dellservertools.ui.LokiStore(context.applicationContext as android.app.Application)
+            .save(com.lilayam.dellservertools.core.logs.LokiSettings("https://logs.example.org", "123456", "glc_test_token"))
+        launch()
+        waitForText("GitHub runner manager")
+        tap("add-runner-manager")
+        type("field-name", "Runner PC")
+        type("field-host", "127.0.0.1")
+        type("field-port", manager.port.toString(), replace = true)
+        type("field-pair-code", "123456")
+        tap("save")
+        waitForText("GitHub runner manager · 127.0.0.1:${manager.port}")
+        waitUntil(15_000) {
+            compose.onAllNodes(androidx.compose.ui.test.hasText("Paired with", substring = true)).fetchSemanticsNodes().isEmpty()
+        }
+        compose.onNodeWithText("Runner PC").performClick()
+        waitForText("1 / 4 runners")
+        compose.onNodeWithTag("runners-tab-Settings").performClick()
+        compose.onNodeWithTag("runners-settings").performScrollToNode(hasTestTag("group-s-logs-grafana-loki"))
+        tap("group-s-logs-grafana-loki")
+        compose.onNodeWithTag("runners-settings").performScrollToNode(hasTestTag("use-app-loki"))
+        tap("use-app-loki")
+        compose.onNodeWithTag("runners-save").performClick()
+        waitUntil { manager.runners.saves.get() == 1 }
+        val saved = manager.runners.lastSave!!
+        assertEquals("https://logs.example.org", saved["logs.url"])
+        assertEquals("123456", saved["logs.user"])
+        assertEquals("glc_test_token", saved["loki_token"])
+    }
 }

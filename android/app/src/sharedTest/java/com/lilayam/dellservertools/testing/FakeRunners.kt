@@ -46,6 +46,8 @@ class FakeRunners(private val accepts: (String) -> Boolean) {
         "proxmox.max_runners" to "4",
         "autoscale.enabled" to "true",
         "update.channel" to "edge",
+        "logs.url" to "",
+        "logs.user" to "",
         "pool.default.cores" to "4",
         "pool.default.memory_mb" to "4096",
         "pool.default.max" to "4",
@@ -110,6 +112,7 @@ class FakeRunners(private val accepts: (String) -> Boolean) {
                 field("autoscale.enabled", "Autoscale", "bool")))
             .put(group("s-updates", "Updates", field("update.channel", "Channel", "select", listOf("edge", "stable"))))
             .put(group("s-logs-grafana-loki", "Logs (Grafana Loki)",
+                field("logs.url", "Loki URL", "text"), field("logs.user", "Loki user", "text"),
                 JSONObject().put("name", "loki_token").put("label", "Token").put("kind", "secret").put("value", "").put("set", lokiSet))))
         .put("pools", JSONArray().put(group("pool.default", "Pool default",
             field("pool.default.cores", "Cores", "number"), field("pool.default.memory_mb", "Memory (MB)", "number"),

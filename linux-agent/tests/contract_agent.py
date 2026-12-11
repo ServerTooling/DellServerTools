@@ -25,6 +25,10 @@ specs.mkdir(parents=True)
 subprocess.run(["git", "init", "-q", "-b", "main"], cwd=helpers.ROOT / "buildme", check=True)
 subprocess.run(["git", "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-q", "--allow-empty", "-m", "first"],
                cwd=helpers.ROOT / "buildme", check=True)
+# The journal stands in for journalctl (no user journal in CI): one line with a login, to show the app it is scrubbed.
+helpers.server.LOGS.journal = lambda cursor: "" if cursor else json.dumps(
+    {"__CURSOR": "c1", "MESSAGE": "agent up for owner@example.com", "_SYSTEMD_USER_UNIT": "claude-rc-web.service",
+     "__REALTIME_TIMESTAMP": "1765400000000000"})
 agent = helpers.Running()
 agent.store.add(name, secret)
 print(f"PORT {agent.port} {helpers.TMP / 'fake-claude.log'}", flush=True)

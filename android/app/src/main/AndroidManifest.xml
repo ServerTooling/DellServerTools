@@ -28,6 +28,7 @@
     </queries>
 
     <application
+        android:name=".DellServerToolsApplication"
         android:allowBackup="false"
         android:usesCleartextTraffic="true"
         android:label="@string/app_name"

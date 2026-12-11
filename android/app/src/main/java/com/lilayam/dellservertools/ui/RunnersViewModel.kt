@@ -1,5 +1,6 @@
 package com.lilayam.dellservertools.ui
 
+import com.lilayam.dellservertools.core.logs.AppLog
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.lilayam.dellservertools.core.proxmox.RunnerAction
@@ -166,7 +167,10 @@ class RunnersViewModel : ViewModel() {
 
     fun urlOpened() = _state.update { it.copy(openUrl = null) }
 
-    private fun describe(e: Throwable): String {
+    /** The sentence the screen shows; what caused it also goes to the app's log. */
+    private fun describe(e: Throwable): String = describeText(e).also { AppLog.shown("runners", it, e) }
+
+    private fun describeText(e: Throwable): String {
         val causes = generateSequence(e) { it.cause }.toList()
         return when {
             // The GitHub runner manager on a PC: its pairing codes (linux-agent/API.md).

@@ -1,5 +1,6 @@
 package com.lilayam.dellservertools.ui
 
+import com.lilayam.dellservertools.core.logs.AppLog
 import android.app.Application
 import android.content.Intent
 import android.net.Uri
@@ -73,6 +74,9 @@ sealed interface Screen {
 
     /** The phone's own reminders (not tied to any device). */
     data object Reminders : Screen
+
+    /** Where the app's and the Linux PCs' logs go (Grafana Loki). */
+    data object Logs : Screen
 
     /** Search over a Linux PC's conversations and memory notes (agent feature `search`). */
     data class Search(val profileId: String) : Screen
@@ -329,7 +333,10 @@ class ServersViewModel(application: Application) : AndroidViewModel(application)
     private fun pairCommand(profile: ServerProfile) =
         if (profile.type == ServerType.RUNNER_MANAGER) "gh-runner-manager pair" else "claude-rc pair"
 
-    private fun describePairing(e: Throwable, profile: ServerProfile): String {
+    private fun describePairing(e: Throwable, profile: ServerProfile): String =
+        describePairingText(e, profile).also { AppLog.shown("pairing", it, e) }
+
+    private fun describePairingText(e: Throwable, profile: ServerProfile): String {
         val causes = generateSequence(e) { it.cause }.toList()
         val (status, code) = when (e) {
             is ClaudeApiException -> e.httpStatus to e.code

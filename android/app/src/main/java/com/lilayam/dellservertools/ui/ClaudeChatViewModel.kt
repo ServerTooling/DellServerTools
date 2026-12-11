@@ -1,5 +1,6 @@
 package com.lilayam.dellservertools.ui
 
+import com.lilayam.dellservertools.core.logs.AppLog
 import android.Manifest
 import android.app.Application
 import android.content.Context
@@ -574,7 +575,10 @@ class ClaudeChatViewModel(app: Application) : AndroidViewModel(app) {
         super.onCleared()
     }
 
-    private fun describe(e: Throwable): String {
+    /** The sentence the screen shows; what caused it also goes to the app's log. */
+    private fun describe(e: Throwable): String = describeText(e).also { AppLog.shown("claude-chat", it, e) }
+
+    private fun describeText(e: Throwable): String {
         val causes = generateSequence(e) { it.cause }.toList()
         return when {
             e is ClaudeApiException -> when (e.code) {
