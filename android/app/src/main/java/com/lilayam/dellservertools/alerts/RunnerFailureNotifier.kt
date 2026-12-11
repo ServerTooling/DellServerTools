@@ -68,6 +68,7 @@ class RunnerFailureNotifier(private val context: Context, private val store: Jso
             .setContentText(text.lineSequence().first())
             .setStyle(NotificationCompat.BigTextStyle().bigText(text))
             .setCategory(NotificationCompat.CATEGORY_ERROR)
+            .setSilent(com.lilayam.dellservertools.voice.SpeakModeActive.on)
             .setAutoCancel(true)
             .setContentIntent(PendingIntent.getActivity(context, profile.id.hashCode(),
                 Intent(context, MainActivity::class.java).putExtra(NeedsYouNotifier.EXTRA_PROFILE, profile.id)

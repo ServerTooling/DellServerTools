@@ -521,10 +521,13 @@ class ClaudeChatViewModel(app: Application) : AndroidViewModel(app) {
             viewModelScope.launch { withContext(Dispatchers.Default) { delay(ms) }; block() }
         }, endpointTimer = { ms, block ->
             viewModelScope.launch { withContext(Dispatchers.Default) { delay(ms) }; block() }
-        }, settleMs = VoiceController.REPLY_SETTLE_MS, clock = android.os.SystemClock::elapsedRealtime,
+        }, settleMs = VoiceController.REPLY_SETTLE_MS,
+            route = com.lilayam.dellservertools.voice.AndroidCommunicationRoute(getApplication()),
+            clock = android.os.SystemClock::elapsedRealtime,
             callName = { _state.value.callName })
         v.seed(_state.value.sync.events)
         voice = v
+        com.lilayam.dellservertools.voice.SpeakModeActive.on = true
         voiceJob = viewModelScope.launch { v.state.collectLatest { vs -> _state.update { it.copy(voice = vs) } } }
         // An open question waiting already is asked out loud.
         _state.value.sync.view.openPermission?.let { p ->
@@ -538,6 +541,7 @@ class ClaudeChatViewModel(app: Application) : AndroidViewModel(app) {
 
     fun stopSpeaking() {
         earlyVoiceInputs.clear()
+        com.lilayam.dellservertools.voice.SpeakModeActive.on = false
         voice?.close()
         voice = null
         (speechOut as? AndroidSpeechOut)?.shutdown()

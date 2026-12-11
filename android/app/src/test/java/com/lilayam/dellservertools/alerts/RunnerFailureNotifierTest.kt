@@ -103,4 +103,23 @@ class RunnerFailureNotifierTest {
         notifier.stopWatching("pve-1")
         assertFalse(notifier.watch().watching("pve-1"))
     }
+
+    @Test
+    fun `the alert is posted silent while speak mode is on and with sound otherwise`() {
+        pve.runners.statusPending = listOf("9000 (runner service failed)")
+        check()
+        assertFalse(isSilent(posted().single()))
+        nm.cancelAll()
+        notifier.stopWatching(profile.id); notifier.startWatching(profile.id)
+        com.lilayam.dellservertools.voice.SpeakModeActive.on = true
+        try {
+            check()
+            assertTrue(isSilent(posted().single()))
+        } finally {
+            com.lilayam.dellservertools.voice.SpeakModeActive.on = false
+        }
+    }
+
+    /** NotificationCompat's setSilent: no alerts from the notification itself, whatever the channel's sound. */
+    private fun isSilent(n: android.app.Notification) = n.groupAlertBehavior == android.app.Notification.GROUP_ALERT_SUMMARY
 }

@@ -19,13 +19,14 @@ class VoiceSettleTest {
     private val waits = mutableListOf<Pair<Long, () -> Unit>>()
     private var now = 10_000L
     private var seq = 0L
+    private var routeUp = false
 
     @BeforeEach
     fun setUp() {
         speech = ScriptedSpeech(async = false, autoFinish = false)
         chat = VoiceControllerTest.RecordingChat()
         voice = VoiceController(speech.input, speech.output, chat, later = { ms, b -> waits += ms to b },
-            settleMs = VoiceController.REPLY_SETTLE_MS, clock = { now })
+            settleMs = VoiceController.REPLY_SETTLE_MS, route = { routeUp }, clock = { now })
     }
 
     private fun user(id: String) = ChatEvent.User(++seq, 0.0, id, "", true, emptyList())
@@ -42,8 +43,9 @@ class VoiceSettleTest {
         voice.input(VoiceInput.MicTapped)
         speech.input.say("run the tests")
         voice.onEvents(listOf(user("msg1")))
-        speech.output.finishStatus()
+        now += VoiceController.REPLY_SETTLE_MS  // the status line waits for the mic to settle, then is said
         runAlongGaps()
+        speech.output.finishStatus()
         assertTrue(speech.input.listening)
     }
 
@@ -165,6 +167,7 @@ class VoiceSettleTest {
         replyArrives("Old.")
         val old = waits.single().second
         voice.input(VoiceInput.Unprompted("New."))  // queued behind the one the machine is saying
+        now += 700
         old()
         assertEquals(listOf("Old."), speech.output.spoken)
         // Said once, never twice.
@@ -183,5 +186,75 @@ class VoiceSettleTest {
         wait()
         assertEquals(listOf("one more thing"), chat.sent.drop(1))
         assertEquals(emptyList<String>(), speech.output.spoken)
+    }
+
+    @Test
+    fun `after a tap the status line waits for the mic to settle and nothing reopens the mic meanwhile`() {
+        voice.input(VoiceInput.MicTapped)
+        speech.input.say("run the tests")
+        voice.onEvents(listOf(user("msg1")))
+        assertEquals(emptyList<String>(), speech.output.statuses, "the status line is not said at once")
+        assertTrue(!speech.input.listening)
+        val starts = speech.input.starts
+        // Every delayed action but the settle itself (the mic gap's, a listen-along's) before the settle is over.
+        val early = waits.filter { it.first != VoiceController.REPLY_SETTLE_MS }
+        waits.removeAll { it.first != VoiceController.REPLY_SETTLE_MS }
+        early.forEach { it.second() }
+        assertEquals(starts, speech.input.starts)
+        assertEquals(emptyList<String>(), speech.output.statuses)
+        val pending = waits.toList(); waits.clear()
+        pending.forEach { it.second() }  // the settle is over
+        assertEquals(1, speech.output.statuses.size, speech.output.statuses.toString())
+        assertTrue(speech.echoRisks.isEmpty())
+    }
+
+    @Test
+    fun `a reply while the status line waits drops the status and is spoken after the settle`() {
+        voice.input(VoiceInput.MicTapped)
+        speech.input.say("run the tests")
+        voice.onEvents(listOf(user("msg1")))
+        replyArrives()
+        now += 700
+        waits.toList().forEach { it.second() }
+        assertEquals(emptyList<String>(), speech.output.statuses)
+        assertEquals(listOf("All good."), speech.output.spoken)
+    }
+
+    @Test
+    fun `while the phone is on a call route the wait goes on in steps up to the cap and ends when it clears`() {
+        tappedAndThinking()
+        replyArrives()
+        routeUp = true  // the Bluetooth hands-free route is up when the minimum is over
+        now += 700
+        waits.removeAt(waits.lastIndex).second()  // the minimum
+        assertEquals(emptyList<String>(), speech.output.spoken)
+        assertEquals(listOf(VoiceController.ROUTE_POLL_MS), waits.map { it.first })
+        waits.removeAt(waits.lastIndex).second()
+        assertEquals(emptyList<String>(), speech.output.spoken)
+        routeUp = false
+        waits.removeAt(waits.lastIndex).second()
+        assertEquals(listOf("All good."), speech.output.spoken)
+    }
+
+    @Test
+    fun `a call route never delays beyond the cap`() {
+        tappedAndThinking()
+        replyArrives()
+        routeUp = true
+        var steps = 0
+        while (waits.isNotEmpty() && steps++ < 100) waits.removeAt(waits.lastIndex).second()
+        assertEquals(listOf("All good."), speech.output.spoken)
+        // 700 minimum + 8 polls of 100 ms reach the 1.5 s cap
+        assertEquals(1 + (VoiceController.ROUTE_SETTLE_MAX_MS - VoiceController.REPLY_SETTLE_MS) / VoiceController.ROUTE_POLL_MS, steps.toLong())
+    }
+
+    @Test
+    fun `an early reply right after the mic closed settles too`() {
+        tappedAndThinking()
+        voice.onEvents(listOf(ChatEvent.Assistant(++seq, 0.0, "<spoken>Early.</spoken> details")))
+        assertEquals(emptyList<String>(), speech.output.spoken)
+        now += 700
+        waits.last().second()
+        assertEquals(listOf("Early."), speech.output.spoken)
     }
 }
