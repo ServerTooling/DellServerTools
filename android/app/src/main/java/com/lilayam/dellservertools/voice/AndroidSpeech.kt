@@ -15,9 +15,12 @@ import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
+import com.lilayam.dellservertools.core.voice.CommunicationRoute
+import com.lilayam.dellservertools.core.voice.FocusControl
 import com.lilayam.dellservertools.core.voice.SpeechIn
 import com.lilayam.dellservertools.core.voice.SpeechOut
 import com.lilayam.dellservertools.core.voice.Transcript
+import com.lilayam.dellservertools.core.voice.UtteranceFocus
 import java.util.Locale
 import java.util.UUID
 
@@ -160,9 +163,18 @@ class AndroidSpeechOut(context: Context) : SpeechOut {
         .setUsage(AudioAttributes.USAGE_ASSISTANT)
         .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
         .build()
-    private val focus = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+    private val focusListener = AudioManager.OnAudioFocusChangeListener { change -> focusState.lost(change) }
+
+    // Not the MAY_DUCK variant: with it, our own notification sounds or another app's could duck the voice itself
+    // (a reply came out very quiet). A reply is short and spoken, so it takes focus outright.
+    private val focus = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
         .setAudioAttributes(attributes)
+        .setOnAudioFocusChangeListener(focusListener, main)
         .build()
+    private val focusState: UtteranceFocus = UtteranceFocus(object : FocusControl {
+        override fun request(): Boolean = audio.requestAudioFocus(focus) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+        override fun abandon() { audio.abandonAudioFocusRequest(focus) }
+    }, log = { android.util.Log.i("SpeakFocus", it) })
     private var ready = false
     private var queued: Pair<String, () -> Unit>? = null
     private val callbacks = HashMap<String, () -> Unit>()
@@ -182,7 +194,11 @@ class AndroidSpeechOut(context: Context) : SpeechOut {
             override fun onError(utteranceId: String?) = finished(utteranceId)
 
             override fun onStop(utteranceId: String?, interrupted: Boolean) {
-                main.post { synchronized(callbacks) { callbacks.remove(utteranceId) } }
+                main.post {
+                    synchronized(callbacks) { callbacks.remove(utteranceId) }
+                    // Flushed by a newer utterance (which holds focus) or stopped: only the last one gives it up.
+                    utteranceId?.let(focusState::end)
+                }
             }
         })
     }
@@ -190,7 +206,7 @@ class AndroidSpeechOut(context: Context) : SpeechOut {
     private fun finished(id: String?) {
         main.post {
             val cb = synchronized(callbacks) { callbacks.remove(id) }
-            audio.abandonAudioFocusRequest(focus)
+            id?.let(focusState::end)
             cb?.invoke()
         }
     }
@@ -203,7 +219,7 @@ class AndroidSpeechOut(context: Context) : SpeechOut {
             }
             val id = UUID.randomUUID().toString()
             synchronized(callbacks) { callbacks[id] = onDone }
-            audio.requestAudioFocus(focus)
+            focusState.begin(id)
             tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, id)
         }
     }
@@ -216,11 +232,26 @@ class AndroidSpeechOut(context: Context) : SpeechOut {
             queued = null
             synchronized(callbacks) { callbacks.clear() }
             tts.stop()
-            audio.abandonAudioFocusRequest(focus)
+            focusState.stopAll()
         }
     }
 
     fun shutdown() {
         main.post { tts.shutdown() }
+    }
+}
+
+/** The phone's call-like route: communication mode or Bluetooth hands-free (SCO), where speech is very quiet. */
+class AndroidCommunicationRoute(context: Context) : CommunicationRoute {
+    private val audio = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+
+    @Suppress("DEPRECATION")
+    override fun active(): Boolean {
+        if (audio.mode != AudioManager.MODE_NORMAL) return true
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val type = audio.communicationDevice?.type
+            if (type == android.media.AudioDeviceInfo.TYPE_BLUETOOTH_SCO) return true
+        }
+        return audio.isBluetoothScoOn
     }
 }

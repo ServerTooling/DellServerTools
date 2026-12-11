@@ -40,6 +40,15 @@ interface SpeechOut {
     fun stop()
 }
 
+/**
+ * Whether the phone is on a call-like audio route (communication mode, Bluetooth hands-free). Speech started then
+ * comes out very quiet, so the settle wait after the mic closes is longer while it holds. Behind an interface so
+ * core stays testable without Android.
+ */
+fun interface CommunicationRoute {
+    fun active(): Boolean
+}
+
 /** What speak mode does to the chat. */
 interface VoiceChat {
     /** Sends a voice message; returns its id. */
@@ -76,6 +85,8 @@ class VoiceController(
      * released": the wait is plain time, counted from [clock].
      */
     private val settleMs: Long = 0L,
+    /** While this holds after the mic closed, a reply waits up to [ROUTE_SETTLE_MAX_MS] (car Bluetooth hands-free lingers). */
+    private val route: CommunicationRoute = CommunicationRoute { false },
     /** Milliseconds on a monotonic clock, for [settleMs]. */
     private val clock: () -> Long = { 0L },
     /** What Claude should call the user ("What should Claude call you?"); empty for no name. Read when news is said. */
@@ -380,12 +391,7 @@ class VoiceController(
                 // The recognizer lives in another app and may still hold the mic, audio focus or the route (the reply
                 // came out very quiet right after a tap): wait for it to let go. Any later input bumps [generation]
                 // (mic pressed, stop, close, a newer reply), which drops this wait.
-                val wait = settleLeft()
-                if (wait > 0) {
-                    later(wait) { synchronized(this) { if (gen == generation && speaking) say(fx.text, gen) } }
-                } else {
-                    say(fx.text, gen)
-                }
+                afterSettle { synchronized(this) { if (gen == generation && speaking) say(fx.text, gen) } }
             }
             VoiceEffect.StopSpeaking -> if (speaking) {
                 speaking = false
@@ -399,9 +405,17 @@ class VoiceController(
                 if (listening) { listening = false; cancelMic() }
                 generation++
                 val token = ++statusToken
-                statusSaying = true
-                speechOut.status(fx.text) {
-                    synchronized(this) { if (token == statusToken) { statusSaying = false; resumeAlong() } }
+                statusSaying = true  // also while waiting: the background mic must not reopen before the voice
+                // Same wait as a reply: right after a tap the recognizer is still letting go of the route, and a
+                // status line said at once came out very quiet. A reply or a stop drops it ([statusToken]).
+                afterSettle {
+                    synchronized(this) {
+                        if (token == statusToken && statusSaying) {
+                            speechOut.status(fx.text) {
+                                synchronized(this) { if (token == statusToken) { statusSaying = false; resumeAlong() } }
+                            }
+                        }
+                    }
                 }
             }
             is VoiceEffect.Send -> sent += chat.sendVoice(fx.text)
@@ -427,10 +441,25 @@ class VoiceController(
         speechIn.cancel()
     }
 
-    /** What is left of [settleMs] since the recognizer closed: 0 when it never opened or closed long ago. */
-    private fun settleLeft(): Long {
-        val closed = micClosedAt ?: return 0L
-        return (settleMs - (clock() - closed)).coerceIn(0L, settleMs)
+    /**
+     * Runs [block] once the mic's close has settled: [settleMs] since it closed, then, up to [ROUTE_SETTLE_MAX_MS]
+     * since it closed, for as long as the phone still reports a call-like route (car Bluetooth hands-free lingers).
+     * Nothing to wait for when the mic never opened since the last reply or closed long ago. Time waited is counted
+     * by the waits themselves after the first look at the clock, so a stuck clock can't make it wait for ever.
+     */
+    private fun afterSettle(block: () -> Unit) {
+        val closed = micClosedAt
+        if (closed == null || settleMs <= 0L) return block()
+        waitSettled(block, (clock() - closed).coerceIn(0L, settleMs))
+    }
+
+    private fun waitSettled(block: () -> Unit, sinceClose: Long) {
+        when {
+            sinceClose < settleMs -> later(settleMs - sinceClose) { synchronized(this) { waitSettled(block, settleMs) } }
+            sinceClose < ROUTE_SETTLE_MAX_MS && route.active() ->
+                later(ROUTE_POLL_MS) { synchronized(this) { waitSettled(block, sinceClose + ROUTE_POLL_MS) } }
+            else -> block()
+        }
     }
 
     /** A status line is over: the background mic it paused opens again, if Claude is still being listened along to. */
@@ -513,6 +542,10 @@ class VoiceController(
          * or not at all. Also the most a reply is ever delayed.
          */
         const val REPLY_SETTLE_MS = 700L
+
+        /** The most a reply or status line waits while the call-like route ([CommunicationRoute]) is still up. */
+        const val ROUTE_SETTLE_MAX_MS = 1_500L
+        const val ROUTE_POLL_MS = 100L
 
         /**
          * No new words for this long ends a hands-free utterance. The same as the silence asked of the recognizer
