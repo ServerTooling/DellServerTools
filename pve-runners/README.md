@@ -151,7 +151,7 @@ sudo bash gh-runner-manager-setup.sh --check   # what is missing; changes nothin
 sudo bash gh-runner-manager-setup.sh --pair    # set up, then print a pairing code for the app
 ```
 
-It installs only missing packages (rootless Docker extras, uidmap, slirp4netns, zstd, nftables),
+It installs only missing packages (rootless Docker extras, uidmap, passt (pasta, the daemon's network helper), zstd, nftables),
 creates the `ghrunner` user (never in `sudo`, `docker`, `lxd` or `kvm`) with its own subordinate IDs,
 keeps its services running without a login, starts its rootless dockerd, and loads an nftables table
 (`inet gh_runner_egress`, next to ufw) that drops everything that user sends to the LAN, the tailnet,
