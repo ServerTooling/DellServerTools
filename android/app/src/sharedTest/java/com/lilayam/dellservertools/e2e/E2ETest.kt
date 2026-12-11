@@ -171,7 +171,7 @@ abstract class E2ETest {
     private val deckFoldersTag = Regex("^(claude-new-node|claude-(kind|create).*|claude-new-.*|folders-.*|show-.*|folder-(?!waiting-|answer-|open-menu$).+)$")
     private val deckMenuTag = Regex("^(restart|log|autostart|autostart-item|move|rename|pin|unpin|hide)-(.+)$")
     private val deckFolderTag = Regex(
-        "^(chat|speak|sessions|start|stop|key-[a-z0-9]+|mode-[a-z]+|inapp-untrusted|inapp|feed-toggle|feed|disk|worktrees|health|stats|output|open|rc|" +
+        "^(chat|speak|sessions|start|stop|key-[a-z0-9]+|mode-[a-z]+|inapp-untrusted|inapp|feed-key-[a-z0-9]+|feed-toggle|feed|disk|worktrees|health|stats|output|open|rc|" +
             "folder-waiting-[^-]+|folder-answer-[^-]+)-(.+)$",
     )
 
