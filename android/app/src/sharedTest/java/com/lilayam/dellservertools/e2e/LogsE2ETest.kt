@@ -48,7 +48,13 @@ class LogsE2ETest : E2ETest() {
         type("field-port", port.toString(), replace = true)
         type("field-pair-code", "123456")
         tap("save")
-        if (expectOnline) waitForText("Online")
+        if (expectOnline) {
+            waitForText("Online")
+            // The "Paired with ..." snackbar would sit over the Logs form's Save button.
+            waitUntil(15_000) {
+                compose.onAllNodes(androidx.compose.ui.test.hasText("Paired with", substring = true)).fetchSemanticsNodes().isEmpty()
+            }
+        }
     }
 
     private fun openLogs() {
