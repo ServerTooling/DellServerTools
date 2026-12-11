@@ -198,7 +198,9 @@ func (l *Listener) Run(ctx context.Context) error {
 		err = l.run(ctx)
 	}
 	if ctx.Err() != nil {
-		// Shutting down mid-request (opening a session, handling a message) is not a failure.
+		// Shutting down mid-request (opening a session, handling a message) is not a failure. Nothing
+		// is destroyed on the way out: the next start adopts the runners that are still up.
+		l.log().Info("stopped listening; runners keep running", "listener", l.Name())
 		return nil
 	}
 	return err
@@ -236,6 +238,10 @@ func (l *Listener) run(ctx context.Context) error {
 	// warm spares get a fresh window instead of being dropped at once.
 	if f, err := l.survey(ctx); err == nil && f.live > 0 {
 		l.lastJob = l.now()
+		// Runners outlive this process (their containers belong to the host, not to the service), so a
+		// restart finds them here: busy ones finish their jobs, idle ones stay registered for the next.
+		l.log().Info("runners found at start, left running", "listener", l.Name(), "busy", f.busy,
+			"provisioning", f.provisioning, "idle", f.live-f.busy-f.provisioning)
 	}
 
 	if _, err := l.claimWaiting(ctx, sess); err != nil {
