@@ -85,10 +85,12 @@ abstract class E2ETest {
         // A save the last test's app made with apply() can still be queued; written after the delete below, it
         // would bring that test's devices back into the next one. Let it land first, then delete.
         runCatching { Class.forName("android.app.QueuedWork").getMethod("waitToFinish").invoke(null) }
-        listOf("profiles", "secrets", "trust").forEach {
+        listOf("profiles", "secrets", "trust", "loki").forEach {
             context.getSharedPreferences(it, Context.MODE_PRIVATE).edit().clear().commit()
             context.deleteSharedPreferences(it)
         }
+        // The app's own log waiting for Loki (logs/LogShipWorker): a test starts with none.
+        java.io.File(context.filesDir, "logs").deleteRecursively()
     }
 
     /** Sends the app to the background (stopped, as on the home screen), runs [whileAway], and brings it back. */
