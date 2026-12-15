@@ -19,6 +19,7 @@ import runs
 SPEC = "2026-01-31-dark-mode-design.md"
 TEXT = "# Dark mode\n\n## Goal\n\nA dark look.\n"
 PROJECT = ROOT / "buildme"
+ORIGIN = HOME / "origin.git"
 
 
 def git(*args, cwd=PROJECT):
@@ -78,6 +79,10 @@ class RunsTest(unittest.TestCase):
         git("init", "-q", "-b", "main")
         git("add", "README")
         git("commit", "-qm", "first")
+        shutil.rmtree(ORIGIN, ignore_errors=True)
+        self.addCleanup(shutil.rmtree, ORIGIN, True)
+        git("init", "-q", "--bare", str(ORIGIN))
+        git("remote", "add", "origin", str(ORIGIN))
         self.trust(PROJECT)
         self.write(TEXT)
 
@@ -130,6 +135,12 @@ class RunsTest(unittest.TestCase):
 
     def over(self, run_id):
         return self.until(run_id, lambda r: r["status"] != "running")
+
+    @staticmethod
+    def pushed():
+        """{branch: commit} of what the bare origin holds."""
+        out = git("for-each-ref", "--format=%(refname:short) %(objectname)", "refs/heads", cwd=ORIGIN)
+        return dict(line.split() for line in out.splitlines())
 
     def alert(self, run_id):
         sessions = self.api("GET", "/api/v1/sessions/state")[1]["sessions"]
@@ -244,6 +255,51 @@ class RunsTest(unittest.TestCase):
         self.assertEqual({"id": run_id, "status": "done"},
                          next(s["lastRun"] for s in self.api("GET", "/api/v1/specs")[1]["specs"] if s["spec"] == SPEC))
         self.assertEqual(201, self.start()[0], "an approved spec can be built again, next to the old worktree")
+
+    def test_a_finished_build_is_pushed_after_claude_and_only_its_branch(self):
+        calls = []
+        real = runs._git
+
+        def spy(path, env, *args, **kw):
+            calls.append(args)
+            return real(path, env, *args, **kw)
+
+        with mock.patch.object(runs, "_git", spy):
+            r = self.over(self.build())
+        self.assertEqual("done", r["status"])
+        self.assertEqual({"result": "pushed", "reason": None, "message": "Pushed", "detail": None, "url": None}, r["push"],
+                         "no URL for a remote that isn't on github.com")
+        where = PROJECT / r["worktree"]
+        self.assertEqual({r["branch"]: git("rev-parse", "HEAD", cwd=where)}, self.pushed(), "main stays where it is")
+        self.assertEqual(f"origin/{r['branch']}", git("rev-parse", "--abbrev-ref", "@{upstream}", cwd=where))
+        self.assertEqual([("push", "-u", "origin", r["branch"])], [a for a in calls if "push" in a])
+        self.assertFalse([a for a in calls if any("force" in x or x.startswith("+") for x in a)])
+        self.assertEqual(r["push"], self.api("GET", "/api/v1/runs")[1]["runs"][0]["push"])
+
+    def test_a_build_that_did_not_finish_is_never_pushed(self):
+        for word in ("half", "error", "crash"):  # blocked (steps left unticked), failed
+            with self.subTest(word):
+                r = self.over(self.build(word))
+                self.assertEqual(("failed", None), (r["status"], r["push"]))
+        run_id = self.build("hang")
+        self.until(run_id, lambda r: r["done"] == 1)
+        self.assertEqual(("stopped", None), (lambda r: (r["status"], r["push"]))(
+            self.api("POST", f"/api/v1/runs/{run_id}/stop", {})[1]["run"]))
+        run_id = self.build("hang")
+        self.until(run_id, lambda r: r["done"] == 1)
+        with mock.patch.object(runs, "TIMEOUT", 0):
+            self.assertEqual(("timed_out", None), (lambda r: (r["status"], r["push"]))(self.over(run_id)))
+        run_id = self.build("hang")
+        self.until(run_id, lambda r: r["done"] == 1)
+        d = chat.CHATS / server.RUNS.store.get(run_id)["chat"]
+        claude = fake_log()[-1]["pid"]
+        with server.RUNS.lock:
+            for pid in (chat.runner_info(d)["pid"], claude):
+                os.kill(pid, 9)
+            time.sleep(0.2)
+            runs.Runs(server.ENV, server.GIT_ENV).recover()
+        self.assertEqual(("interrupted", None), (lambda r: (r["status"], r["push"]))(self.detail(run_id)["run"]))
+        self.assertEqual({}, self.pushed())
 
     def test_a_build_that_goes_wrong_needs_attention_until_dismissed(self):
         for word, error in {"half": "2 of 3 steps not done", "noplan": "without a plan", "error": "usage limit",

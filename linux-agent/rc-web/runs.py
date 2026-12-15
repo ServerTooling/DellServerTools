@@ -509,7 +509,7 @@ class Runs:
     def view(self, r, detail=False):
         asks = r["asks"] if r["status"] == RUNNING else []
         out = {k: r[k] for k in ("id", "folder", "spec", "title", "status", "error", "summary", "branch", "worktree",
-                                 "commits", "created", "ended", "done", "total", "tokens")}
+                                 "commits", "created", "ended", "done", "total", "tokens", "push")}
         out["group"] = "active" if r["status"] == RUNNING else \
             "attention" if r["status"] in ATTENTION and not r["dismissed"] else "history"
         out["asks"] = asks
@@ -769,7 +769,63 @@ class Runs:
             chat.stop_runner(d)
         self._follow(run_id)
         code, n = _git(Path(r["path"]) / r["worktree"], self.git_env, "rev-list", "--count", f"{r['base']}..{r['branch']}")
-        self.store.update(run_id, status=status, error=error, ended=time.time(), asks=[],
+        # Claude is gone by now; the result is in before the status, which a client stops asking at.
+        push = self._push(r, self.store.push_on(r["path"])) if status == DONE else None
+        self.store.update(run_id, status=status, error=error, ended=time.time(), asks=[], push=push,
                           commits=int(n) if code == 0 and n.isdecimal() else None)
         if d and (d / "meta.json").exists():
             chat.delete_chat(d.name)
+
+    # ------------------------------------------------------------------ pushing
+
+    def _push(self, r, switched_on=True):
+        """A done run's push result (API.md "Pushing a finished build"): the checks, the project's privacy scan, then
+        exactly `git push -u origin <run branch>`. Its failing never changes the run's status."""
+        if not switched_on:
+            return _not_pushed("switched_off")
+        try:
+            where, env = Path(r["path"]) / r["worktree"], self.git_env
+            data = read_inside(r["path"], (*r["worktree"].split("/"), *r["plan"].split("/")), MAX_PLAN_BYTES)
+            steps = plan_steps(data.decode("utf-8", "replace")) if data is not None else []
+            if not steps or not all(s["done"] for s in steps):
+                return _not_pushed("unticked")
+            code, n = _git(where, env, "rev-list", "--count", f"{r['base']}..{r['branch']}")
+            if code or not n.isdecimal() or int(n) == 0:
+                return _not_pushed("no_commits")
+            code, changes = _git(where, env, "status", "--porcelain")
+            if code or changes:
+                return _not_pushed("uncommitted")
+            code, remote = _git(where, env, "remote", "get-url", "origin")
+            if code:
+                return _not_pushed("no_origin")
+            found = self._scan(r, where)
+            if found is not None:
+                return _not_pushed("privacy_scan", found)
+            code, out = _git(where, env, "push", "-u", "origin", r["branch"], timeout=PUSH_TIMEOUT)
+        except OSError as e:
+            code, out = 1, f"The push couldn't run ({type(e).__name__})."
+        if code:
+            return {"result": "push_failed", "reason": None, "message": "Push failed",
+                    "detail": scrub(out)[-MAX_EVENT_TEXT:] or "git push failed.", "url": None}
+        return {"result": "pushed", "reason": None, "message": "Pushed", "detail": None,
+                "url": compare_url(remote, r["branch"])}
+
+    def _scan(self, r, where):
+        """The privacy scan's report on the files the branch changes, or None when it is clean or the project has no
+        scan. The script is the user's checkout's, not the branch's: what is being checked can't loosen the check."""
+        script = Path(r["path"]).joinpath(*PRIVACY_SCAN)
+        if not script.is_file():
+            return None
+        code, names = _git(where, self.git_env, "-c", "core.quotePath=false", "diff", "--name-only", "--diff-filter=d",
+                           f"{r['base']}..{r['branch']}")
+        if code:
+            return "The changed files couldn't be listed for the scan."
+        files = [f"./{n}" for n in names.splitlines() if n]
+        if not files:
+            return None
+        try:
+            p = subprocess.run(["bash", str(script), *files], cwd=where, capture_output=True, text=True, errors="replace",
+                               stdin=subprocess.DEVNULL, timeout=PUSH_TIMEOUT, env=self.env)
+        except (OSError, subprocess.TimeoutExpired):
+            return "The privacy scan didn't finish."
+        return None if p.returncode == 0 else ((p.stdout + p.stderr).strip()[-MAX_EVENT_TEXT:] or "It reported a problem.")
