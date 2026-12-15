@@ -36,6 +36,8 @@ data class ClaudeSpec(
     /** Only when the spec was read by itself. */
     val text: String = "",
     val lastRun: String? = null,
+    /** The project's "Push finished builds" switch; null from an older agent, which never pushes. */
+    val push: Boolean? = null,
 )
 
 enum class RunStatus(val wire: String, val label: String) {
@@ -70,6 +72,39 @@ data class RunStep(val text: String, val done: Boolean)
 
 data class RunEvent(val seq: Long, val type: String, val text: String)
 
+enum class PushResult(val wire: String) {
+    PUSHED("pushed"),
+    NOT_PUSHED("not_pushed"),
+    PUSH_FAILED("push_failed"),
+    ;
+
+    companion object {
+        fun of(wire: String) = entries.firstOrNull { it.wire == wire }
+    }
+}
+
+/** What became of a finished build's push (API.md "Pushing a finished build"); the agent pushes, never Claude. */
+data class RunPush(
+    val result: PushResult,
+    /** Why it wasn't pushed (`switched_off`, `uncommitted`, …), or null. */
+    val reason: String?,
+    /** One line to show as it is. */
+    val message: String,
+    /** The privacy scan's output or git's error, or null. */
+    val detail: String?,
+    private val url: String?,
+) {
+    /** GitHub's page for opening a pull request from the branch; null for other hosts. */
+    val prUrl: String? get() = url?.takeIf { it.startsWith("https://github.com/") }
+
+    /** The button that pushes on the user's tap: "Push again" after a failure, "Push" when switched off. */
+    val action: String? get() = when {
+        result == PushResult.PUSH_FAILED -> "Push again"
+        result == PushResult.NOT_PUSHED && reason == "switched_off" -> "Push"
+        else -> null
+    }
+}
+
 data class ClaudeRun(
     val id: String,
     val folder: String,
@@ -92,6 +127,8 @@ data class ClaudeRun(
     val asks: List<RunAsk>,
     val steps: List<RunStep> = emptyList(),
     val mode: PermissionMode? = null,
+    /** Only for a run that ended done. */
+    val push: RunPush? = null,
 ) {
     val active: Boolean get() = group == RunGroup.ACTIVE
 
@@ -122,7 +159,14 @@ object ClaudeBuildsJson {
     fun spec(o: JSONObject) = ClaudeSpec(
         o.optString("folder"), o.optString("spec"), o.text("title") ?: o.optString("spec"), o.optString("hash"),
         SpecApproval.of(o.optString("state")), o.text("problem"), o.optString("text"), o.optJSONObject("lastRun")?.text("id"),
+        if (o.has("push") && !o.isNull("push")) o.optBoolean("push") else null,
     )
+
+    private fun push(o: JSONObject?): RunPush? {
+        if (o == null) return null
+        val result = PushResult.of(o.optString("result")) ?: return null
+        return RunPush(result, o.text("reason"), o.text("message") ?: result.wire, o.text("detail"), o.text("url"))
+    }
 
     fun specs(o: JSONObject) = o.optJSONArray("specs").map(::spec)
 
@@ -139,6 +183,7 @@ object ClaudeBuildsJson {
             asks = o.optJSONArray("asks").map { RunAsk(it.optString("id"), it.optString("tool"), it.optString("summary"), it.optString("detail")) },
             steps = o.optJSONArray("steps").map { RunStep(it.optString("text"), it.optBoolean("done")) },
             mode = PermissionMode.fromWire(o.text("permissionMode")),
+            push = push(o.optJSONObject("push")),
         )
     }
 
@@ -295,6 +340,23 @@ class ClaudeBuilds(private val scope: CoroutineScope, private val pollMs: Long =
     fun stop() = onRun(always = true) { c, id -> c.stopRun(id) }
 
     fun dismiss() = onRun { c, id -> c.dismissRun(id) }
+
+    /** The user's "Push again" or "Push": the agent repeats its checks and pushes the build's branch. */
+    fun push() = onRun { c, id -> c.pushRun(id) }
+
+    /** The "Push finished builds" switch of the project whose spec is on screen. */
+    fun setPush(on: Boolean) {
+        val folder = _state.value.reading?.spec?.folder ?: return
+        act({ c ->
+            val now = c.setPushSetting(folder, on)
+            _state.update { st ->
+                st.copy(
+                    reading = st.reading?.let { r -> if (r.spec.folder == folder) r.copy(spec = r.spec.copy(push = now)) else r },
+                    specs = st.specs.map { if (it.folder == folder) it.copy(push = now) else it },
+                )
+            }
+        })
+    }
 
     fun answer(ask: RunAsk, allow: Boolean) = onRun { c, id -> c.answerRun(id, ask.id, allow) }
 

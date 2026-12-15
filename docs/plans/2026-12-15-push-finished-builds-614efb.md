@@ -32,7 +32,7 @@ Steps:
 - [x] Agent: test and code for the switch (`push` on specs, `POST specs/settings`), switched off → "Not pushed: switched off", on-demand push works
 - [x] Agent: Claude's disallowed tools still include `git push`, `git merge`, `gh pr`; prompt still says never push (test)
 - [x] Agent docs: API.md "Specs and runs" (push result, `runs/<id>/push`, `specs/settings`, spec `push`), linux-agent CLAUDE.md, Home prompt if it mentions never pushing
-- [ ] App core: `ClaudeRun.push`, `ClaudeSpec.push`, client calls `pushRun` and `setPushSetting`, `ClaudeBuilds.push()` and `setPush()`, JSON parsing unit tests
+- [x] App core: `ClaudeRun.push`, `ClaudeSpec.push`, client calls `pushRun` and `setPushSetting`, `ClaudeBuilds.push()` and `setPush()`, JSON parsing unit tests
 - [ ] Fake builds backend (`FakeAgentBuilds`): push results, `runs/<id>/push`, `specs/settings`
 - [ ] Android Builds screen: Pushed + Open PR, not-pushed reason, Push again, switched-off Push, the switch, the new "Build it" text; E2E tests
 - [ ] Windows Builds screen: the same, with `BuildsUiTest` tests

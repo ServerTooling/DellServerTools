@@ -51,4 +51,26 @@ class SpecSectionsTest {
         assertEquals("Needs permission · 3 of 4 steps · 2m", later.copy(asks = listOf(RunAsk("1", "Bash", "", ""))).headline(220))
         assertEquals("Failed · 3 of 4 steps · 5m", later.copy(status = RunStatus.FAILED, group = RunGroup.ATTENTION, ended = 400).headline(9999))
     }
+
+    @Test
+    fun `a finished run's push result is read, and only an older agent's runs have none`() {
+        fun run(push: String) = ClaudeBuildsJson.run(org.json.JSONObject("""{"id":"a","status":"done","group":"history","created":1,
+            "ended":2,"done":3,"total":3,"title":"X","push":$push}"""))
+        val pushed = run("""{"result":"pushed","reason":null,"message":"Pushed","detail":null,
+            "url":"https://github.com/example-org/example-repo/compare/claude-run/x?expand=1"}""").push!!
+        assertEquals(PushResult.PUSHED to "Pushed", pushed.result to pushed.message)
+        assertEquals("https://github.com/example-org/example-repo/compare/claude-run/x?expand=1", pushed.prUrl)
+        assertNull(pushed.action)
+        assertNull(run("""{"result":"pushed","message":"Pushed","url":"javascript:alert(1)"}""").push!!.prUrl, "only GitHub pages open")
+        assertNull(run("""{"result":"pushed","message":"Pushed","url":null}""").push!!.prUrl)
+        val off = run("""{"result":"not_pushed","reason":"switched_off","message":"Not pushed: switched off","detail":null,"url":null}""").push!!
+        assertEquals("Push" to "Not pushed: switched off", off.action to off.message)
+        assertNull(run("""{"result":"not_pushed","reason":"uncommitted","message":"Not pushed: the worktree has uncommitted changes"}""").push!!.action)
+        val failed = run("""{"result":"push_failed","reason":null,"message":"Push failed","detail":"rejected","url":null}""").push!!
+        assertEquals(Triple(PushResult.PUSH_FAILED, "Push again", "rejected"), Triple(failed.result, failed.action, failed.detail))
+        assertNull(run("null").push)
+        assertNull(run("""{"result":"something new"}""").push)
+        assertNull(ClaudeBuildsJson.spec(org.json.JSONObject("""{"folder":"f","spec":"s"}""")).push, "an older agent never pushes")
+        assertEquals(false, ClaudeBuildsJson.spec(org.json.JSONObject("""{"folder":"f","spec":"s","push":false}""")).push)
+    }
 }
