@@ -157,12 +157,15 @@ class ClaudeChatIntegrationTest {
         sync.start(scope)
         try {
             voice.input(VoiceInput.MicTapped)
-            speech.input.say("Hi, hello, can you hear me?")
+            // A slow turn: Claude is still working while the user goes on. A first reply arriving before the test saw
+            // "One sec." would cut that line off and the rest would not apply, which a busy CI runner did once.
+            speech.input.say("Hi, hello, can you hear me? Take it slow.")
             waitFor("the status line") { speech.output.statusSaying != null }
             speech.output.finishStatus()  // the background mic opens once "One sec." is said
             // Said while Claude works on the first: goes out as a second message, without waiting for the reply.
             speech.input.say("And a second question.")
             waitFor("both messages") { agent.chat.sent.size == 2 }
+            agent.chat.finishSlow(chat, "<spoken>Yes, I can hear you.</spoken> Taking it slow.")
             waitFor("the reply to be spoken") { speech.output.speaking }
             // Talking over the reply: nobody listens, the voice goes on.
             speech.input.say("Wait, one more thing.")
@@ -175,7 +178,7 @@ class ClaudeChatIntegrationTest {
             waitFor("the mic to open") { speech.input.listening }
             speech.input.say("Wait, one more thing.")
             waitFor("the third message") { agent.chat.sent.size == 3 }
-            assertEquals(listOf("Hi, hello, can you hear me?", "And a second question.", "Wait, one more thing."),
+            assertEquals(listOf("Hi, hello, can you hear me? Take it slow.", "And a second question.", "Wait, one more thing."),
                 agent.chat.sent.map { it.text })
             assertEquals(0, agent.chat.interrupts)
             assertTrue(speech.echoRisks.isEmpty(), speech.echoRisks.toString())
