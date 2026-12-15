@@ -21,7 +21,9 @@ only; no pip packages, no new dependencies. Unrelated to the Gradle build.
 - `rc-web/runs.py` — specs (`docs/specs/*-design.md`), approvals bound to a spec's SHA-256, and builds: one at a time, each a
   hidden chat (reserved folder `.runs`) in its own git worktree, followed into `~/.local/share/claude-control/runs/runs.db`.
   Only a paired device's signed request may approve or start one: never add a tool, socket op or CLI command for it.
-  Worktrees and branches are never deleted.
+  Worktrees and branches are never deleted. A cleanly finished build's branch is pushed by the agent's own code after
+  Claude has ended (`Runs._push`: `git push -u origin <run branch>` only, never forced); Claude itself stays denied
+  `git push`, `git merge` and `gh pr`.
 - `install.sh` — installs into `~/.local/share/claude-control/<version>/` + `current` symlink, writes the user units;
   `--activate` is what an update runs. `build-release.sh OUTDIR` — the release tarball + `SHA256SUMS`.
 - `VERSION` — the lowest version the next release may get; releases number themselves (see Release below).

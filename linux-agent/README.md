@@ -58,8 +58,11 @@ server's name and whether it started. Claude runs only once you write to it.
 
 **Builds**: ask Home for a design and it writes `docs/specs/YYYY-MM-DD-<topic>-design.md` in the project. Read and approve it
 under Builds in the app, then start the build there. Claude works in `.claude/worktrees/run-…` on its own `claude-run/…`
-branch, one build at a time and at most 12 hours (`RC_RUN_TIMEOUT`, seconds); it never pushes or merges. Look at the branch
-afterwards, and remove it with `git worktree remove` when you no longer need it: the agent never does.
+branch, one build at a time and at most 12 hours (`RC_RUN_TIMEOUT`, seconds); Claude never pushes or merges. When the build
+finishes cleanly, the agent pushes its branch to `origin` (`git push -u origin <branch>`, after the project's
+`pve-runners/scripts/privacy-scan.sh` if it has one), and the app links to GitHub's page for opening a pull request; switch
+"Push finished builds" off for a project in the app to keep its branches local. Nothing is ever merged. Remove a worktree
+with `git worktree remove` when you no longer need it: the agent never does.
 
 ## Updates
 

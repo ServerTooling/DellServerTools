@@ -3,7 +3,8 @@
 A spec is `docs/specs/YYYY-MM-DD-<topic>-design.md` in a project folder (the Home assistant writes them). The user reads
 it in the app and approves its exact text: the approval holds the file's SHA-256, so a changed spec must be approved
 again. A run builds one approved spec in its own git worktree, `<project>/.claude/worktrees/run-…`, on its own branch
-`claude-run/…`. Worktrees and branches are never deleted here.
+`claude-run/…`. Worktrees and branches are never deleted here. A run that finishes cleanly has its branch pushed to
+`origin` by this module once Claude has ended (Runs._push), never by Claude, which stays denied git push.
 
 A run is a hidden in-app chat (chat_runner.py, reserved folder chat.RUNS_FOLDER): same scrubbed environment, permission
 questions and systemd scope, so it goes on while the agent restarts. The agent follows its event log and copies it to
