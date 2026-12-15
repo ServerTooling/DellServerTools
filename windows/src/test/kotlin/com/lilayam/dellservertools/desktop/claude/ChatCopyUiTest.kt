@@ -44,12 +44,12 @@ class ChatCopyUiTest {
     private val log = "error: line\n".repeat(500)
     private val markdown = "## Plan\n\n- **first** step\n- then `npm test`"
 
-    private fun ComposeUiTest.chat(sync: ChatSyncState): FakeClipboard {
+    private fun ComposeUiTest.chat(sync: ChatSyncState, canReact: Boolean = false): FakeClipboard {
         val clipboard = FakeClipboard()
         val controller = ClaudeChatController(CoroutineScope(SupervisorJob() + Dispatchers.Default), Files.createTempDirectory("dst-ui").toFile())
         setContent {
             CompositionLocalProvider(LocalClipboardManager provides clipboard) {
-                ChatPanel(ClaudeChatUiState(sync = sync), controller, pickFiles = { emptyList() }, openFile = {})
+                ChatPanel(ClaudeChatUiState(sync = sync, canReact = canReact), controller, pickFiles = { emptyList() }, openFile = {})
             }
         }
         waitForIdle()
@@ -119,5 +119,14 @@ class ChatCopyUiTest {
         assertTrue(onAllNodes(hasText("Working on it") and hasAnyAncestor(hasTestTag("msg-selectable")), useUnmergedTree = true)
             .fetchSemanticsNodes().isEmpty())
         assertEquals(null, clipboard.copied)
+    }
+
+    @Test
+    fun `the React link still opens the emoji next to the selectable reply`() = runComposeUiTest {
+        chat(ChatSyncState(events = typed, connected = true), canReact = true)
+        onNodeWithTag("msg-react-a5").performClick()
+        waitForIdle()
+        onNodeWithTag("msg-react-row").assertExists()
+        onNodeWithTag("react-heart").assertExists()
     }
 }
