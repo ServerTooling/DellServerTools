@@ -30,7 +30,9 @@ class Services(
     val reminders: com.lilayam.dellservertools.desktop.reminders.ReminderController by lazy {
         com.lilayam.dellservertools.desktop.reminders.ReminderController(
             dataDir?.let { com.lilayam.dellservertools.core.JsonFileStore(java.io.File(it, "reminders.json")) }
-                ?: com.lilayam.dellservertools.core.MemoryTextStore())
+                ?: com.lilayam.dellservertools.core.MemoryTextStore(),
+            // Task Scheduler starts a closed app for a reminder (installed copies on Windows only).
+            wake = if (dataDir != null) com.lilayam.dellservertools.desktop.reminders.TaskSchedulerWake.forThisComputer() else null)
     }
 
     /** The app's log for Grafana Loki: the spool file and the settings (token in [secrets]). */

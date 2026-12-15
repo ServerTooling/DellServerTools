@@ -34,17 +34,19 @@ fun main(args: Array<String>) {
     val services = Services.open(AppDirs.default())
     val shared = com.lilayam.dellservertools.desktop.share.ShareInbox.fromArgs(args.toList())
     // One copy only: a second start (Explorer's Send to while the app is open) hands its text over and exits.
+    val woken = com.lilayam.dellservertools.desktop.reminders.TaskSchedulerWake.WAKE_ARG in args
     if (!services.share.acquireSingleInstance()) {
-        services.share.post(shared)
+        // Task Scheduler's wake-up while the app already runs: it announces the reminder itself, nothing to hand over.
+        if (!woken) services.share.post(shared)
         return
     }
     shared?.let(services.share::offer)
     // The "Send to > Claude memory" entry, Windows' stand-in for Android's share sheet (installed copies only).
     Thread { com.lilayam.dellservertools.desktop.share.SendToShortcut.ensure() }.apply { isDaemon = true }.start()
-    runApp(services)
+    runApp(services, woken)
 }
 
-private fun runApp(services: Services) = application {
+private fun runApp(services: Services, woken: Boolean) = application {
     val scope = rememberControllerScope()
     val tray = rememberTrayState()
     // The app's log for Grafana Loki: crash handler, sends after errors and every 15 minutes while it runs.
@@ -72,11 +74,13 @@ private fun runApp(services: Services) = application {
     }
     // Reminders: tray notifications while the app runs; ones missed while it was closed are announced at this start.
     DisposableEffect(Unit) {
-        services.reminders.start(scope, notify = { a -> tray.sendNotification(Notification(a.title, a.text, Notification.Type.Info)) })
+        services.reminders.start(scope, notify = { a -> tray.sendNotification(Notification(a.title, a.text, Notification.Type.Info)) },
+            woken = woken)
         onDispose { services.reminders.stop() }
     }
     var window by remember { mutableStateOf<ComposeWindow?>(null) }
-    val windowState = rememberWindowState()
+    // Started by Task Scheduler for a reminder: the tray notification is the point, the window stays minimized.
+    val windowState = rememberWindowState(isMinimized = woken)
     val showWindow = {
         windowState.isMinimized = false
         window?.apply { isVisible = true; toFront(); requestFocus() }

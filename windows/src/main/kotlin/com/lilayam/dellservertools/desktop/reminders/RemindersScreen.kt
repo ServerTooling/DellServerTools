@@ -65,7 +65,12 @@ fun RemindersScreen(controller: ReminderController, onBack: () -> Unit) {
                 }
             }
             item(key = "reminders/info") {
-                Text("Reminders alert from the system tray while this app is running. Close it and they wait; you see them here next time.",
+                Text(if (controller.wakesWhenClosed) {
+                    "Reminders alert from the system tray. When the app is closed, Windows starts it at the reminder's time " +
+                        "(a Task Scheduler task for you, no admin rights). If the computer was off, you see them here next time."
+                } else {
+                    "Reminders alert from the system tray while this app is running. Close it and they wait; you see them here next time."
+                },
                     fontSize = 12.sp, modifier = Modifier.testTag("reminders-info"))
             }
             if (state.reminders.isEmpty()) item(key = "reminders/empty") { Text("No reminders yet. Press Add.", modifier = Modifier.testTag("reminders-empty")) }
