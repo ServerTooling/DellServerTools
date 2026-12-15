@@ -114,10 +114,48 @@ object WindowsUpdate {
         }
     }
 
-    /** The command that installs [msi] (msiexec shows its own UI; the running app should exit afterwards). */
-    fun installCommand(msi: File): List<String> = listOf("msiexec", "/i", msi.absolutePath)
+    /** Where the quiet installer writes "<version> <msiexec exit code>" for the next start to report. */
+    const val RESULT_FILE = "last-install.txt"
 
-    fun launchInstaller(msi: File, start: (List<String>) -> Unit = { ProcessBuilder(it).start() }) = start(installCommand(msi))
+    /**
+     * The PowerShell that installs [msi] once the app (process [pid]) has exited: msiexec with no UI (`/qn`; the MSI
+     * is per user, so no admin prompt), a verbose log next to the MSI, the exit code into [RESULT_FILE], then [appExe]
+     * (the old copy if the install failed, so the user is never left without the app). Paths are single-quoted for
+     * PowerShell and double-quoted for msiexec, since the temp folder can contain spaces.
+     */
+    fun installScript(msi: File, version: String, pid: Long, appExe: String?): String {
+        fun q(s: String) = "'" + s.replace("'", "''") + "'"
+        val dir = msi.absoluteFile.parentFile
+        val log = File(dir, "install-$version.log").path
+        val result = File(dir, RESULT_FILE).path
+        return buildString {
+            append("\$ErrorActionPreference = 'Continue'\n")
+            append("Wait-Process -Id $pid -Timeout 120 -ErrorAction SilentlyContinue\n")
+            append("\$msiArgs = '/i \"' + ${q(msi.absolutePath)} + '\" /qn /norestart /l*v \"' + ${q(log)} + '\"'\n")
+            append("try { \$p = Start-Process -FilePath 'msiexec.exe' -ArgumentList \$msiArgs -Wait -PassThru; \$code = \$p.ExitCode }")
+            append(" catch { \$code = 'error' }\n")
+            append("Set-Content -LiteralPath ${q(result)} -Value (${q(version)} + ' ' + \$code) -Encoding ASCII\n")
+            if (!appExe.isNullOrBlank()) append("Start-Process -FilePath ${q(appExe)}\n")
+        }
+    }
+
+    /** The command line for [installScript] (encoded, so no quoting reaches cmd). */
+    fun installCommand(script: String): List<String> = listOf(
+        "powershell.exe", "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden",
+        "-EncodedCommand", java.util.Base64.getEncoder().encodeToString(script.toByteArray(Charsets.UTF_16LE)),
+    )
+
+    /** Starts the quiet install of [msi]; the caller exits right after. The version is read from the file name. */
+    fun launchInstaller(
+        msi: File,
+        pid: Long = ProcessHandle.current().pid(),
+        // Set by the jpackage launcher of the installed app; absent when run from Gradle (then nothing restarts).
+        appExe: String? = System.getProperty("jpackage.app-path"),
+        start: (List<String>) -> Unit = { ProcessBuilder(it).start() },
+    ) {
+        val version = msi.name.removePrefix("DellServerTools-").removeSuffix(".msi")
+        start(installCommand(installScript(msi, version, pid, appExe)))
+    }
 
     private fun fetchText(url: String): String {
         val conn = open(url)

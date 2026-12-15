@@ -78,7 +78,7 @@ class WindowsUpdateTest {
     }
 
     @Test
-    fun `download verifies the checksum and installer command uses msiexec`() {
+    fun `download verifies the checksum and the installer runs msiexec quietly`() {
         serve(release("windows-v0.2.0"))
         val rel = WindowsUpdate.checkForUpdate("0.1.0", url)!!
         val dest = File(Files.createTempDirectory("dst-upd").toFile(), "u.msi")
@@ -88,8 +88,32 @@ class WindowsUpdateTest {
         assertNotNull(progress.lastOrNull())
 
         var started: List<String>? = null
-        WindowsUpdate.launchInstaller(dest) { started = it }
-        assertEquals(listOf("msiexec", "/i", dest.absolutePath), started)
+        WindowsUpdate.launchInstaller(dest, pid = 4242, appExe = "C:\\Apps\\DellServerTools.exe") { started = it }
+        val cmd = started!!
+        assertEquals(listOf("powershell.exe", "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-EncodedCommand"), cmd.dropLast(1))
+        val script = String(java.util.Base64.getDecoder().decode(cmd.last()), Charsets.UTF_16LE)
+        assertEquals(WindowsUpdate.installScript(dest, "u", 4242, "C:\\Apps\\DellServerTools.exe"), script)
+    }
+
+    @Test
+    fun `the install script waits for the app, installs without UI, records the result and restarts the app`() {
+        val msi = File("/tmp/it's here/DellServerTools-1.2.3.msi")
+        val script = WindowsUpdate.installScript(msi, "1.2.3", 4242, "C:\\Users\\me\\AppData\\Local\\DellServerTools\\DellServerTools.exe")
+        val lines = script.lines()
+        val wait = lines.indexOfFirst { it.startsWith("Wait-Process -Id 4242") }
+        val install = lines.indexOfFirst { "msiexec.exe" in it }
+        val record = lines.indexOfFirst { it.startsWith("Set-Content") }
+        val restart = lines.indexOfFirst { it.startsWith("Start-Process -FilePath 'C:") }
+        assertTrue(wait in 0 until install && install < record && record < restart, script)
+        // Quiet, no reboot, with a log; single quotes in the path doubled for PowerShell, double quotes for msiexec.
+        assertTrue("/qn /norestart /l*v" in script, script)
+        assertTrue("'/i \"' + '${msi.absolutePath.replace("'", "''")}' + '\"" in script, script)
+        assertTrue("'${File(msi.absoluteFile.parentFile, WindowsUpdate.RESULT_FILE).path.replace("'", "''")}'" in lines[record], script)
+        assertTrue("('1.2.3' + ' ' + \$code)" in lines[record], script)
+        // Never asks for admin rights.
+        assertFalse("RunAs" in script || "ALLUSERS" in script, script)
+        // Run from Gradle (no launcher path): nothing to restart.
+        assertTrue(WindowsUpdate.installScript(msi, "1.2.3", 1, null).lines().none { it.startsWith("Start-Process") })
     }
 
     @Test

@@ -17,6 +17,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -31,6 +32,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.graphics.toComposeImageBitmap
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -61,11 +63,14 @@ fun ProfilesScreen(
     val profiles by services.profiles.collectAsState()
     var importError by remember { mutableStateOf<String?>(null) }
     val update = updates?.state?.collectAsState()?.value
-    LaunchedEffect(updates) { updates?.checkNow() }
+    LaunchedEffect(updates) { updates?.checkIfDue() }
     Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text("Servers", style = MaterialTheme.typography.headlineSmall)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("Servers", style = MaterialTheme.typography.headlineSmall)
+        run {
+            // Wraps onto a second line in a narrow window instead of squeezing the last button.
+            @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+            androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 onReminders?.let { OutlinedButton(onClick = it, modifier = Modifier.testTag("open-reminders")) { Text("Reminders") } }
                 onLogs?.let { OutlinedButton(onClick = it, modifier = Modifier.testTag("open-logs")) { Text("Logs") } }
                 onAddLinuxPc?.let { OutlinedButton(onClick = it, modifier = Modifier.testTag("addLinuxPc")) { Text("Add Linux PC (Claude)") } }
@@ -93,17 +98,46 @@ fun ProfilesScreen(
             }
         }
         importError?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.testTag("importError")) }
+        if (updates != null && update != null) {
+            // Android keeps this in its About dialog; here it sits where the update banner appears.
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                Text("Version ${update.installedVersion}", style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.testTag("app-version"))
+                TextButton(onClick = { updates.checkNow() }, enabled = !update.checking && update.progress == null,
+                    modifier = Modifier.testTag("check-update")) {
+                    Text(if (update.checking) "Checking..." else "Check for updates")
+                }
+                update.message?.let { Text(it, modifier = Modifier.testTag("update-message")) }
+                update.error?.let {
+                    Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.testTag("updateError"))
+                }
+                if (update.message != null || update.error != null) {
+                    TextButton(onClick = updates::clearMessage, modifier = Modifier.testTag("update-message-ok")) { Text("OK") }
+                }
+            }
+        }
         update?.available?.let { r ->
             Card(Modifier.fillMaxWidth().testTag("updateBanner")) {
-                Row(Modifier.padding(12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text("Version ${r.displayName} is available.", modifier = Modifier.padding(top = 10.dp))
-                    Button(onClick = { updates.install(onExit) }, enabled = update.progress == null, modifier = Modifier.testTag("installUpdate")) {
-                        Text(update.progress?.let { if (it >= 0) "Downloading ${(it * 100).toInt()}%" else "Downloading..." } ?: "Update")
+                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Update available: ${r.displayName}", fontWeight = FontWeight.SemiBold)
+                    val progress = update.progress
+                    if (progress != null) {
+                        if (progress >= 0f) LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())
+                        else LinearProgressIndicator(Modifier.fillMaxWidth())
+                        Text(if (progress >= 0) "Downloading ${(progress * 100).toInt()}%" else "Downloading...",
+                            style = MaterialTheme.typography.bodySmall, modifier = Modifier.testTag("update-progress"))
+                    } else {
+                        Text("Installs quietly in the background, no admin rights needed. The app closes and opens again on " +
+                            "the new version; your servers, pairings and saved passwords are kept.",
+                            style = MaterialTheme.typography.bodySmall)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(onClick = { updates?.install(onExit) }, modifier = Modifier.testTag("installUpdate")) { Text("Update") }
+                            TextButton(onClick = { updates?.dismiss() }, modifier = Modifier.testTag("update-later")) { Text("Later") }
+                        }
                     }
                 }
             }
         }
-        update?.error?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.testTag("updateError")) }
         if (profiles.isEmpty()) Text("No servers yet. Add an iDRAC6 or a Proxmox VE host.", modifier = Modifier.testTag("emptyHint"))
         LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             items(profiles, key = { it.id }) { p ->

@@ -152,4 +152,26 @@ class PortScreenshotTest {
         shows("reminders-info")
         shot("t1-reminders-wake")
     }
+
+    @Test
+    fun `render check for updates and the quiet update`() = runComposeUiTest {
+        if (out == null) return@runComposeUiTest
+        val s = Services.open(Files.createTempDirectory("dst-shot-upd").toFile())
+        val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Default)
+        var next: com.lilayam.dellservertools.desktop.update.WindowsRelease? = null
+        val c = com.lilayam.dellservertools.desktop.update.UpdateController(scope, installed = "1.0.13", check = { next },
+            download = { _, _, p -> p(0.42f); Thread.sleep(60_000) }, downloadDir = Files.createTempDirectory("dst-shot-dl").toFile())
+        setContent { App(s, c) }
+        onNodeWithTag("check-update").performClick()
+        shows("update-message")
+        shot("u1-up-to-date")
+        next = com.lilayam.dellservertools.desktop.update.WindowsRelease(listOf(1, 0, 14), "windows-v1.0.14", "m", "s", "p")
+        onNodeWithTag("check-update").performClick()
+        shows("updateBanner")
+        shot("u2-update-available")
+        onNodeWithTag("installUpdate").performClick()
+        shows("update-progress")
+        shot("u3-update-downloading")
+        scope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
+    }
 }
