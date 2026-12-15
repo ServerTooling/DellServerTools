@@ -55,6 +55,8 @@ fun ProfilesScreen(
     onAddRunnerManager: (() -> Unit)? = null,
     onReminders: (() -> Unit)? = null,
     onLogs: (() -> Unit)? = null,
+    notice: String? = null,
+    onDismissNotice: () -> Unit = {},
 ) {
     val profiles by services.profiles.collectAsState()
     var importError by remember { mutableStateOf<String?>(null) }
@@ -82,6 +84,12 @@ fun ProfilesScreen(
                     modifier = Modifier.testTag("import-jnlp"),
                 ) { Text("Import .jnlp") }
                 Button(onClick = onAdd, modifier = Modifier.testTag("addServer")) { Text("Add server") }
+            }
+        }
+        notice?.let {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(it, modifier = Modifier.padding(top = 10.dp).testTag("notice"))
+                TextButton(onClick = onDismissNotice, modifier = Modifier.testTag("notice-ok")) { Text("OK") }
             }
         }
         importError?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.testTag("importError")) }

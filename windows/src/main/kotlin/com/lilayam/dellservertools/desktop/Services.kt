@@ -40,6 +40,11 @@ class Services(
             com.lilayam.dellservertools.desktop.logs.LokiStore(dataDir?.let { java.io.File(it, "loki.json") }, secrets))
     }
 
+    /** Text handed to the app to remember (Send to, the tray, the command line); memory-only without a data folder. */
+    val share: com.lilayam.dellservertools.desktop.share.ShareInbox by lazy {
+        com.lilayam.dellservertools.desktop.share.ShareInbox(dataDir ?: java.nio.file.Files.createTempDirectory("dst-share").toFile())
+    }
+
     fun profile(id: String): ServerProfile? = _profiles.value.firstOrNull { it.id == id }
 
     /** Adds or replaces [profile]. The password (or Proxmox API token secret) is kept only when the profile remembers it. */
