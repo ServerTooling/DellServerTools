@@ -13,6 +13,8 @@ class FakeAgentBuilds {
 
     class Spec(val folder: String, val name: String, val title: String, @Volatile var text: String) {
         @Volatile var problem: String? = null
+        /** The project's "Push finished builds" switch. */
+        @Volatile var push = true
         @Volatile var approvedHash: String? = null
         val hash: String get() = MessageDigest.getInstance("SHA-256").digest(text.toByteArray()).joinToString("") { "%02x".format(it) }
         val state: String get() = when (approvedHash) { null -> "new"; hash -> "approved"; else -> "changed" }
@@ -28,6 +30,8 @@ class FakeAgentBuilds {
         @Volatile var done: Int? = null
         /** The open permission question's command. */
         @Volatile var ask: String? = null
+        /** What became of its push (API.md "Pushing a finished build"), or null. */
+        @Volatile var push: JSONObject? = null
         val events = CopyOnWriteArrayList<Pair<String, String>>()
 
         fun end(status: String, error: String? = null) {
@@ -40,6 +44,10 @@ class FakeAgentBuilds {
 
     val specs = CopyOnWriteArrayList<Spec>()
     val runs = CopyOnWriteArrayList<Run>()
+
+    /** Whether origin takes a push from `runs/<id>/push`. */
+    @Volatile
+    var remoteAccepts = true
 
     /** Every POST: the path after /api/v1/ and its body. */
     val posts = CopyOnWriteArrayList<Pair<String, JSONObject>>()
@@ -63,6 +71,13 @@ class FakeAgentBuilds {
                 s.approvedHash = s.hash
                 200 to JSONObject().put("spec", json(s))
             }
+            route == "specs/settings" -> {
+                val folder = req.optString("folder")
+                val mine = specs.filter { it.folder == folder }
+                if (mine.isEmpty() || !req.has("push")) return fail(400, "bad_request")
+                mine.forEach { it.push = req.getBoolean("push") }
+                200 to JSONObject().put("settings", JSONObject().put("folder", folder).put("push", req.getBoolean("push")))
+            }
             method == "GET" && route == "runs" -> 200 to JSONObject().put("runs", JSONArray(runs.reversed().map { json(it) }))
             method == "POST" && route == "runs" -> {
                 val s = spec(req.optString("folder"), req.optString("spec")) ?: return fail(404, "unknown_spec")
@@ -85,6 +100,10 @@ class FakeAgentBuilds {
                     "dismiss" -> run.group = "history"
                     "permission" -> run.ask = null
                     "permission_mode" -> run.mode = req.getString("mode")
+                    "push" -> {
+                        if (run.status != "done") return fail(409, "not_done", "Only a finished build is pushed.")
+                        run.push = if (remoteAccepts) pushed(PR_URL) else pushFailed("! [remote rejected] (pre-receive hook declined)")
+                    }
                     else -> return fail(404, "not_found")
                 }
                 200 to JSONObject().put("ok", true).put("run", json(run))
@@ -95,7 +114,7 @@ class FakeAgentBuilds {
     private fun fail(status: Int, code: String, message: String = code) = status to JSONObject().put("error", message).put("code", code)
 
     private fun json(s: Spec) = JSONObject().put("folder", s.folder).put("spec", s.name).put("title", s.title).put("hash", s.hash)
-        .put("state", s.state).put("problem", s.problem ?: JSONObject.NULL).put("lastRun", JSONObject.NULL)
+        .put("state", s.state).put("problem", s.problem ?: JSONObject.NULL).put("lastRun", JSONObject.NULL).put("push", s.push)
 
     private fun json(r: Run) = JSONObject().put("id", r.id).put("folder", r.folder).put("spec", "x").put("title", r.title)
         .put("status", r.status).put("group", r.group).put("error", r.error ?: JSONObject.NULL).put("summary", r.summary ?: JSONObject.NULL)
@@ -109,4 +128,19 @@ class FakeAgentBuilds {
         }))
         .put("steps", JSONArray((0 until if (r.done == null) 0 else 3).map { JSONObject().put("text", "Step ${it + 1}").put("done", it < (r.done ?: 0)) }))
         .put("permissionMode", if (r.group == "active") r.mode else JSONObject.NULL)
+        .put("push", r.push ?: JSONObject.NULL)
+
+    companion object {
+        const val PR_URL = "https://github.com/example-org/example-repo/compare/claude-run/x?expand=1"
+
+        fun pushed(url: String?) = push("pushed", null, "Pushed", null, url)
+
+        fun notPushed(reason: String, message: String, detail: String? = null) = push("not_pushed", reason, message, detail, null)
+
+        fun pushFailed(error: String) = push("push_failed", null, "Push failed", error, null)
+
+        private fun push(result: String, reason: String?, message: String, detail: String?, url: String?) = JSONObject()
+            .put("result", result).put("reason", reason ?: JSONObject.NULL).put("message", message)
+            .put("detail", detail ?: JSONObject.NULL).put("url", url ?: JSONObject.NULL)
+    }
 }
