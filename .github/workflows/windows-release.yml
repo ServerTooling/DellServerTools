@@ -13,13 +13,22 @@ on:
       # The app compiles the Android app's core as a shared source root: a core fix must reach Windows users too.
       - "android/app/src/main/java/com/lilayam/dellservertools/core/**"
       - ".github/workflows/windows-release.yml"
+  # A PR that changes how the MSI is built gets the Windows packaging run too (nothing is published), so a broken
+  # packaging step shows up before the merge instead of as a missing release after it.
+  pull_request:
+    paths:
+      - "windows/gradlew"
+      - "windows/build.gradle.kts"
+      - "windows/settings.gradle.kts"
+      - "windows/gradle/**"
+      - ".github/workflows/windows-release.yml"
   workflow_dispatch:
 
 permissions:
   contents: write
 
 concurrency:
-  group: windows-release
+  group: windows-release-${{ github.event_name == 'pull_request' && github.ref || 'main' }}
   cancel-in-progress: false
 
 jobs:
@@ -73,3 +82,21 @@ jobs:
           # --latest=false: only the Android release.yml may mark a release "latest".
           gh release create "windows-v${APP_VERSION_NAME}" "out/$name" "out/$name.sha256" \
             --title "Windows ${APP_VERSION_NAME}" --notes "Dell Server Tools for Windows ${APP_VERSION_NAME}" --latest=false
+
+  # PRs only: build the MSI on a Windows runner exactly as the release does, without publishing anything.
+  package-check:
+    if: github.event_name == 'pull_request'
+    runs-on: windows-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: bash
+        working-directory: windows
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - run: ./gradlew packageMsi --no-daemon
+      - run: ls build/compose/binaries/main/msi/*.msi

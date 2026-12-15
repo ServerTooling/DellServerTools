@@ -41,10 +41,27 @@ if [ ! -f "$DIST_FILE" ]; then
   download
 fi
 
+# The windows-latest runner's Git Bash no longer ships unzip (December 2026), so fall back to the JDK's jar,
+# which every build here has; jar keeps no file modes, hence the chmod.
+extract() {
+  if command -v unzip >/dev/null 2>&1; then
+    unzip -qo "$DIST_FILE" -d "$BOOTSTRAP_DIR"
+    return
+  fi
+  JAR=$(command -v jar 2>/dev/null || true)
+  if [ -z "$JAR" ] && [ -n "${JAVA_HOME:-}" ]; then JAR="$JAVA_HOME/bin/jar"; fi
+  if [ -z "$JAR" ]; then
+    echo "Neither unzip nor the JDK's jar is available to extract Gradle." >&2
+    exit 1
+  fi
+  (cd "$BOOTSTRAP_DIR" && "$JAR" xf "$DIST_FILE")
+  chmod +x "$DIST_DIR/bin/gradle"
+}
+
 if [ ! -d "$DIST_DIR" ]; then
   echo "Extracting $DIST_FILE"
   rm -rf "$DIST_DIR"
-  unzip -qo "$DIST_FILE" -d "$BOOTSTRAP_DIR"
+  extract
 fi
 
 exec "$DIST_DIR/bin/gradle" -p "$APP_HOME" "$@"
