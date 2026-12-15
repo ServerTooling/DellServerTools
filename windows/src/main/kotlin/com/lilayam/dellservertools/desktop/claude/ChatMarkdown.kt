@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -46,11 +45,14 @@ import com.lilayam.dellservertools.core.claude.MdBlock
 import com.lilayam.dellservertools.core.claude.MdSpan
 import com.lilayam.dellservertools.desktop.ExternalLinks
 
-/** Claude's reply text, its Markdown shown formatted (parsing lives in core) and selectable for copying. */
+/**
+ * Claude's reply text, its Markdown shown formatted (parsing lives in core). The chat's message container makes it
+ * selectable (a second SelectionContainer inside it breaks mouse selection).
+ */
 @Composable
 internal fun ReplyMarkdown(text: String) {
     val blocks = remember(text) { Markdown.parse(text) }
-    SelectionContainer { Blocks(blocks) }
+    Blocks(blocks)
 }
 
 @Composable

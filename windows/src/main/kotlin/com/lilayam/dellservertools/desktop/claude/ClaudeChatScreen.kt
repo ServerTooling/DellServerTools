@@ -1,5 +1,7 @@
 package com.lilayam.dellservertools.desktop.claude
 
+import androidx.compose.foundation.ContextMenuDataProvider
+import androidx.compose.foundation.ContextMenuItem
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -17,6 +19,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -45,7 +48,9 @@ import androidx.compose.ui.input.key.isCtrlPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -54,6 +59,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lilayam.dellservertools.core.ServerProfile
+import com.lilayam.dellservertools.core.claude.ChatCopy
 import com.lilayam.dellservertools.core.claude.ChatFile
 import com.lilayam.dellservertools.core.claude.ChatItem
 import com.lilayam.dellservertools.core.claude.ChatSendFailure
@@ -290,19 +296,21 @@ internal fun ChatPanel(state: ClaudeChatUiState, controller: ClaudeChatControlle
 private fun UserBubble(m: ChatItem.Message, controller: ClaudeChatController) {
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
         if (m.voice) Text("SPOKEN", fontFamily = FontFamily.Monospace, fontSize = 10.sp)
-        Column(
-            Modifier.widthIn(max = 560.dp)
-                .background(MaterialTheme.colorScheme.primaryContainer, RoundedCornerShape(6.dp))
-                .padding(12.dp).testTag("msg-user"),
-        ) {
-            m.files.forEach { f -> Text("📎 ${f.name} · ${size(f.size)}", fontFamily = FontFamily.Monospace, fontSize = 12.sp) }
-            if (m.text.isNotBlank()) {
-                val folded = remember(m.text) { LongMessage.preview(m.text) }
-                var expanded by remember(m.key) { mutableStateOf(false) }
-                Text(if (folded == null || expanded) m.text else folded)
-                if (folded != null) {
-                    TextButton(onClick = { expanded = !expanded }, modifier = Modifier.testTag("msg-expand")) {
-                        Text(if (expanded) "Show less" else LongMessage.showAllLabel(m.text))
+        CopyableMessage(ChatCopy.text(m)) {
+            Column(
+                Modifier.widthIn(max = 560.dp)
+                    .background(MaterialTheme.colorScheme.primaryContainer, RoundedCornerShape(6.dp))
+                    .padding(12.dp).testTag("msg-user"),
+            ) {
+                m.files.forEach { f -> Text("📎 ${f.name} · ${size(f.size)}", fontFamily = FontFamily.Monospace, fontSize = 12.sp) }
+                if (m.text.isNotBlank()) {
+                    val folded = remember(m.text) { LongMessage.preview(m.text) }
+                    var expanded by remember(m.key) { mutableStateOf(false) }
+                    Text(if (folded == null || expanded) m.text else folded)
+                    if (folded != null) {
+                        TextButton(onClick = { expanded = !expanded }, modifier = Modifier.testTag("msg-expand")) {
+                            Text(if (expanded) "Show less" else LongMessage.showAllLabel(m.text))
+                        }
                     }
                 }
             }
@@ -325,6 +333,20 @@ private fun UserBubble(m: ChatItem.Message, controller: ClaudeChatController) {
     }
 }
 
+/**
+ * A message whose text can be selected with the mouse (Ctrl+C and the right-click menu's Copy copy the selection); the
+ * right-click menu also has "Copy message" for the whole [copy]. Without [copy] (the reply still being written) it is
+ * shown as it is.
+ */
+@Composable
+private fun CopyableMessage(copy: String?, content: @Composable () -> Unit) {
+    if (copy == null) return content()
+    val clipboard = LocalClipboardManager.current
+    ContextMenuDataProvider(items = { listOf(ContextMenuItem("Copy message") { clipboard.setText(AnnotatedString(copy)) }) }) {
+        SelectionContainer(Modifier.testTag("msg-selectable")) { content() }
+    }
+}
+
 @Composable
 private fun MessageTime(time: Double, key: String) {
     val label = ChatTime.label(time, Instant.now(), ZoneId.systemDefault(), is24h = true) ?: return
@@ -342,19 +364,21 @@ private fun ReplyBlock(r: ChatItem.Reply, react: ((ChatItem.Reply, String) -> Un
     var picking by remember(r.key) { mutableStateOf(false) }
     val reactable = react != null && r.seq != null
     Column(Modifier.fillMaxWidth()) {
-        Column(Modifier.fillMaxWidth().testTag(if (r.key == "partial") "msg-partial" else "msg-claude")) {
-            if (r.voice && r.spoken != null) {
-                Text("SAID OUT LOUD", fontFamily = FontFamily.Monospace, fontSize = 10.sp)
-                Text("“${r.spoken}”", fontSize = 16.sp, modifier = Modifier.padding(top = 2.dp).testTag("msg-spoken"))
-                val details = SpokenText.details(r.text)
-                if (details.isNotBlank()) {
-                    Text(if (open) "▾ Full answer" else "▸ Full answer", fontFamily = FontFamily.Monospace, fontSize = 12.sp,
-                        modifier = Modifier.padding(top = 6.dp).clickable { open = !open }.testTag("msg-full-toggle"))
-                    if (open) ReplyMarkdown(details)
+        CopyableMessage(ChatCopy.text(r)) {
+            Column(Modifier.fillMaxWidth().testTag(if (r.key == "partial") "msg-partial" else "msg-claude")) {
+                if (r.voice && r.spoken != null) {
+                    Text("SAID OUT LOUD", fontFamily = FontFamily.Monospace, fontSize = 10.sp)
+                    Text("“${r.spoken}”", fontSize = 16.sp, modifier = Modifier.padding(top = 2.dp).testTag("msg-spoken"))
+                    val details = SpokenText.details(r.text)
+                    if (details.isNotBlank()) {
+                        Text(if (open) "▾ Full answer" else "▸ Full answer", fontFamily = FontFamily.Monospace, fontSize = 12.sp,
+                            modifier = Modifier.padding(top = 6.dp).clickable { open = !open }.testTag("msg-full-toggle"))
+                        if (open) ReplyMarkdown(details)
+                    }
+                } else {
+                    ReplyMarkdown(r.text)
+                    if (r.key == "partial") Text("Claude is writing…", fontStyle = FontStyle.Italic, fontSize = 12.sp)
                 }
-            } else {
-                ReplyMarkdown(r.text)
-                if (r.key == "partial") Text("Claude is writing…", fontStyle = FontStyle.Italic, fontSize = 12.sp)
             }
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
