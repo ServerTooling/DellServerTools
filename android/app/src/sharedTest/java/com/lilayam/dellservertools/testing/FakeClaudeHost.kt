@@ -41,6 +41,13 @@ class FakeClaudeHost : Closeable {
     @Volatile
     var updates = 0
 
+    /**
+     * Runs after an /info answer is built and before it is sent, outside the fake's lock: a test can hold one answer
+     * back with it (a slow reply arriving after a newer one).
+     */
+    @Volatile
+    var onInfo: (() -> Unit)? = null
+
     /** After an update, this many /info calls still answer as the old version (a slow restart). */
     @Volatile
     var staleInfoAfterUpdate = 0
@@ -273,7 +280,8 @@ class FakeClaudeHost : Closeable {
             override fun dispatch(request: RecordedRequest): MockResponse {
                 val path = request.path.orEmpty()
                 if (path.substringBefore('?') == "/api/v1/memory") memory.arrive(request.method.orEmpty(), path)
-                return if (path.startsWith("/api/v1/chat/events?")) waitForEvents(request) else handle(request)
+                if (path.startsWith("/api/v1/chat/events?")) return waitForEvents(request)
+                return handle(request).also { if (path == "/api/v1/info") onInfo?.invoke() }
             }
         }
         server.start(InetAddress.getByName("127.0.0.1"), 0)
