@@ -20,7 +20,7 @@ Steps:
 - [x] Windows: failing UI test `ChatCopyUiTest`: right-click Copy message on a user message, a folded long one, a reply and a voice reply with the Full answer collapsed; reply text inside a selection container; no Copy message on the partial reply.
 - [x] Windows: selectable message text with a "Copy message" right-click item in `UserBubble` and `ReplyBlock`; the new test and `ClaudeUiTest` (reactions) pass.
 - [x] Android: failing E2E tests in `ClaudeChatE2ETest`: long-press a reply shows emojis, Copy and Select text; Copy of a voice reply with collapsed Full answer puts the whole text on the clipboard and shows Copied; long-press a user message shows Copy and Select text but no emojis, and copies a folded message whole; Select text makes it selectable and tapping elsewhere restores the long-press.
-- [ ] Android: long-press action row (emojis when reactable, Copy, Select text) on `UserBubble` and `ReplyBlock`, Copied line, Select text mode that ends on a tap outside the message or when it scrolls away; the new tests and the reaction tests pass.
+- [x] Android: long-press action row (emojis when reactable, Copy, Select text) on `UserBubble` and `ReplyBlock`, Copied line, Select text mode that ends on a tap outside the message or when it scrolls away; the new tests and the reaction tests pass.
 - [ ] Full checks: `./gradlew test` in `windows/`.
 - [ ] Full checks: `./gradlew testDebugUnitTest` in `android/`.
 - [ ] Privacy scan: `pve-runners/scripts/privacy-scan.sh`, no new hits.

@@ -11,6 +11,7 @@ import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.hasContentDescription
@@ -23,6 +24,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
@@ -353,8 +355,9 @@ class ClaudeChatE2ETest : E2ETest() {
         waitForText("You said:", substring = true)
         compose.onNodeWithTag("msg-expand").assertTextEquals("Show all (500 lines)")
 
-        // Your own messages can't be reacted to: Copy and Select text only.
-        compose.onNodeWithTag("msg-user").performTouchInput { longClick() }
+        // Your own messages can't be reacted to: Copy and Select text only. The folded bubble is taller than
+        // Robolectric's small list: scrolled to, its top is on screen.
+        compose.onNodeWithTag("msg-user").performScrollTo().performTouchInput { longClick(Offset(centerX, 20f)) }
         waitForTag("msg-actions")
         assertTrue(none("msg-react-row"))
         assertTrue(none("react-heart"))
