@@ -163,6 +163,26 @@ class ClaudeControllersTest {
         assertTrue(c.state.value.error!!.contains("clock"), c.state.value.error)
     }
 
+    @Test
+    fun `an older reload finishing last does not undo a newer one`() {
+        val p = paired()
+        val c = ClaudeHostController(scope)
+        c.open(ClaudeAccess.client(services, p)!!)
+        waitFor("loaded") { c.state.value.info != null }
+        // The first reload reads info before the API key is set, then is held until the second one has finished.
+        val held = java.util.concurrent.CountDownLatch(1)
+        val first = java.util.concurrent.CountDownLatch(1)
+        agent.onInfo = { agent.onInfo = null; first.countDown(); held.await(10, java.util.concurrent.TimeUnit.SECONDS) }
+        c.reload()
+        assertTrue(first.await(5, java.util.concurrent.TimeUnit.SECONDS))
+        agent.apiKeyPresent = true
+        c.reload()
+        waitFor("newer reload") { c.state.value.info?.apiKeyPresent == true }
+        held.countDown()
+        Thread.sleep(500)
+        assertEquals(true, c.state.value.info?.apiKeyPresent)
+    }
+
     // ---- Control Deck ----
 
     private fun host(): ClaudeHostController {
