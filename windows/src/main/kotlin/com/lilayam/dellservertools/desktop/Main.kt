@@ -78,6 +78,11 @@ private fun runApp(services: Services, woken: Boolean) = application {
             woken = woken)
         onDispose { services.reminders.stop() }
     }
+    // App updates: checked at start and every few hours while the app sits in the tray; news goes to the tray.
+    val updates = remember {
+        UpdateController(scope, announce = { tray.sendNotification(Notification("Dell Server Tools", it, Notification.Type.Info)) })
+    }
+    LaunchedEffect(updates) { updates.startPeriodic() }
     var window by remember { mutableStateOf<ComposeWindow?>(null) }
     // Started by Task Scheduler for a reminder: the tray notification is the point, the window stays minimized.
     val windowState = rememberWindowState(isMinimized = woken)
@@ -102,16 +107,16 @@ private fun runApp(services: Services, woken: Boolean) = application {
                     clipboardText()?.let { services.share.offer(com.lilayam.dellservertools.desktop.share.SharedText(it)) }
                     showWindow()
                 })
+                Item("Check for updates", onClick = { updates.checkNow(fromTray = true) })
                 Item("Exit", onClick = ::exitApplication)
             },
         )
     }
     Window(onCloseRequest = ::exitApplication, state = windowState, title = "Dell Server Tools") {
         window = this.window
-        val windowScope = rememberControllerScope()
         // Minimized, or behind another app's window: the deck keeps refreshing, but the tray must still announce.
         val shown = !windowState.isMinimized && LocalWindowInfo.current.isWindowFocused
-        App(services, remember { UpdateController(windowScope) }, onExit = ::exitApplication, alerts = alerts,
+        App(services, updates, onExit = ::exitApplication, alerts = alerts,
             windowShown = shown)
     }
 }

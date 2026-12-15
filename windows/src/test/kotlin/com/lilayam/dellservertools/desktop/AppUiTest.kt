@@ -2,6 +2,8 @@ package com.lilayam.dellservertools.desktop
 
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -292,12 +294,40 @@ class UpdateUiTest {
     }
 
     @Test
-    fun `a failed check shows an error and no banner`() = runComposeUiTest {
+    fun `an automatic check that fails stays quiet, a manual one shows why`() = runComposeUiTest {
         val s = Services.open(Files.createTempDirectory("dst-ui").toFile())
         val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Default)
-        val controller = com.lilayam.dellservertools.desktop.update.UpdateController(scope, installed = "0.1.0", check = { error("offline") })
+        var checks = 0
+        val controller = com.lilayam.dellservertools.desktop.update.UpdateController(scope, installed = "0.1.0",
+            check = { checks++; error("offline") }, downloadDir = Files.createTempDirectory("dst-dl").toFile())
         setContent { App(s, controller) }
+        waitUntil(timeoutMillis = 10_000) { checks == 1 && !controller.state.value.checking }
+        onNodeWithTag("updateError").assertDoesNotExist()
+        onNodeWithTag("app-version").assertTextContains("0.1.0", substring = true)
+        onNodeWithTag("check-update").performClick()
         waitUntil(timeoutMillis = 10_000) { runCatching { onNodeWithTag("updateError").assertIsDisplayed() }.isSuccess }
+        onNodeWithTag("updateBanner").assertDoesNotExist()
+        onNodeWithTag("update-message-ok").performClick()
+        onNodeWithTag("updateError").assertDoesNotExist()
+        scope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
+    }
+
+    @Test
+    fun `check for updates says when the app is up to date, and Later hides an update`() = runComposeUiTest {
+        val s = Services.open(Files.createTempDirectory("dst-ui").toFile())
+        val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Default)
+        var next: com.lilayam.dellservertools.desktop.update.WindowsRelease? = null
+        val controller = com.lilayam.dellservertools.desktop.update.UpdateController(scope, installed = "0.1.0",
+            check = { next }, downloadDir = Files.createTempDirectory("dst-dl").toFile())
+        setContent { App(s, controller) }
+        onNodeWithTag("check-update").performClick()
+        waitUntil(timeoutMillis = 10_000) { runCatching { onNodeWithTag("update-message").assertIsDisplayed() }.isSuccess }
+        onNodeWithTag("update-message").assertTextEquals(com.lilayam.dellservertools.desktop.update.UpdateController.UP_TO_DATE)
+        next = release
+        onNodeWithTag("check-update").performClick()
+        waitUntil(timeoutMillis = 10_000) { runCatching { onNodeWithTag("updateBanner").assertIsDisplayed() }.isSuccess }
+        onNodeWithTag("update-message").assertDoesNotExist()
+        onNodeWithTag("update-later").performClick()
         onNodeWithTag("updateBanner").assertDoesNotExist()
         scope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
     }
