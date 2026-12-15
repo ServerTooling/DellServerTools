@@ -21,6 +21,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -33,7 +34,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -46,7 +49,10 @@ import com.lilayam.dellservertools.core.claude.BuildsState
 import com.lilayam.dellservertools.core.claude.ClaudeBuilds
 import com.lilayam.dellservertools.core.claude.ClaudeRun
 import com.lilayam.dellservertools.core.claude.ClaudeUsageFormat
+import com.lilayam.dellservertools.core.claude.buildNote
 import com.lilayam.dellservertools.core.claude.PermissionMode
+import com.lilayam.dellservertools.core.claude.PushResult
+import com.lilayam.dellservertools.core.claude.RunPush
 import com.lilayam.dellservertools.core.claude.RunGroup
 import com.lilayam.dellservertools.core.claude.RunStatus
 import com.lilayam.dellservertools.core.claude.SpecApproval
@@ -162,9 +168,14 @@ private fun SpecPane(state: BuildsState, builds: ClaudeBuilds) {
             if (r.hasNext) Button(onClick = { builds.section(r.index + 1) }, modifier = Modifier.testTag("spec-next")) { Text("Next") }
             if (r.canApprove) Button(onClick = builds::approve, enabled = !state.busy, modifier = Modifier.testTag("spec-approve")) { Text("Approve") }
         }
+        r.spec.push?.let { on ->
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Push finished builds", modifier = Modifier.weight(1f))
+                Switch(checked = on, onCheckedChange = builds::setPush, enabled = !state.busy, modifier = Modifier.testTag("spec-push-switch"))
+            }
+        }
         if (r.spec.approval == SpecApproval.APPROVED) {
-            Text("Claude builds it on a new branch from the project's last commit. Your own files stay as they are, and nothing is " +
-                "pushed or merged. This uses your Claude plan.", style = BlueprintText.meta)
+            Text(buildNote(r.spec.push), style = BlueprintText.meta, modifier = Modifier.testTag("spec-build-note"))
             Button(onClick = builds::build, enabled = !state.busy, modifier = Modifier.testTag("spec-build")) { Text("Build it") }
         }
     }
@@ -201,6 +212,7 @@ private fun RunPane(state: BuildsState, builds: ClaudeBuilds) {
                 }
             }
         }
+        r.push?.let { p -> item(key = "push") { PushResultView(p, state.busy, builds::push) } }
         items(r.asks, key = { "ask-${it.id}" }) { a ->
             Card(Modifier.fillMaxWidth().border(1.dp, Blueprint.colors.warn, RoundedCornerShape(4.dp)).testTag("permission-${a.id}")) {
                 Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -254,6 +266,30 @@ private fun RunPane(state: BuildsState, builds: ClaudeBuilds) {
             confirmButton = { TextButton(onClick = { confirmStop = false; builds.stop() }, modifier = Modifier.testTag("run-stop-confirm")) { Text("Stop") } },
             dismissButton = { TextButton(onClick = { confirmStop = false }, modifier = Modifier.testTag("run-stop-cancel")) { Text("Keep going") } },
         )
+    }
+}
+
+/** A finished build's push: the agent's one line, the scan's or git's words, and what the user can do next. */
+@Composable
+private fun PushResultView(p: RunPush, busy: Boolean, onPush: () -> Unit) {
+    val uri = LocalUriHandler.current
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(p.message, modifier = Modifier.testTag("run-push"), color = when (p.result) {
+            PushResult.PUSHED -> Blueprint.colors.okText
+            PushResult.PUSH_FAILED -> Blueprint.colors.badText
+            PushResult.NOT_PUSHED -> Blueprint.colors.muted
+        })
+        p.detail?.let { d ->
+            SelectionContainer { Text(d, fontFamily = BlueprintFonts.mono, fontSize = 12.sp, modifier = Modifier.testTag("run-push-detail")) }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            p.prUrl?.let { url ->
+                Button(onClick = { runCatching { uri.openUri(url) } }, modifier = Modifier.testTag("run-open-pr")) { Text("Open PR") }
+            }
+            p.action?.let { label ->
+                Button(onClick = onPush, enabled = !busy, modifier = Modifier.testTag("run-push-action")) { Text(label) }
+            }
+        }
     }
 }
 

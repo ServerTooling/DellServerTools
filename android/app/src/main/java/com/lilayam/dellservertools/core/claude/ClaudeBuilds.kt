@@ -196,6 +196,14 @@ object ClaudeBuildsJson {
     )
 }
 
+/** What "Build it" does with the branch; [push] is the project's switch, null from an agent that never pushes. */
+fun buildNote(push: Boolean?): String = "Claude builds it on a new branch from the project's last commit. Your own files " +
+    when (push) {
+        null -> "stay as they are, and nothing is pushed or merged."
+        true -> "stay as they are. When the build finishes cleanly, its branch is pushed to GitHub; nothing is merged."
+        false -> "stay as they are. Its branch stays on the PC until you push it; nothing is merged."
+    } + " This uses your Claude plan."
+
 /** One part of a spec: its heading and its exact text, heading line included. */
 data class SpecSection(val title: String, val text: String)
 

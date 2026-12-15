@@ -81,6 +81,8 @@ class ClaudeBuildsE2ETest : E2ETest() {
         assertTrue(!shown("spec-approve") && !shown("spec-build"))
         press("spec-next")
         press("spec-approve")
+        waitUntil { shown("spec-build") }
+        compose.onNodeWithTag("spec-build-note").assertTextContains("pushed to GitHub", substring = true)
         press("spec-build")
         waitUntil { shown("run-status") }
 
@@ -119,6 +121,83 @@ class ClaudeBuildsE2ETest : E2ETest() {
         press("run-dismiss")
         waitUntil { run.group == "history" }
         assertEquals("runs/${run.id}/dismiss", agent.builds.posts.single().first)
+    }
+
+    private fun finished(push: org.json.JSONObject) = FakeAgentBuilds.Run("00000000000000ee", "myproject", "Dark mode").apply {
+        done = 3
+        end("done")
+        this.push = push
+    }.also { agent.builds.runs += it }
+
+    private fun openRun(run: FakeAgentBuilds.Run) {
+        pairAndOpen()
+        deckGo("open-builds")
+        press("open-builds")
+        scrollTo("builds-list", "run-${run.id}")
+        press("run-${run.id}")
+        waitUntil { shown("run-status") }
+    }
+
+    @Test
+    fun aPushedBuildOffersToOpenThePullRequestPage() {
+        agent.builds.enabled = true
+        val run = finished(FakeAgentBuilds.pushed(FakeAgentBuilds.PR_URL))
+        openRun(run)
+        scrollTo("run-detail", "run-push")
+        compose.onNodeWithTag("run-push").assertTextContains("Pushed")
+        scrollTo("run-detail", "run-open-pr")
+        assertTrue(!shown("run-push-action"))
+        assertTrue(agent.builds.posts.isEmpty())
+    }
+
+    @Test
+    fun aBuildThatWasNotPushedSaysWhy() {
+        agent.builds.enabled = true
+        val run = finished(FakeAgentBuilds.notPushed("privacy_scan", "Not pushed: privacy scan found something", "notes.txt:1:a LAN address"))
+        openRun(run)
+        scrollTo("run-detail", "run-push")
+        compose.onNodeWithTag("run-push").assertTextContains("Not pushed: privacy scan found something")
+        compose.onNodeWithTag("run-push-detail").assertTextContains("notes.txt:1:a LAN address", substring = true)
+        assertTrue(!shown("run-push-action") && !shown("run-open-pr"))
+    }
+
+    @Test
+    fun aFailedPushIsTriedAgain() {
+        agent.builds.enabled = true
+        val run = finished(FakeAgentBuilds.pushFailed("! [remote rejected]"))
+        openRun(run)
+        scrollTo("run-detail", "run-push-detail")
+        compose.onNodeWithTag("run-push-detail").assertTextContains("remote rejected", substring = true)
+        scrollTo("run-detail", "run-push-action")
+        compose.onNodeWithTag("run-push-action").assertTextContains("Push again")
+        press("run-push-action")
+        waitUntil { shown("run-open-pr") }
+        assertEquals("runs/${run.id}/push", agent.builds.posts.single().first)
+    }
+
+    @Test
+    fun aSwitchedOffBuildIsPushedOnTapAndTheSwitchIsSet() {
+        agent.builds.enabled = true
+        val spec = FakeAgentBuilds.Spec("myproject", "2026-01-31-dark-mode-design.md", "Dark mode", "# Dark mode\n")
+        agent.builds.specs += spec
+        val run = finished(FakeAgentBuilds.notPushed("switched_off", "Not pushed: switched off"))
+        openRun(run)
+        scrollTo("run-detail", "run-push")
+        compose.onNodeWithTag("run-push").assertTextContains("Not pushed: switched off")
+        scrollTo("run-detail", "run-push-action")
+        compose.onNodeWithTag("run-push-action").assertTextContains("Push")
+        press("run-push-action")
+        waitUntil { shown("run-open-pr") }
+        assertEquals("runs/${run.id}/push", agent.builds.posts.single().first)
+
+        compose.onNodeWithContentDescription("Back").performClick()
+        scrollTo("builds-list", "spec-${spec.name}")
+        press("spec-${spec.name}")
+        waitUntil { shown("spec-push-switch") }
+        press("spec-push-switch")
+        waitUntil { !spec.push }
+        assertEquals("specs/settings", agent.builds.posts.last().first)
+        assertEquals(false, agent.builds.posts.last().second.getBoolean("push"))
     }
 
     @Test
