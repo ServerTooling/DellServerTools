@@ -263,7 +263,7 @@ class TokenCount:
 class RunStore:
     """runs.db: mode 0600 in a 0700 folder; the newest KEEP_RUNS runs with KEEP_EVENTS clipped events each."""
 
-    JSON = ("steps", "tokens", "asks", "turn")
+    JSON = ("steps", "tokens", "asks", "turn", "push")
 
     def __init__(self, path=None):
         self.path = Path(path or data_dir() / "runs.db")
@@ -283,11 +283,16 @@ class RunStore:
                     session TEXT, chat TEXT, branch TEXT, worktree TEXT, plan TEXT, base TEXT, status TEXT,
                     error TEXT, summary TEXT, created REAL, ended REAL, dismissed INTEGER DEFAULT 0, commits INTEGER,
                     done INTEGER DEFAULT 0, total INTEGER DEFAULT 0, steps TEXT DEFAULT '[]', tokens TEXT DEFAULT '{}',
-                    asks TEXT DEFAULT '[]', background INTEGER DEFAULT 0, turn TEXT DEFAULT 'null', seq INTEGER DEFAULT 0)""")
+                    asks TEXT DEFAULT '[]', background INTEGER DEFAULT 0, turn TEXT DEFAULT 'null', seq INTEGER DEFAULT 0,
+                    push TEXT DEFAULT 'null')""")
+                if "push" not in {r["name"] for r in c.execute("PRAGMA table_info(runs)")}:  # made by an older agent
+                    c.execute("ALTER TABLE runs ADD COLUMN push TEXT DEFAULT 'null'")
                 c.execute("""CREATE TABLE IF NOT EXISTS events(
                     run TEXT, seq INTEGER, t REAL, type TEXT, text TEXT, PRIMARY KEY(run, seq))""")
                 c.execute("""CREATE TABLE IF NOT EXISTS approvals(
                     path TEXT, spec TEXT, hash TEXT, approved REAL, PRIMARY KEY(path, spec))""")
+                # A project's build settings, by its path as approvals are.
+                c.execute("CREATE TABLE IF NOT EXISTS projects(path TEXT PRIMARY KEY, push INTEGER DEFAULT 1)")
                 yield c
         except sqlite3.Error:
             raise RunError(503, "store_failed", "The PC's run history can't be read or written (runs.db).")
@@ -344,6 +349,17 @@ class RunStore:
     def approvals(self):
         with self.db() as c:
             return {(r["path"], r["spec"]): r["hash"] for r in c.execute("SELECT * FROM approvals")}
+
+    def push_on(self, path):
+        """Whether a finished build of this project is pushed: on unless the user switched it off."""
+        with self.db() as c:
+            row = c.execute("SELECT push FROM projects WHERE path=?", (path,)).fetchone()
+        return row is None or bool(row["push"])
+
+    def set_push(self, path, on):
+        with self.db() as c:
+            c.execute("INSERT INTO projects(path, push) VALUES(?, ?) ON CONFLICT(path) DO UPDATE SET push=excluded.push",
+                      (path, int(on)))
 
 
 # ---------------------------------------------------------------------- git

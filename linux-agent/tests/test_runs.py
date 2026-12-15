@@ -385,6 +385,27 @@ class RunsTest(unittest.TestCase):
         self.assertEqual(200, self.api("GET", "/api/v1/sessions/state")[0], "the other alerts still work")
         store.path.unlink()
 
+    def test_an_older_store_gains_the_push_result_and_pushing_is_on_by_default(self):
+        store = runs.RunStore()
+        store.path.parent.mkdir(parents=True, exist_ok=True)
+        with sqlite3.connect(store.path) as c:  # runs.db as agents before pushing made it
+            c.execute("CREATE TABLE runs(id TEXT PRIMARY KEY, folder TEXT, path TEXT, spec TEXT, hash TEXT, title TEXT, "
+                      "prompt TEXT, session TEXT, chat TEXT, branch TEXT, worktree TEXT, plan TEXT, base TEXT, status TEXT, "
+                      "error TEXT, summary TEXT, created REAL, ended REAL, dismissed INTEGER DEFAULT 0, commits INTEGER, "
+                      "done INTEGER DEFAULT 0, total INTEGER DEFAULT 0, steps TEXT DEFAULT '[]', tokens TEXT DEFAULT '{}', "
+                      "asks TEXT DEFAULT '[]', background INTEGER DEFAULT 0, turn TEXT DEFAULT 'null', seq INTEGER DEFAULT 0)")
+            c.execute("INSERT INTO runs(id, status, created) VALUES('00000000000000aa', 'done', 1)")
+        c.close()
+        self.assertIsNone(store.get("00000000000000aa")["push"])
+        store.update("00000000000000aa", push={"result": "pushed"})
+        self.assertEqual({"result": "pushed"}, store.get("00000000000000aa")["push"])
+        self.assertTrue(store.push_on("/somewhere"))
+        store.set_push("/somewhere", False)
+        self.assertFalse(store.push_on("/somewhere"))
+        self.assertTrue(store.push_on("/elsewhere"))
+        store.set_push("/somewhere", True)
+        self.assertTrue(store.push_on("/somewhere"))
+
     def test_the_agent_advertises_it_and_the_home_chat_knows_how(self):
         import assistant
         self.assertIn("runs", self.api("GET", "/api/v1/info")[1]["features"])
