@@ -63,8 +63,17 @@ data class ClaudeChatUiState(
     val movedToRemoteControl: Boolean = false,
     /** Opening this conversation failed because Remote Control uses it: offering to move it into the app. */
     val takeOverOffer: String? = null,
+    /** The PC's agent takes a permission mode per chat (1.3.0+): the mode picker shows. */
+    val canPickMode: Boolean = false,
+    /** A mode just picked, shown until the PC's `mode` event (after [pendingAfter]) confirms it. */
+    val pendingMode: com.lilayam.dellservertools.core.claude.PermissionMode? = null,
+    val pendingAfter: Long = 0,
     val message: String? = null,
-)
+) {
+    /** The chat's permission mode as the screen shows it. */
+    val mode: com.lilayam.dellservertools.core.claude.PermissionMode
+        get() = pendingMode ?: chat?.permissionMode ?: com.lilayam.dellservertools.core.claude.PermissionMode.MANUAL
+}
 
 /** This computer's copy of each chat (history survives restarts and lost connections); no secrets in it. */
 class FileChatCache(private val dir: File) : ChatCache {
@@ -85,8 +94,8 @@ class FileChatCache(private val dir: File) : ChatCache {
 
 /**
  * In-app chat with Claude Code in one folder of a Linux PC (linux-agent/API.md, "In-app chats"), typed. A port of the
- * Android `ClaudeChatViewModel` without speak mode, and without the permission-mode picker: the Claude app owns
- * permission mode, model and effort, so this app never sets them.
+ * Android `ClaudeChatViewModel`, with its permission-mode picker (only the agent's four modes, never one that skips
+ * permission checks; model and effort stay with the Claude app).
  */
 class ClaudeChatController(
     private val scope: CoroutineScope,
@@ -115,7 +124,8 @@ class ClaudeChatController(
             val result = runCatching {
                 val info = client.info()
                 _state.update {
-                    it.copy(hasSessions = info.hasSessions && !ClaudeAssistant.isOneOff(folder),
+                    it.copy(canPickMode = info.hasPermissionMode && !ClaudeAssistant.isOneOff(folder),
+                        hasSessions = info.hasSessions && !ClaudeAssistant.isOneOff(folder),
                         canMoveToRemoteControl = info.hasMoveToRemoteControl && !ClaudeAssistant.isReserved(folder),
                         canRename = info.hasRenameSession, canReact = info.hasReactions)
                 }
@@ -150,7 +160,13 @@ class ClaudeChatController(
         sync = s
         _state.update { it.copy(connecting = false, error = null, chat = chat, sync = s.state.value) }
         syncJob = scope.launch {
-            s.state.collect { st -> _state.update { it.copy(sync = st, chat = st.chat ?: it.chat) } }
+            s.state.collect { st ->
+                _state.update {
+                    val confirmed = it.pendingMode != null &&
+                        st.events.any { e -> e is com.lilayam.dellservertools.core.claude.ChatEvent.ModeChanged && e.seq > it.pendingAfter }
+                    it.copy(sync = st, chat = st.chat ?: it.chat, pendingMode = if (confirmed) null else it.pendingMode)
+                }
+            }
         }
         s.start(scope)
     }
@@ -258,6 +274,19 @@ class ClaudeChatController(
     }
 
     /** Answers Claude's question to use a tool (allow once / deny). */
+    /** Switches the chat's permission mode (the Claude app's mode sheet); Claude follows at once, even mid-turn. */
+    fun setPermissionMode(mode: com.lilayam.dellservertools.core.claude.PermissionMode) {
+        val c = client ?: return
+        val chat = sync?.chatId ?: return
+        if (mode == _state.value.mode) return  // the PC logs no event for an unchanged mode
+        _state.update { it.copy(pendingMode = mode, pendingAfter = it.sync.lastSeq) }
+        scope.launch(Dispatchers.IO) {
+            runCatching { c.setPermissionMode(chat, mode) }.onFailure { e ->
+                _state.update { it.copy(pendingMode = null, message = "Couldn't change the mode: ${ClaudeErrors.describe(e, "claude-chat")}") }
+            }
+        }
+    }
+
     fun answer(id: String, allow: Boolean) {
         val c = client ?: return
         val chat = sync?.chatId ?: return

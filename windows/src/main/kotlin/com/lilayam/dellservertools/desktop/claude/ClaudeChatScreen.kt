@@ -138,6 +138,7 @@ internal fun ClaudeChatContent(
             }
             if (state.hasSessions) OutlinedButton(onClick = controller::showSessions, modifier = Modifier.testTag("chat-sessions")) { Text("Sessions") }
             if (state.chat != null) {
+                if (state.canPickMode) ModePicker(state, controller)
                 OutlinedButton(onClick = controller::newChat, modifier = Modifier.testTag("chat-new")) { Text("New") }
                 val canRename = state.canRename && state.chat?.session != null
                 val canMove = state.canMoveToRemoteControl && state.chat?.session != null
@@ -496,5 +497,45 @@ private fun openDownloaded(file: File) {
     runCatching {
         val desktop = Desktop.getDesktop()
         desktop.open(if (ChatFiles.safeToOpen(file)) file else file.parentFile)
+    }
+}
+
+/** The chat's permission mode as a button; clicking it opens "Select mode", like the Claude app's mode sheet. */
+@Composable
+private fun ModePicker(state: ClaudeChatUiState, controller: ClaudeChatController) {
+    var open by remember { mutableStateOf(false) }
+    val mode = state.mode
+    OutlinedButton(onClick = { open = true }, modifier = Modifier.testTag("chat-mode")) {
+        Text(mode.label + if (state.pendingMode != null) " ..." else " \u25BE", fontFamily = FontFamily.Monospace)
+    }
+    if (open) {
+        AlertDialog(
+            onDismissRequest = { open = false },
+            modifier = Modifier.testTag("mode-sheet"),
+            title = { Text("Select mode") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("How Claude asks before it acts in this chat. You can change it at any time, even mid-turn.", fontSize = 13.sp)
+                    com.lilayam.dellservertools.core.claude.PermissionMode.entries.forEach { m ->
+                        val selected = m == mode
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth()
+                                .border(1.dp, if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant)
+                                .clickable { open = false; controller.setPermissionMode(m) }
+                                .padding(horizontal = 14.dp, vertical = 10.dp)
+                                .testTag("mode-option-${m.wire}"),
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text(m.label, fontWeight = FontWeight.SemiBold)
+                                Text(m.description, fontSize = 13.sp)
+                            }
+                            if (selected) Text("\u2713", color = MaterialTheme.colorScheme.primary)
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { open = false }) { Text("Close") } },
+        )
     }
 }
