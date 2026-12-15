@@ -38,5 +38,5 @@ Steps:
 - [x] Windows Builds screen: the same, with `BuildsUiTest` tests
 - [x] Run the agent's full checks: `python3 -m unittest discover -s tests -t tests` and `bash -n` from `linux-agent/`
 - [x] Run Android `./gradlew testDebugUnitTest` from `android/`
-- [ ] Run Windows `./gradlew test` from `windows/`
+- [x] Run Windows `./gradlew test` from `windows/`
 - [ ] Run `pve-runners/scripts/privacy-scan.sh` over the changed files
