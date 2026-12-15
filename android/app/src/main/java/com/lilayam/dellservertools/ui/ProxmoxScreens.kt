@@ -101,7 +101,6 @@ import com.lilayam.dellservertools.core.proxmox.PhysicalDisk
 import com.lilayam.dellservertools.core.proxmox.RunnerJob
 import java.text.DateFormat
 import java.util.Date
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 // State colours come from the theme, so they read well in light and dark.
@@ -652,14 +651,8 @@ internal fun BusyBar(busy: String?, onStop: (() -> Unit)? = null) {
 }
 
 @Composable
-internal fun AutoRefresh(enabled: Boolean, intervalMs: Long, refresh: () -> Unit) {
-    LaunchedEffect(enabled) {
-        while (enabled) {
-            delay(intervalMs)
-            refresh()
-        }
-    }
-}
+internal fun AutoRefresh(enabled: Boolean, intervalMs: Long, refresh: () -> Unit) =
+    PollWhileShown(enabled, intervalMs, refresh)
 
 @Composable
 internal fun ForwardMessages(message: String?, vms: AppViewModels, clear: () -> Unit) {

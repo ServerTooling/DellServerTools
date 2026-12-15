@@ -18,9 +18,12 @@ import org.json.JSONObject
  * one-time code, HMAC-signed requests (checked here with its own code, not the app's signer), folders and actions.
  * It plays `tailscale serve` too, so it doesn't check Tailscale headers.
  */
-class FakeClaudeHost : Closeable {
+class FakeClaudeHost(listenPort: Int = 0) : Closeable {
     val server = MockWebServer()
     val port: Int get() = server.port
+
+    /** How often the folder list was read: the Control Deck polls it while shown. */
+    val folderReads = java.util.concurrent.atomic.AtomicInteger()
 
     /** The code `claude-rc pair` would have printed; single use. */
     @Volatile
@@ -281,10 +284,11 @@ class FakeClaudeHost : Closeable {
                 val path = request.path.orEmpty()
                 if (path.substringBefore('?') == "/api/v1/memory") memory.arrive(request.method.orEmpty(), path)
                 if (path.startsWith("/api/v1/chat/events?")) return waitForEvents(request)
+                if (path == "/api/v1/folders" && request.method == "GET") folderReads.incrementAndGet()
                 return handle(request).also { if (path == "/api/v1/info") onInfo?.invoke() }
             }
         }
-        server.start(InetAddress.getByName("127.0.0.1"), 0)
+        server.start(InetAddress.getByName("127.0.0.1"), listenPort)
     }
 
     private fun json(code: Int, body: JSONObject) =

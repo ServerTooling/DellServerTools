@@ -31,6 +31,9 @@ private object TrayDot : Painter() {
 }
 
 fun main(args: Array<String>) {
+    // The JVM keeps a failed lookup for 10 s, which outlasts the retries of a request made just as the PC wakes or
+    // Wi-Fi comes back (core/NetRetry); 1 s lets the later tries ask again. Must be set before the first lookup.
+    java.security.Security.setProperty("networkaddress.cache.negative.ttl", "1")
     val services = Services.open(AppDirs.default())
     val shared = com.lilayam.dellservertools.desktop.share.ShareInbox.fromArgs(args.toList())
     // One copy only: a second start (Explorer's Send to while the app is open) hands its text over and exits.
