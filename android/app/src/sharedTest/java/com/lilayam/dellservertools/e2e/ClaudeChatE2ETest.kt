@@ -1,6 +1,7 @@
 package com.lilayam.dellservertools.e2e
 
 import android.Manifest
+import android.content.ClipboardManager
 import android.os.Build
 import android.text.format.DateFormat
 import androidx.test.platform.app.InstrumentationRegistry
@@ -10,6 +11,7 @@ import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.hasContentDescription
@@ -22,6 +24,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
@@ -299,6 +302,99 @@ class ClaudeChatE2ETest : E2ETest() {
         compose.onNodeWithTag("msg-claude").performTouchInput { longClick() }
         compose.waitForIdle()
         assertTrue(compose.onAllNodes(hasTestTag("msg-react-row")).fetchSemanticsNodes().isEmpty())
+    }
+
+    /** The text on the phone's clipboard (read on the main thread, as Android wants). */
+    private fun clipboardText(): String? {
+        var text: String? = null
+        InstrumentationRegistry.getInstrumentation().runOnMainSync {
+            text = context.getSystemService(ClipboardManager::class.java).primaryClip?.getItemAt(0)?.text?.toString()
+        }
+        return text
+    }
+
+    private fun none(tag: String) = compose.onAllNodes(hasTestTag(tag)).fetchSemanticsNodes().isEmpty()
+
+    @Test
+    fun copyAVoiceReplyWholeWhileItsFullAnswerIsCollapsed() {
+        agent.hasReactions = true
+        pairAndOpen()
+        switchToInApp()
+        tap("chat-speak")
+        waitForTag("speak-panel")
+        press("speak-mic")
+        settleUntil { speech.input.listening }
+        speech.input.say("Hi, hello, can you hear me?")
+        settleUntil { speech.output.spoken.isNotEmpty() }
+        speech.output.finish()
+        press("speak-keyboard")
+        waitForTag("chat-input")
+        waitForTag("msg-full-toggle")
+        assertTrue(compose.onAllNodes(hasText("You said:", substring = true)).fetchSemanticsNodes().isEmpty())
+
+        // Long-press: the emoji plus Copy and Select text.
+        compose.onNodeWithTag("msg-claude").performTouchInput { longClick() }
+        waitForTag("msg-actions")
+        compose.onNodeWithTag("msg-react-row").assertExists()
+        compose.onNodeWithTag("react-heart").assertExists()
+        compose.onNodeWithTag("msg-select").assertExists()
+        tap("msg-copy")
+        waitForTag("msg-copied")
+        assertEquals("Yes, I can hear you. You said: Hi, hello, can you hear me?", clipboardText())
+        assertTrue(none("msg-actions"))
+        assertTrue(agent.chat.reactions.isEmpty())
+    }
+
+    @Test
+    fun copyAFoldedMessageOfYoursWhole() {
+        agent.hasReactions = true
+        pairAndOpen()
+        switchToInApp()
+        val log = "error: line\n".repeat(500)
+        send(log)
+        waitForText("You said:", substring = true)
+        compose.onNodeWithTag("msg-expand").assertTextEquals("Show all (500 lines)")
+
+        // Your own messages can't be reacted to: Copy and Select text only. The folded bubble is taller than
+        // Robolectric's small list: scrolled to, its top is on screen.
+        compose.onNodeWithTag("msg-user").performScrollTo().performTouchInput { longClick(Offset(centerX, 20f)) }
+        waitForTag("msg-actions")
+        assertTrue(none("msg-react-row"))
+        assertTrue(none("react-heart"))
+        compose.onNodeWithTag("msg-select").assertExists()
+        tap("msg-copy")
+        waitForTag("msg-copied")
+        assertEquals(log.trimEnd(), clipboardText()?.trimEnd())
+    }
+
+    @Test
+    fun selectTextInOneReplyUntilATapElsewhere() {
+        agent.hasReactions = true
+        pairAndOpen()
+        switchToInApp()
+        send("hello there")
+        waitForText("You said: hello there")
+        assertTrue(none("msg-selectable"))
+
+        compose.onNodeWithTag("msg-claude").performTouchInput { longClick() }
+        waitForTag("msg-actions")
+        tap("msg-select")
+        waitForTag("msg-selectable")
+        assertTrue(none("msg-actions"))
+        // Only that message: the reply's text is in it, your message isn't.
+        compose.onNode(hasText("You said: hello there") and hasAnyAncestor(hasTestTag("msg-selectable")), useUnmergedTree = true)
+            .assertExists()
+        assertTrue(compose.onAllNodes(hasText("hello there", substring = false) and hasAnyAncestor(hasTestTag("msg-selectable")),
+            useUnmergedTree = true).fetchSemanticsNodes().isEmpty())
+
+        // A tap outside the message ends it; the long-press offers the reactions again, and they still work.
+        tap("chat-input")
+        waitUntil { none("msg-selectable") }
+        compose.onNodeWithTag("msg-claude").performTouchInput { longClick() }
+        waitForTag("msg-react-row")
+        tap("react-heart")
+        waitForTag("msg-reaction")
+        assertTrue(agent.chat.reactions.single().endsWith(" ❤️"))
     }
 
     @Test

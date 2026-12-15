@@ -11,6 +11,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -32,6 +34,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.filled.MoreVert
@@ -78,7 +81,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -87,6 +94,7 @@ import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -96,6 +104,7 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.FileProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.lilayam.dellservertools.core.ServerProfile
+import com.lilayam.dellservertools.core.claude.ChatCopy
 import com.lilayam.dellservertools.core.claude.ChatFile
 import com.lilayam.dellservertools.core.claude.ChatItem
 import com.lilayam.dellservertools.core.claude.ChatSendFailure
@@ -310,7 +319,20 @@ private fun ChatPanel(state: ClaudeChatUiState, vm: ClaudeChatViewModel, context
     LaunchedEffect(view.items.size, view.items.lastOrNull()) {
         if (view.items.isNotEmpty()) list.animateScrollToItem(view.items.lastIndex)
     }
-    Column(Modifier.fillMaxSize().imePadding()) {
+    val selection = remember { TextSelection() }
+    Column(
+        Modifier
+            .fillMaxSize()
+            .imePadding()
+            .onGloballyPositioned { selection.panel = it }
+            // Sees every touch first, without taking it: one outside the selectable message switches it back.
+            .pointerInput(selection) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                    if (selection.key != null && !selection.inside(down.position)) selection.key = null
+                }
+            },
+    ) {
         if (state.sync.reconnecting) {
             Text(
                 "Reconnecting… messages you send are kept and delivered when the PC answers.",
@@ -335,8 +357,8 @@ private fun ChatPanel(state: ClaudeChatUiState, vm: ClaudeChatViewModel, context
             }
             items(view.items, key = { it.key }) { item ->
                 when (item) {
-                    is ChatItem.Message -> UserBubble(item, vm)
-                    is ChatItem.Reply -> ReplyBlock(item, if (state.canReact) vm::react else null)
+                    is ChatItem.Message -> UserBubble(item, vm, selection)
+                    is ChatItem.Reply -> ReplyBlock(item, if (state.canReact) vm::react else null, selection)
                     is ChatItem.Reacted -> Text(
                         item.text, color = c.muted, fontSize = 12.sp, textAlign = TextAlign.End,
                         modifier = Modifier.fillMaxWidth().testTag("msg-reacted"),
@@ -374,8 +396,9 @@ private fun ChatPanel(state: ClaudeChatUiState, vm: ClaudeChatViewModel, context
 }
 
 @Composable
-private fun UserBubble(m: ChatItem.Message, vm: ClaudeChatViewModel) {
+private fun UserBubble(m: ChatItem.Message, vm: ClaudeChatViewModel, selection: TextSelection) {
     val c = Blueprint.colors
+    val actions = rememberMessageActions(m.key, ChatCopy.text(m), selection)
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
         if (m.voice) Text("SPOKEN", color = c.muted, fontFamily = BlueprintFonts.mono, fontSize = 10.sp)
         Column(
@@ -383,6 +406,7 @@ private fun UserBubble(m: ChatItem.Message, vm: ClaudeChatViewModel) {
                 .widthIn(max = 320.dp)
                 .background(c.accent.copy(alpha = 0.22f), RoundedCornerShape(6.dp))
                 .border(1.dp, c.accent.copy(alpha = 0.5f), RoundedCornerShape(6.dp))
+                .then(actions.modifier)
                 .padding(12.dp)
                 .testTag("msg-user"),
         ) {
@@ -390,7 +414,7 @@ private fun UserBubble(m: ChatItem.Message, vm: ClaudeChatViewModel) {
             if (m.text.isNotBlank()) {
                 val folded = remember(m.text) { LongMessage.preview(m.text) }
                 var expanded by rememberSaveable(m.key) { mutableStateOf(false) }
-                Text(if (folded == null || expanded) m.text else folded, color = c.text)
+                Selectable(actions.selecting) { Text(if (folded == null || expanded) m.text else folded, color = c.text) }
                 if (folded != null) {
                     TextButton(onClick = { expanded = !expanded }, modifier = Modifier.testTag("msg-expand")) {
                         Text(if (expanded) "Show less" else LongMessage.showAllLabel(m.text))
@@ -399,6 +423,7 @@ private fun UserBubble(m: ChatItem.Message, vm: ClaudeChatViewModel) {
             }
         }
         MessageTime(m.time, m.key)
+        MessageActionsPanel(actions)
         when {
             m.failed -> Row {
                 // weight(fill = false): a long reason wraps instead of squeezing the buttons into one letter per line.
@@ -432,59 +457,152 @@ private val REACTION_TAGS = listOf("thumbs-up", "heart", "check", "laugh", "pray
 
 fun reactionTag(emoji: String) = "react-" + REACTION_TAGS[Reactions.ALL.indexOf(emoji).coerceAtLeast(0)]
 
-/** Claude's reply; with [react], long-pressing it offers the reaction emoji (like a messaging app). */
+/**
+ * Claude's reply. Long-pressing it offers Copy and Select text and, with [react], the reaction emoji (like a messaging
+ * app); the reply still being written offers nothing.
+ */
 @Composable
-private fun ReplyBlock(r: ChatItem.Reply, react: ((ChatItem.Reply, String) -> Unit)?) {
+private fun ReplyBlock(r: ChatItem.Reply, react: ((ChatItem.Reply, String) -> Unit)?, selection: TextSelection) {
     val c = Blueprint.colors
     var open by rememberSaveable(r.key) { mutableStateOf(false) }
-    var picking by remember(r.key) { mutableStateOf(false) }
     val reactable = react != null && r.seq != null
-    // A plain long-press detector rather than a clickable: the reply's text and parts stay their own nodes.
+    val actions = rememberMessageActions(r.key, ChatCopy.text(r), selection)
     Column(Modifier.fillMaxWidth()) {
         Column(
             Modifier
                 .fillMaxWidth()
-                .then(if (reactable) Modifier
-                    .pointerInput(r.key) { detectTapGestures(onLongPress = { picking = !picking }) }
-                    .semantics { onLongClick(label = "React") { picking = !picking; true } } else Modifier)
+                .then(actions.modifier)
                 .testTag(if (r.key == "partial") "msg-partial" else "msg-claude"),
         ) {
-            if (r.voice && r.spoken != null) {
-                Text("SAID OUT LOUD", color = c.muted, fontFamily = BlueprintFonts.mono, fontSize = 10.sp)
-                Text("“${r.spoken}”", color = c.text, fontSize = 16.sp, modifier = Modifier.padding(top = 2.dp).testTag("msg-spoken"))
-                val details = SpokenText.details(r.text)
-                if (details.isNotBlank()) {
-                    Text(
-                        if (open) "▾ Full answer" else "▸ Full answer",
-                        color = c.accentText, fontFamily = BlueprintFonts.mono, fontSize = 12.sp,
-                        modifier = Modifier.padding(top = 6.dp).clickable { open = !open }.testTag("msg-full-toggle"),
-                    )
-                    if (open) ReplyMarkdown(details)
+            Selectable(actions.selecting) {
+                Column {
+                    if (r.voice && r.spoken != null) {
+                        Text("SAID OUT LOUD", color = c.muted, fontFamily = BlueprintFonts.mono, fontSize = 10.sp)
+                        Text("“${r.spoken}”", color = c.text, fontSize = 16.sp, modifier = Modifier.padding(top = 2.dp).testTag("msg-spoken"))
+                        val details = SpokenText.details(r.text)
+                        if (details.isNotBlank()) {
+                            Text(
+                                if (open) "▾ Full answer" else "▸ Full answer",
+                                color = c.accentText, fontFamily = BlueprintFonts.mono, fontSize = 12.sp,
+                                modifier = Modifier.padding(top = 6.dp).clickable { open = !open }.testTag("msg-full-toggle"),
+                            )
+                            if (open) ReplyMarkdown(details)
+                        }
+                    } else {
+                        ReplyMarkdown(r.text)
+                        if (r.key == "partial") Text("Claude is writing…", color = c.muted, fontStyle = FontStyle.Italic, fontSize = 12.sp)
+                    }
                 }
-            } else {
-                ReplyMarkdown(r.text)
-                if (r.key == "partial") Text("Claude is writing…", color = c.muted, fontStyle = FontStyle.Italic, fontSize = 12.sp)
             }
         }
         MessageTime(r.time, r.key)
-        if (reactable && picking) {
+        MessageActionsPanel(actions, if (reactable) { { emoji: String -> react?.invoke(r, emoji) } } else null, r.reaction)
+        r.reaction?.let { emoji ->
+            Text(
+                emoji, fontSize = 15.sp,
+                modifier = Modifier
+                    .padding(top = 4.dp)
+                    .border(1.dp, c.line, RoundedCornerShape(12.dp))
+                    .then(if (reactable) Modifier.clickable(onClickLabel = "Change reaction") { actions.open = !actions.open } else Modifier)
+                    .padding(horizontal = 8.dp, vertical = 2.dp)
+                    .semantics { contentDescription = "Reacted $emoji" }
+                    .testTag("msg-reaction"),
+            )
+        }
+    }
+}
+
+/**
+ * The one message whose text is selectable after "Select text" (by item key), and where it and the chat panel sit, so
+ * a touch outside it can switch it back.
+ */
+private class TextSelection {
+    var key by mutableStateOf<String?>(null)
+    var message: LayoutCoordinates? = null
+    var panel: LayoutCoordinates? = null
+
+    /** Whether [position] (in the panel) is on the selectable message. */
+    fun inside(position: androidx.compose.ui.geometry.Offset): Boolean {
+        val m = message?.takeIf { it.isAttached } ?: return false
+        val p = panel?.takeIf { it.isAttached } ?: return false
+        return p.localBoundingBoxOf(m, clipBounds = false).contains(position)
+    }
+}
+
+/** A message's long-press actions: whether they are open, whether its text is selectable, and their handlers. */
+private class MessageActions(val key: String, val copy: String?, private val selection: TextSelection) {
+    var open by mutableStateOf(false)
+    var copied by mutableStateOf(false)
+    val selecting: Boolean get() = copy != null && selection.key == key
+
+    fun select() {
+        open = false
+        selection.key = key
+    }
+
+    /** The long-press that opens the actions, and where the selectable message sits; nothing to copy, nothing to do. */
+    val modifier: Modifier
+        get() = when {
+            copy == null -> Modifier
+            selecting -> Modifier.onGloballyPositioned { selection.message = it }
+            // A plain long-press detector rather than a clickable: the message's text and parts stay their own nodes.
+            else -> Modifier
+                .pointerInput(key) { detectTapGestures(onLongPress = { open = !open }) }
+                .semantics { onLongClick(label = "Message actions") { open = !open; true } }
+        }
+}
+
+@Composable
+private fun rememberMessageActions(key: String, copy: String?, selection: TextSelection): MessageActions {
+    val actions = remember(key, copy) { MessageActions(key, copy, selection) }
+    // Scrolled away (the list drops the message): its text stops being selectable.
+    if (actions.selecting) DisposableEffect(key) { onDispose { if (selection.key == key) selection.key = null } }
+    LaunchedEffect(actions.copied) {
+        if (actions.copied) {
+            kotlinx.coroutines.delay(2_000)
+            actions.copied = false
+        }
+    }
+    return actions
+}
+
+/** [content] as text the user can select (Android's own handles and Copy menu) while [on]. */
+@Composable
+private fun Selectable(on: Boolean, content: @Composable () -> Unit) {
+    if (on) SelectionContainer(Modifier.testTag("msg-selectable")) { content() } else content()
+}
+
+/**
+ * What a long-press opens under a message: the reaction emoji when it can be reacted to ([react]), then Copy (the
+ * whole message as written) and Select text; and the short "Copied" after a copy.
+ */
+@Composable
+private fun MessageActionsPanel(actions: MessageActions, react: ((String) -> Unit)? = null, reaction: String? = null) {
+    val c = Blueprint.colors
+    val copy = actions.copy ?: return
+    if (actions.copied) {
+        Text("Copied", color = c.muted, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp).testTag("msg-copied"))
+    }
+    if (!actions.open) return
+    val clipboard = LocalClipboardManager.current
+    Column(Modifier.padding(top = 6.dp).testTag("msg-actions")) {
+        if (react != null) {
             Row(
                 Modifier
-                    .padding(top = 6.dp)
                     .background(c.track, RoundedCornerShape(20.dp))
                     .padding(horizontal = 6.dp)
                     .testTag("msg-react-row"),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Reactions.ALL.forEach { emoji ->
-                    val chosen = emoji == r.reaction
+                    val chosen = emoji == reaction
                     Text(
                         emoji, fontSize = 22.sp,
                         modifier = Modifier
                             .then(if (chosen) Modifier.background(c.accent.copy(alpha = 0.3f), RoundedCornerShape(16.dp)) else Modifier)
                             .clickable(role = Role.Button, onClickLabel = if (chosen) "Remove $emoji" else "React $emoji") {
-                                picking = false
-                                react?.invoke(r, emoji)
+                                actions.open = false
+                                react(emoji)
                             }
                             .padding(horizontal = 6.dp, vertical = 4.dp)
                             .testTag(reactionTag(emoji)),
@@ -492,17 +610,13 @@ private fun ReplyBlock(r: ChatItem.Reply, react: ((ChatItem.Reply, String) -> Un
                 }
             }
         }
-        r.reaction?.let { emoji ->
-            Text(
-                emoji, fontSize = 15.sp,
-                modifier = Modifier
-                    .padding(top = 4.dp)
-                    .border(1.dp, c.line, RoundedCornerShape(12.dp))
-                    .then(if (reactable) Modifier.clickable(onClickLabel = "Change reaction") { picking = !picking } else Modifier)
-                    .padding(horizontal = 8.dp, vertical = 2.dp)
-                    .semantics { contentDescription = "Reacted $emoji" }
-                    .testTag("msg-reaction"),
-            )
+        Row {
+            TextButton(onClick = {
+                clipboard.setText(AnnotatedString(copy))
+                actions.open = false
+                actions.copied = true
+            }, modifier = Modifier.testTag("msg-copy")) { Text("Copy") }
+            TextButton(onClick = actions::select, modifier = Modifier.testTag("msg-select")) { Text("Select text") }
         }
     }
 }

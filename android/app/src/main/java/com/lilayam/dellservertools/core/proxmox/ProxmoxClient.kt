@@ -1,5 +1,6 @@
 package com.lilayam.dellservertools.core.proxmox
 
+import com.lilayam.dellservertools.core.NetRetry
 import com.lilayam.dellservertools.core.formatHostForUrl
 import com.lilayam.dellservertools.core.vnc.WebSocket
 import java.io.IOException
@@ -851,6 +852,14 @@ class ProxmoxClient(
         params: Map<String, String>,
         authenticated: Boolean,
         body: RequestBody? = null,
+    ): Any? = NetRetry.retry { rawRequestOnce(method, path, params, authenticated, body) }
+
+    private fun rawRequestOnce(
+        method: String,
+        path: String,
+        params: Map<String, String>,
+        authenticated: Boolean,
+        body: RequestBody?,
     ): Any? {
         val form = params.entries.joinToString("&") { "${enc(it.key)}=${enc(it.value)}" }
         val hasBody = method == "POST" || method == "PUT"

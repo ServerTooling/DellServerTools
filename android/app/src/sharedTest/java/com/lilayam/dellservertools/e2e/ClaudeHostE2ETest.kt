@@ -208,6 +208,27 @@ class ClaudeHostE2ETest : E2ETest() {
     }
 
     @Test
+    fun noPollingFromAnotherAppAndARefreshOnReturn() {
+        addAndPair()
+        compose.onNodeWithText("Workstation").performClick()
+        waitForDeck()
+        waitForTag("needs-you-folder-waiting-one")
+        waitUntil { agent.folderReads.get() > 0 }
+        val before = agent.folderReads.get()
+
+        leaveAndReturn {
+            // In another app Android blocks this app's network (lookups answer "no address"), so a poll then could
+            // only fail, and its "Can't reach the PC" was what the user found on coming back. Three ticks pass: none.
+            compose.mainClock.advanceTimeBy(95_000)
+            Thread.sleep(300)
+            assertEquals(before, agent.folderReads.get())
+        }
+        // Back: read again at once, not at the next 30 s tick.
+        waitUntil(timeoutMs = 5_000) { agent.folderReads.get() > before }
+        compose.onNodeWithTag("claude-error").assertDoesNotExist()
+    }
+
+    @Test
     fun revokedPhoneIsAskedToPairAgain() {
         addAndPair()
 

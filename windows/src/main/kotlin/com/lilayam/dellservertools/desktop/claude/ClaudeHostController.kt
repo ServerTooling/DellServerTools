@@ -104,8 +104,13 @@ class ClaudeHostController(
         }
     }
 
+    private val reloads = java.util.concurrent.atomic.AtomicLong()
+
     fun reload() {
         val c = client ?: return
+        // Reloads overlap (opening, Refresh, after an action); an older one finishing last must not put back what a
+        // newer one already replaced, such as an API key the PC has just reported.
+        val gen = reloads.incrementAndGet()
         scope.launch(Dispatchers.IO) {
             val result = runCatching {
                 val info = c.info()
@@ -114,7 +119,7 @@ class ClaudeHostController(
                 val chats = if (info.hasSessions) runCatching { c.chats() }.getOrNull() else emptyList()
                 Triple(info, c.folders(), chats?.groupBy { it.folder })
             }
-            if (c !== client) return@launch
+            if (c !== client || gen != reloads.get()) return@launch
             result.onSuccess { (info, folders, chats) ->
                 _state.update {
                     it.copy(loading = false, error = null, needsPairing = false, info = info, folders = folders.folders,

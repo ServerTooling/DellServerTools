@@ -1,5 +1,6 @@
 package com.lilayam.dellservertools.core.claude
 
+import com.lilayam.dellservertools.core.NetRetry
 import com.lilayam.dellservertools.core.formatHostForUrl
 import java.io.IOException
 import java.io.OutputStream
@@ -403,6 +404,10 @@ class ClaudeHostClient(
         val path = "/api/v1/file?chat=${enc(chat)}&file=${enc(fileId)}"
         val headers = signedHeaders("GET", path, ByteArray(0)).toMutableMap()
         if (from > 0) headers["Range"] = "bytes=$from-"
+        return NetRetry.retry { downloadOnce(path, headers, out) }
+    }
+
+    private fun downloadOnce(path: String, headers: Map<String, String>, out: OutputStream): Long {
         val conn = URL(baseUrl + path).openConnection() as HttpURLConnection
         conn.connectTimeout = 15_000
         conn.readTimeout = 60_000
@@ -491,6 +496,15 @@ class ClaudeHostClient(
             headers: Map<String, String>,
             contentType: String = "application/json",
             readTimeoutMs: Int = 120_000,
+        ): String = NetRetry.retry { sendOnce(url, method, body, headers, contentType, readTimeoutMs) }
+
+        private fun sendOnce(
+            url: String,
+            method: String,
+            body: ByteArray?,
+            headers: Map<String, String>,
+            contentType: String,
+            readTimeoutMs: Int,
         ): String {
             val conn = URL(url).openConnection() as HttpURLConnection
             conn.requestMethod = method
