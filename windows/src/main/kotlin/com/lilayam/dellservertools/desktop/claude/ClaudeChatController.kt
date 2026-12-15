@@ -68,6 +68,11 @@ data class ClaudeChatUiState(
     /** A mode just picked, shown until the PC's `mode` event (after [pendingAfter]) confirms it. */
     val pendingMode: com.lilayam.dellservertools.core.claude.PermissionMode? = null,
     val pendingAfter: Long = 0,
+    /** Speak mode is on: the speak panel shows instead of the typed chat. */
+    val speaking: Boolean = false,
+    val voice: com.lilayam.dellservertools.core.voice.VoiceState = com.lilayam.dellservertools.core.voice.VoiceState(),
+    /** "What should Claude call you?" for speak mode's news lead-in; kept on this computer only. */
+    val callName: String = "",
     val message: String? = null,
 ) {
     /** The chat's permission mode as the screen shows it. */
@@ -94,13 +99,18 @@ class FileChatCache(private val dir: File) : ChatCache {
 
 /**
  * In-app chat with Claude Code in one folder of a Linux PC (linux-agent/API.md, "In-app chats"), typed. A port of the
- * Android `ClaudeChatViewModel`, with its permission-mode picker (only the agent's four modes, never one that skips
+ * Android `ClaudeChatViewModel`, with speak mode (Windows speech recognition and voice, [WindowsSpeech]) and its
+ * permission-mode picker (only the agent's four modes, never one that skips
  * permission checks; model and effort stay with the Claude app).
  */
 class ClaudeChatController(
     private val scope: CoroutineScope,
     /** Where chat histories and downloaded files go (the app-data folder). */
     private val dataDir: File,
+    /** Speak mode's engines: Windows speech in the app, [com.lilayam.dellservertools.testing.ScriptedSpeech] in tests. */
+    private val speech: () -> Pair<com.lilayam.dellservertools.core.voice.SpeechIn, com.lilayam.dellservertools.core.voice.SpeechOut> = {
+        com.lilayam.dellservertools.desktop.voice.WindowsSpeech().let { it to it }
+    },
 ) {
     private val _state = MutableStateFlow(ClaudeChatUiState())
     val state: StateFlow<ClaudeChatUiState> = _state.asStateFlow()
@@ -114,12 +124,23 @@ class ClaudeChatController(
 
     val sessions = ClaudeSessionList(scope) { client }
 
-    /** Opens [target] in [folder] (by default the chat used last). */
-    fun open(client: ClaudeHostClient, folder: String, target: ChatTarget = ChatTarget.Last) {
+    private var voice: com.lilayam.dellservertools.core.voice.VoiceController? = null
+    private var speechOut: com.lilayam.dellservertools.core.voice.SpeechOut? = null
+    private var voiceJob: Job? = null
+    /** Mic clicks made while the chat is still connecting: replayed once speak mode is up, never dropped. */
+    private val earlyVoiceInputs = mutableListOf<com.lilayam.dellservertools.core.voice.VoiceInput>()
+    private val speakSettings = SpeakSettings(File(dataDir, "speak.json"))
+
+    /**
+     * Opens [target] in [folder] (by default the chat used last), in speak mode with [speak] (by default as it was:
+     * a new session or another one from the list keeps talking).
+     */
+    fun open(client: ClaudeHostClient, folder: String, target: ChatTarget = ChatTarget.Last, speak: Boolean = _state.value.speaking) {
         close()
         this.client = client
         _state.value = ClaudeChatUiState(folder = folder, host = client.baseUrl.substringAfter("://").substringBeforeLast(":"),
-            connecting = true, steps = listOf(ConnectStep("Agent reached over Tailscale", false)))
+            connecting = true, steps = listOf(ConnectStep("Agent reached over Tailscale", false)),
+            speaking = speak, callName = speakSettings.callName)
         scope.launch(Dispatchers.IO) {
             val result = runCatching {
                 val info = client.info()
@@ -158,6 +179,8 @@ class ClaudeChatController(
         val key = "${client.baseUrl.substringAfter("://")}-${chat.id}"
         val s = ChatSync(client.chatApi(), chat.id, cache, key)
         sync = s
+        s.onEvents = { events -> voice?.onEvents(events) }
+        s.onPartial = { p -> voice?.onPartial(p) }
         _state.update { it.copy(connecting = false, error = null, chat = chat, sync = s.state.value) }
         syncJob = scope.launch {
             s.state.collect { st ->
@@ -169,6 +192,7 @@ class ClaudeChatController(
             }
         }
         s.start(scope)
+        if (_state.value.speaking) startVoice()
     }
 
     /** Asks first when this chat has messages (it stays saved, reachable from the sessions list). */
@@ -391,7 +415,73 @@ class ClaudeChatController(
 
     fun clearMessage() = _state.update { it.copy(message = null) }
 
+    // ------------------------------------------------------------------ speak mode
+
+    /** Speak mode on: Windows listens and talks; replies are said from their `<spoken>` part, the full one stays in chat. */
+    fun startSpeaking() {
+        _state.update { it.copy(speaking = true) }
+        startVoice()  // still connecting: attach() starts it once the chat is up
+    }
+
+    private fun startVoice() {
+        if (voice != null || sync == null) return
+        val (input, output) = speech()
+        speechOut = output
+        val v = com.lilayam.dellservertools.core.voice.VoiceController(input, output, object : com.lilayam.dellservertools.core.voice.VoiceChat {
+            override fun sendVoice(text: String): String = sync!!.enqueue(text, voice = true).id
+            override fun interrupt() = this@ClaudeChatController.interrupt()
+            override fun answer(id: String, allow: Boolean) = this@ClaudeChatController.answer(id, allow)
+        }, later = { ms, block -> scope.launch { delay(ms); block() } },
+            timer = { ms, block -> scope.launch { delay(ms); block() } },
+            endpointTimer = { ms, block -> scope.launch { delay(ms); block() } },
+            // The mic and the speakers are the computer's own: no phone-call route to wait out, a short settle is enough.
+            settleMs = com.lilayam.dellservertools.core.voice.VoiceController.REPLY_SETTLE_MS,
+            clock = { System.nanoTime() / 1_000_000 },
+            callName = { _state.value.callName })
+        v.seed(_state.value.sync.events)
+        voice = v
+        voiceJob = scope.launch { v.state.collect { vs -> _state.update { it.copy(voice = vs) } } }
+        // An open question waiting already is asked out loud.
+        _state.value.sync.view.openPermission?.let { p ->
+            v.input(com.lilayam.dellservertools.core.voice.VoiceInput.PermissionAsked(
+                com.lilayam.dellservertools.core.voice.VoiceQuestion(p.id, p.tool, p.summary)))
+        }
+        synchronized(earlyVoiceInputs) { earlyVoiceInputs.toList().also { earlyVoiceInputs.clear() } }.forEach(v::input)
+        _state.update { it.copy(speaking = true) }
+    }
+
+    /** Back to typing: the mic closes and the voice stops; the chat keeps running on the PC. */
+    fun stopSpeaking() {
+        synchronized(earlyVoiceInputs) { earlyVoiceInputs.clear() }
+        voice?.close()
+        voice = null
+        (speechOut as? AutoCloseable)?.let { c -> Thread { runCatching { c.close() } }.apply { isDaemon = true }.start() }
+        speechOut = null
+        voiceJob?.cancel()
+        voiceJob = null
+        _state.update { it.copy(speaking = false, voice = com.lilayam.dellservertools.core.voice.VoiceState()) }
+    }
+
+    fun voiceInput(i: com.lilayam.dellservertools.core.voice.VoiceInput) {
+        val v = voice
+        when {
+            v != null -> v.input(i)
+            _state.value.speaking && (i == com.lilayam.dellservertools.core.voice.VoiceInput.MicTapped ||
+                i == com.lilayam.dellservertools.core.voice.VoiceInput.MicPressed ||
+                i == com.lilayam.dellservertools.core.voice.VoiceInput.MicReleased) ->
+                synchronized(earlyVoiceInputs) { earlyVoiceInputs += i }
+        }
+    }
+
+    /** Saves the name as typed (capped; trimmed when spoken, so a space inside it can still be typed). */
+    fun setCallName(raw: String) {
+        val capped = raw.take(com.lilayam.dellservertools.core.voice.VoiceName.MAX_LENGTH)
+        _state.update { it.copy(callName = capped) }
+        speakSettings.callName = capped
+    }
+
     fun close() {
+        stopSpeaking()
         sync?.stop()
         sync = null
         syncJob?.cancel()
@@ -423,4 +513,20 @@ object ChatFiles {
     )
 
     fun safeToOpen(file: File): Boolean = file.extension.lowercase() in OPENABLE
+}
+
+/**
+ * Speak mode's own settings in the data folder, never sent to the PC and never logged: [callName] is what Claude's
+ * news lead-in calls the user ("Hey Sam, by the way, ..."), empty by default.
+ */
+class SpeakSettings(private val file: File) {
+    var callName: String
+        get() = com.lilayam.dellservertools.core.voice.VoiceName.clean(
+            runCatching { org.json.JSONObject(file.readText()).optString("call_name") }.getOrDefault(""))
+        set(value) {
+            runCatching {
+                file.parentFile?.mkdirs()
+                file.writeText(org.json.JSONObject().put("call_name", com.lilayam.dellservertools.core.voice.VoiceName.clean(value)).toString())
+            }
+        }
 }

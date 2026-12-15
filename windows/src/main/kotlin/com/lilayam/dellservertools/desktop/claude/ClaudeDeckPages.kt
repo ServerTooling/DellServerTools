@@ -306,13 +306,14 @@ private fun FavouriteRow(r: FolderRow, chats: List<ClaudeChatInfo>, actions: Now
                 Text(f.name, fontSize = 16.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(r.state.label, color = stateColor(r.state), fontSize = Body)
             }
-            OutlinedButton(onClick = tap, enabled = f.trusted, modifier = Modifier.heightIn(min = 48.dp).testTag("fav-chat-${f.name}")) { Text("Chat") }
+            OutlinedButton(onClick = { SpeakNext.on = false; tap() }, enabled = f.trusted, modifier = Modifier.heightIn(min = 48.dp).testTag("fav-chat-${f.name}")) { Text("Chat") }
+            OutlinedButton(onClick = { SpeakNext.on = true; tap() }, enabled = f.trusted, modifier = Modifier.heightIn(min = 48.dp).testTag("fav-speak-${f.name}")) { Text("Speak") }
             TextButton(onClick = { actions.unpin(f.name) }, modifier = Modifier.heightIn(min = 48.dp).testTag("fav-unpin-${f.name}")) { Text("Unpin") }
         }
     }
 }
 
-/** Home, always in reach under the list (no Speak: voice is phone-only). */
+/** Home, always in reach under the list: open it typed or spoken, or ask a quick question. */
 @Composable
 internal fun HomeCard(hasQuick: Boolean, onChat: (folder: String, target: ChatTarget) -> Unit) {
     Panel(Modifier.padding(horizontal = 16.dp, vertical = 8.dp).testTag("home-card")) {
@@ -321,9 +322,12 @@ internal fun HomeCard(hasQuick: Boolean, onChat: (folder: String, target: ChatTa
                 Text("Home", fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
                 Text("Assistant on this PC", color = dim(), fontSize = Body)
             }
-            Button(onClick = { onChat(ClaudeAssistant.HOME_FOLDER, ChatTarget.Last) }, modifier = Modifier.heightIn(min = 48.dp).testTag("home-open")) { Text("Open") }
+            Button(onClick = { SpeakNext.on = false; onChat(ClaudeAssistant.HOME_FOLDER, ChatTarget.Last) }, modifier = Modifier.heightIn(min = 48.dp).testTag("home-open")) { Text("Open") }
+            OutlinedButton(onClick = { SpeakNext.on = true; onChat(ClaudeAssistant.HOME_FOLDER, ChatTarget.Last) }, modifier = Modifier.heightIn(min = 48.dp).testTag("home-speak")) {
+                Text("Speak")
+            }
             if (hasQuick) {
-                OutlinedButton(onClick = { onChat(ClaudeAssistant.QUICK_FOLDER, ChatTarget.New) }, modifier = Modifier.heightIn(min = 48.dp).testTag("home-quick")) {
+                OutlinedButton(onClick = { SpeakNext.on = false; onChat(ClaudeAssistant.QUICK_FOLDER, ChatTarget.New) }, modifier = Modifier.heightIn(min = 48.dp).testTag("home-quick")) {
                     Text("Quick question")
                 }
             }
@@ -345,7 +349,7 @@ internal fun rememberChatTap(f: ClaudeFolder, chats: List<ClaudeChatInfo>, onCha
             onNew = { asking = false; onChat(f.name, ChatTarget.New) },
             onTakeOver = { asking = false; onChat(f.name, ChatTarget.TakeOver()) },
             onLast = { asking = false; onChat(f.name, ChatTarget.Last) },
-            onDismiss = { asking = false })
+            onDismiss = { asking = false; SpeakNext.on = false })
     }
     return { if (rcRunning || chats.isEmpty()) asking = true else onChat(f.name, ChatTarget.Last) }
 }
@@ -548,7 +552,13 @@ internal fun FolderPage(
                     Text("To chat here, open Claude in this folder once on the PC and accept its trust question.", color = dim(), fontSize = Body,
                         modifier = Modifier.padding(bottom = 8.dp).testTag("inapp-untrusted-${f.name}"))
                 }
-                Button(onClick = chatClick, enabled = canChat, modifier = Modifier.heightIn(min = 48.dp).testTag("chat-${f.name}")) { Text("Chat") }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = { SpeakNext.on = false; chatClick() }, enabled = canChat, modifier = Modifier.heightIn(min = 48.dp).testTag("chat-${f.name}")) { Text("Chat") }
+                    // Speak: the same chat, with Windows listening and talking (Android's Speak button).
+                    OutlinedButton(onClick = { SpeakNext.on = true; chatClick() }, enabled = canChat, modifier = Modifier.heightIn(min = 48.dp).testTag("speak-${f.name}")) {
+                        Text("Speak")
+                    }
+                }
             }
         }
         item(key = "details-label") { Label("Details") }
@@ -886,4 +896,15 @@ private fun AgentCard(profile: ServerProfile, state: ClaudeHostUiState, actions:
             state.updateStatus?.let { Text(it, fontFamily = FontFamily.Monospace, fontSize = Body, modifier = Modifier.padding(top = 8.dp).testTag("claude-update-status")) }
         }
     }
+}
+
+/**
+ * Which button led to the chat that opens next: Speak opens it in speak mode, Chat typed. The deck's chat paths (the
+ * "which session?" question, the sessions list) stay one route this way; the PC screen clears it on entry.
+ */
+internal object SpeakNext {
+    @Volatile
+    var on = false
+
+    fun take(): Boolean = on.also { on = false }
 }

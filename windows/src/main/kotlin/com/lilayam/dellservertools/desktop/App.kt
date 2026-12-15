@@ -36,7 +36,9 @@ sealed interface Screen {
     /** Text handed to the app (Android's share target): saved as a memory on a paired Linux PC. */
     data class MemoryShare(val shared: com.lilayam.dellservertools.desktop.share.SharedText) : Screen
     data class Builds(val profileId: String, val runId: String? = null) : Screen
-    data class ClaudeChat(val profileId: String, val folder: String, val target: com.lilayam.dellservertools.core.claude.ChatTarget) : Screen
+    /** [speak] opens it in speak mode (the deck's Speak buttons). */
+    data class ClaudeChat(val profileId: String, val folder: String, val target: com.lilayam.dellservertools.core.claude.ChatTarget,
+                          val speak: Boolean = false) : Screen
 }
 
 /** Navigation root. */
@@ -48,6 +50,8 @@ fun App(
     alerts: com.lilayam.dellservertools.desktop.claude.NeedsYouPoller? = null,
     /** The window is on screen (not minimized or hidden); a deck nobody sees doesn't silence the tray. */
     windowShown: Boolean = true,
+    /** Speak mode's engines for tests (scripted); null uses Windows speech. */
+    speechForTests: (() -> Pair<com.lilayam.dellservertools.core.voice.SpeechIn, com.lilayam.dellservertools.core.voice.SpeechOut>)? = null,
     onExit: () -> Unit = {},
 ) {
     var screen by remember { mutableStateOf<Screen>(Screen.Profiles) }
@@ -125,7 +129,9 @@ fun App(
                         onMemory = { screen = Screen.Memory(p.id) },
                         onBuilds = { run -> screen = Screen.Builds(p.id, run) },
                         onSearch = { screen = Screen.Search(p.id) },
-                        onChat = { folder, target -> screen = Screen.ClaudeChat(p.id, folder, target) })
+                        onChat = { folder, target ->
+                            screen = Screen.ClaudeChat(p.id, folder, target, com.lilayam.dellservertools.desktop.claude.SpeakNext.take())
+                        })
                 } ?: back()
                 is Screen.Builds -> services.profile(s.profileId)?.let { p ->
                     com.lilayam.dellservertools.desktop.claude.BuildsScreen(services, p, s.runId, onBack = { screen = Screen.ClaudeHost(p.id) })
@@ -146,7 +152,7 @@ fun App(
                 } ?: back()
                 is Screen.ClaudeChat -> services.profile(s.profileId)?.let { p ->
                     ClaudeChatScreen(services, p, s.folder, s.target, onBack = { screen = Screen.ClaudeHost(p.id) },
-                        onEdit = { screen = Screen.LinuxPcEdit(p.id) })
+                        onEdit = { screen = Screen.LinuxPcEdit(p.id) }, speak = s.speak, speech = speechForTests)
                 } ?: back()
             }
         }
