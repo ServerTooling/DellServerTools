@@ -301,6 +301,41 @@ class RunsTest(unittest.TestCase):
         self.assertEqual(("interrupted", None), (lambda r: (r["status"], r["push"]))(self.detail(run_id)["run"]))
         self.assertEqual({}, self.pushed())
 
+    def test_a_done_build_that_is_not_clean_is_not_pushed_and_says_why(self):
+        r = self.over(self.build("dirty"))
+        self.assertEqual("done", r["status"])
+        self.assertEqual(("not_pushed", "uncommitted", "Not pushed: the worktree has uncommitted changes"),
+                         (r["push"]["result"], r["push"]["reason"], r["push"]["message"]))
+        where = PROJECT / r["worktree"]
+        (where / "scratch.txt").unlink()
+        stored = server.RUNS.store.get(r["id"])
+        plan = where / stored["plan"]
+        ticked = plan.read_text()
+        plan.write_text(ticked.replace("- [x] Step 2", "- [ ] Step 2"))
+        self.assertEqual("unticked", server.RUNS._push(stored)["reason"])
+        plan.write_text(ticked)
+        git("reset", "-q", "--soft", stored["base"], cwd=where)
+        self.assertEqual("no_commits", server.RUNS._push(stored)["reason"])
+        git("commit", "-qm", "all of it", cwd=where)
+        git("remote", "remove", "origin")
+        self.assertEqual(("no_origin", "Not pushed: the project has no remote named origin"),
+                         (lambda p: (p["reason"], p["message"]))(server.RUNS._push(stored)))
+        self.assertEqual({}, self.pushed())
+
+    def test_a_privacy_scan_finding_stops_the_push(self):
+        scan = PROJECT / "pve-runners" / "scripts" / "privacy-scan.sh"
+        scan.parent.mkdir(parents=True)
+        shutil.copy(AGENT.parent / "pve-runners" / "scripts" / "privacy-scan.sh", scan)
+        git("add", "-A")
+        git("commit", "-qm", "the scan")
+        r = self.over(self.build("leak"))
+        self.assertEqual(("done", "not_pushed", "privacy_scan", "Not pushed: privacy scan found something"),
+                         (r["status"], r["push"]["result"], r["push"]["reason"], r["push"]["message"]))
+        self.assertIn("notes.txt:1:192.168." + "1.20", r["push"]["detail"])
+        self.assertEqual({}, self.pushed())
+        r = self.over(self.build())
+        self.assertEqual("pushed", r["push"]["result"], "a clean branch passes the scan")
+
     def test_a_build_that_goes_wrong_needs_attention_until_dismissed(self):
         for word, error in {"half": "2 of 3 steps not done", "noplan": "without a plan", "error": "usage limit",
                             "crash": "stopped unexpectedly"}.items():
