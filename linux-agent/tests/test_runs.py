@@ -5,6 +5,7 @@ import shutil
 import sqlite3
 import stat
 import subprocess
+import threading
 import time
 import unittest
 from unittest import mock
@@ -280,7 +281,8 @@ class RunsTest(unittest.TestCase):
         where = PROJECT / r["worktree"]
         self.assertEqual({r["branch"]: git("rev-parse", "HEAD", cwd=where)}, self.pushed(), "main stays where it is")
         self.assertEqual(f"origin/{r['branch']}", git("rev-parse", "--abbrev-ref", "@{upstream}", cwd=where))
-        self.assertEqual([("push", "-u", "origin", r["branch"])], [a for a in calls if "push" in a])
+        self.assertEqual([(*runs.NO_HOOKS, "push", "--no-verify", "-u", "origin", r["branch"])],
+                         [a for a in calls if "push" in a])
         self.assertFalse([a for a in calls if any("force" in x or x.startswith("+") for x in a)])
         self.assertEqual(r["push"], self.api("GET", "/api/v1/runs")[1]["runs"][0]["push"])
 
@@ -343,6 +345,60 @@ class RunsTest(unittest.TestCase):
         self.assertEqual({}, self.pushed())
         r = self.over(self.build())
         self.assertEqual("pushed", r["push"]["result"], "a clean branch passes the scan")
+
+    def test_findings_the_changed_files_already_had_do_not_stop_the_push(self):
+        scan = PROJECT / "pve-runners" / "scripts" / "privacy-scan.sh"
+        scan.parent.mkdir(parents=True)
+        shutil.copy(AGENT.parent / "pve-runners" / "scripts" / "privacy-scan.sh", scan)
+        remote = "git" + "@github.com:example-org/example-repo.git"  # one of the scan's known false positives
+        (PROJECT / "README").write_text(f"clone {remote}\n")
+        git("add", "-A")
+        git("commit", "-qm", "the scan, and a README it flags")
+        r = self.over(self.build("touch"))
+        self.assertEqual(("done", "pushed"), (r["status"], r["push"]["result"]), r["push"])
+        r = self.over(self.build("touch", "leak"))
+        self.assertEqual("privacy_scan", r["push"]["reason"], "what the branch adds still stops it")
+        self.assertIn("notes.txt:1:192.168." + "1.20", r["push"]["detail"])
+        self.assertNotIn("README", r["push"]["detail"], "only the new finding is reported")
+
+    def test_a_build_that_changes_gits_settings_is_not_pushed_and_hooks_never_run(self):
+        r = self.over(self.build("reroute"))
+        self.assertEqual(("done", "not_pushed", "git_settings"), (r["status"], r["push"]["result"], r["push"]["reason"]))
+        self.assertEqual("Not pushed: the repository's git settings changed during the build", r["push"]["message"])
+        code, again = self.api("POST", f"/api/v1/runs/{r['id']}/push", {})
+        self.assertEqual((200, "git_settings"), (code, again["run"]["push"]["reason"]), "Push again checks it too")
+        self.assertEqual({}, self.pushed())
+        git("config", "--unset", "remote.origin.pushurl")
+        ran = PROJECT / "hook-ran"
+        hook = PROJECT / ".git" / "hooks" / "pre-push"
+        hook.write_text(f"#!/bin/sh\ntouch {ran}\n")
+        hook.chmod(0o755)
+        git("branch", "-q", "mine")
+        git("push", "-q", "-u", "origin", "mine")  # the user's own push meanwhile: not a reason to refuse
+        ran.unlink()
+        r = self.over(self.build())
+        self.assertEqual("pushed", r["push"]["result"], r["push"])
+        self.assertFalse(ran.exists(), "a hook in the repository never runs with the push")
+
+    def test_pushing_holds_no_lock_and_the_build_ends_done_once_it_is_in(self):
+        release, started = threading.Event(), threading.Event()
+        real = runs.Runs._push
+
+        def slow(runs_, r, *a):
+            started.set()
+            release.wait(30)
+            return real(runs_, r, *a)
+
+        with mock.patch.object(runs.Runs, "_push", slow):
+            run_id = self.build()
+            self.assertTrue(started.wait(30))
+            self.assertTrue(server.RUNS.lock.acquire(timeout=2), "the lock is free while it pushes")
+            server.RUNS.lock.release()
+            r = self.api("POST", f"/api/v1/runs/{run_id}/stop", {})[1]["run"]
+            self.assertEqual(("running", None), (r["status"], r["push"]), "Claude is done: stop doesn't undo it")
+            release.set()
+            r = self.over(run_id)
+        self.assertEqual(("done", "pushed"), (r["status"], r["push"]["result"]))
 
     def test_a_rejected_push_leaves_the_build_done_and_can_be_tried_again(self):
         hook = ORIGIN / "hooks" / "pre-receive"
@@ -538,6 +594,7 @@ class RunsTest(unittest.TestCase):
             c.execute("INSERT INTO runs(id, status, created) VALUES('00000000000000aa', 'done', 1)")
         c.close()
         self.assertIsNone(store.get("00000000000000aa")["push"])
+        self.assertIsNone(store.get("00000000000000aa")["gitconfig"], "an older run has no settings to trust: not pushed")
         store.update("00000000000000aa", push={"result": "pushed"})
         self.assertEqual({"result": "pushed"}, store.get("00000000000000aa")["push"])
         self.assertTrue(store.push_on("/somewhere"))

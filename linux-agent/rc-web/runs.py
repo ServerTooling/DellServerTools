@@ -4,7 +4,9 @@ A spec is `docs/specs/YYYY-MM-DD-<topic>-design.md` in a project folder (the Hom
 it in the app and approves its exact text: the approval holds the file's SHA-256, so a changed spec must be approved
 again. A run builds one approved spec in its own git worktree, `<project>/.claude/worktrees/run-…`, on its own branch
 `claude-run/…`. Worktrees and branches are never deleted here. A run that finishes cleanly has its branch pushed to
-`origin` by this module once Claude has ended (Runs._push), never by Claude, which stays denied git push.
+`origin` by this module once Claude has ended (Runs._push), never by Claude, which stays denied git push. The push runs
+with hooks off and only if git's settings are as they were before Claude started, so nothing Claude wrote runs with the
+PC's credentials.
 
 A run is a hidden in-app chat (chat_runner.py, reserved folder chat.RUNS_FOLDER): same scrubbed environment, permission
 questions and systemd scope, so it goes on while the agent restarts. The agent follows its event log and copies it to
@@ -14,6 +16,7 @@ Only a paired device's signed request approves or starts anything: there is no t
 Claudes the agent starts are kept off the pairing secrets and this store (guard). That is a fence, not a wall: a process
 of the same Linux user that is allowed to run anything can read whatever this agent can.
 """
+import collections
 import contextlib
 import hashlib
 import json
@@ -23,6 +26,7 @@ import secrets
 import sqlite3
 import stat
 import subprocess
+import tempfile
 import threading
 import time
 import uuid
@@ -285,9 +289,11 @@ class RunStore:
                     error TEXT, summary TEXT, created REAL, ended REAL, dismissed INTEGER DEFAULT 0, commits INTEGER,
                     done INTEGER DEFAULT 0, total INTEGER DEFAULT 0, steps TEXT DEFAULT '[]', tokens TEXT DEFAULT '{}',
                     asks TEXT DEFAULT '[]', background INTEGER DEFAULT 0, turn TEXT DEFAULT 'null', seq INTEGER DEFAULT 0,
-                    push TEXT DEFAULT 'null')""")
-                if "push" not in {r["name"] for r in c.execute("PRAGMA table_info(runs)")}:  # made by an older agent
-                    c.execute("ALTER TABLE runs ADD COLUMN push TEXT DEFAULT 'null'")
+                    push TEXT DEFAULT 'null', gitconfig TEXT)""")
+                have = {r["name"] for r in c.execute("PRAGMA table_info(runs)")}
+                for column, kind in (("push", "TEXT DEFAULT 'null'"), ("gitconfig", "TEXT")):  # made by an older agent
+                    if column not in have:
+                        c.execute(f"ALTER TABLE runs ADD COLUMN {column} {kind}")
                 c.execute("""CREATE TABLE IF NOT EXISTS events(
                     run TEXT, seq INTEGER, t REAL, type TEXT, text TEXT, PRIMARY KEY(run, seq))""")
                 c.execute("""CREATE TABLE IF NOT EXISTS approvals(
@@ -430,7 +436,22 @@ NOT_PUSHED = {
     "uncommitted": "Not pushed: the worktree has uncommitted changes",
     "no_origin": "Not pushed: the project has no remote named origin",
     "privacy_scan": "Not pushed: privacy scan found something",
+    "git_settings": "Not pushed: the repository's git settings changed during the build",
 }
+# Hooks off for the push itself: a hook in the repository could have been written during the build.
+NO_HOOKS = ("-c", f"core.hooksPath={os.devnull}")
+SCAN_HIT = re.compile(r"\./(.+):\d+:(.*)")
+
+
+def git_settings(path, env):
+    """A fingerprint of every git setting the push would use (all scopes, included files resolved), so a change made
+    during the build (a remote's URL, an insteadOf, a hooks path, an fsmonitor or ssh command) stops the push. Branch
+    entries are left out: the user pushing their own branches with -u meanwhile is fine. None when git can't say."""
+    code, out = _git(path, env, "config", "--list", "--show-origin")
+    if code:
+        return None
+    entries = sorted(e for e in out.splitlines() if not re.search(r"\tbranch\.", e))
+    return hashlib.sha256("\n".join(entries).encode()).hexdigest()
 
 
 def compare_url(remote, branch):
@@ -470,6 +491,7 @@ class Runs:
         self.env, self.git_env = env, git_env
         self.store = store or RunStore()
         self.lock = threading.RLock()
+        self.pushing = set()  # runs being pushed, without the lock (_push_and_end, push)
         self.watching = False
 
     # ------------------------------------------------------------------ specs
@@ -619,7 +641,8 @@ class Runs:
 
     def stop(self, run_id):
         with self.lock:
-            if self._get(run_id)["status"] == RUNNING:
+            # Claude is done in one being pushed: it ends `done` once the push is in.
+            if self._get(run_id)["status"] == RUNNING and run_id not in self.pushing:
                 self._end(run_id, STOPPED, "You stopped it.")
         return {"run": self.view(self._get(run_id), detail=True)}
 
@@ -632,12 +655,21 @@ class Runs:
 
     def push(self, run_id):
         """The user's "Push" / "Push again": the same checks and push as when the run ended, but not the switch (this tap
-        is the user's say-so). Never for a run that isn't done."""
+        is the user's say-so). Never for a run that isn't done. The lock isn't held while it pushes."""
         with self.lock:
             r = self._get(run_id)
             if r["status"] != DONE:
                 raise RunError(409, "not_done", "Only a finished build is pushed.")
-            self.store.update(run_id, push=self._push(r))
+            if run_id in self.pushing:
+                raise RunError(409, "pushing", "This build is being pushed already.")
+            self.pushing.add(run_id)
+        try:
+            push = self._push(r)
+            with self.lock:
+                self.store.update(run_id, push=push)
+        finally:
+            with self.lock:
+                self.pushing.discard(run_id)
         return {"run": self.view(self._get(run_id), detail=True)}
 
     def _live_chat(self, run_id):
@@ -664,9 +696,11 @@ class Runs:
         try:
             r = self._get(run_id)
             where = add_worktree(r["path"], Path(r["worktree"]).name, r["branch"], r["base"], self.git_env)
+            settings = git_settings(where, self.git_env)  # before Claude starts: what a push may trust
             with self.lock:
                 if self._get(run_id)["status"] != RUNNING:
                     return  # stopped meanwhile; the worktree stays, as every one does
+                self.store.update(run_id, gitconfig=settings)
                 meta = chat.create_chat(chat.RUNS_FOLDER, where, continue_last=False)
                 d = chat.chat_dir(meta["id"])
                 chat._write_json(d / "meta.json", {**meta, "sessionId": r["session"], "permissionMode": START_MODE})
@@ -693,6 +727,8 @@ class Runs:
                 try:
                     active = [r for r in self.store.runs() if r["status"] == RUNNING]
                     for r in active:
+                        if r["id"] in self.pushing:
+                            continue  # Claude is done; it ends when its push is in (_push_and_end)
                         if r["chat"]:
                             self._check(r["id"])
                         elif time.time() - r["created"] > LAUNCH_LIMIT:
@@ -776,7 +812,7 @@ class Runs:
         quiet = not r["background"] and time.time() - chat._mtime(d / "events.jsonl") > QUIET
         if turn and (not turn["background"] or complete or quiet or gone):
             if complete:
-                return self._end(run_id, DONE, None)
+                return self._finish(run_id)
             return self._end(run_id, FAILED, f"Claude stopped with {r['total'] - r['done']} of {r['total']} steps not done."
                              if r["total"] else "Claude stopped without a plan with checkboxes.")
         if gone:
@@ -785,7 +821,34 @@ class Runs:
             return self._end(run_id, TIMED_OUT, f"It took longer than {TIMEOUT // 3600} h, so it was stopped."
                              if TIMEOUT >= 3600 else "It took too long, so it was stopped.")
 
-    def _end(self, run_id, status, error):
+    def _finish(self, run_id):
+        """A run whose plan is done: Claude is ended now, and the push goes on in a thread of its own without the lock
+        (it can take minutes); the run ends `done` once its result is in."""
+        r = self._get(run_id)
+        if run_id in self.pushing or r["status"] != RUNNING:
+            return
+        if r["chat"]:
+            chat.stop_runner(chat.CHATS / r["chat"])
+        self.pushing.add(run_id)
+        threading.Thread(target=self._push_and_end, args=(run_id,), daemon=True).start()
+
+    def _push_and_end(self, run_id):
+        try:
+            with self.lock:
+                r = self._get(run_id)
+                switched_on = self.store.push_on(r["path"])
+            push = self._push(r, switched_on)
+            with self.lock:
+                self._end(run_id, DONE, None, push)
+        except Exception as e:  # never left running: done, with why it wasn't pushed
+            with self.lock, contextlib.suppress(RunError):
+                self._end(run_id, DONE, None, {"result": "push_failed", "reason": None, "message": "Push failed",
+                                               "detail": f"The push couldn't run ({type(e).__name__}).", "url": None})
+        finally:
+            with self.lock:
+                self.pushing.discard(run_id)
+
+    def _end(self, run_id, status, error, push=None):
         """Ends a running run: Claude first, the status once nothing about the run changes any more (a client stops
         asking then), its chat last (recover() tidies up if the agent dies before that)."""
         r = self._get(run_id)
@@ -796,8 +859,8 @@ class Runs:
             chat.stop_runner(d)
         self._follow(run_id)
         code, n = _git(Path(r["path"]) / r["worktree"], self.git_env, "rev-list", "--count", f"{r['base']}..{r['branch']}")
-        # Claude is gone by now; the result is in before the status, which a client stops asking at.
-        push = self._push(r, self.store.push_on(r["path"])) if status == DONE else None
+        # The push result (from _push_and_end) is in before the status, which a client stops asking at.
+        push = push if status == DONE else None
         self.store.update(run_id, status=status, error=error, ended=time.time(), asks=[], push=push,
                           commits=int(n) if code == 0 and n.isdecimal() else None)
         if d and (d / "meta.json").exists():
@@ -807,11 +870,18 @@ class Runs:
 
     def _push(self, r, switched_on=True):
         """A done run's push result (API.md "Pushing a finished build"): the checks, the project's privacy scan, then
-        exactly `git push -u origin <run branch>`. Its failing never changes the run's status."""
+        exactly `git push -u origin <run branch>`, hooks off. Its failing never changes the run's status. Takes no lock:
+        it can take minutes."""
         if not switched_on:
             return _not_pushed("switched_off")
         try:
             where, env = Path(r["path"]) / r["worktree"], self.git_env
+            code, remote = _git(where, env, "remote", "get-url", "origin")
+            if code:
+                return _not_pushed("no_origin")
+            # Before any git command here that could run something a setting names (status: an fsmonitor or a filter).
+            if not r.get("gitconfig") or git_settings(where, env) != r["gitconfig"]:
+                return _not_pushed("git_settings")
             data = read_inside(r["path"], (*r["worktree"].split("/"), *r["plan"].split("/")), MAX_PLAN_BYTES)
             steps = plan_steps(data.decode("utf-8", "replace")) if data is not None else []
             if not steps or not all(s["done"] for s in steps):
@@ -822,13 +892,10 @@ class Runs:
             code, changes = _git(where, env, "status", "--porcelain")
             if code or changes:
                 return _not_pushed("uncommitted")
-            code, remote = _git(where, env, "remote", "get-url", "origin")
-            if code:
-                return _not_pushed("no_origin")
             found = self._scan(r, where)
             if found is not None:
                 return _not_pushed("privacy_scan", found)
-            code, out = _git(where, env, "push", "-u", "origin", r["branch"], timeout=PUSH_TIMEOUT)
+            code, out = _git(where, env, *NO_HOOKS, "push", "--no-verify", "-u", "origin", r["branch"], timeout=PUSH_TIMEOUT)
         except OSError as e:
             code, out = 1, f"The push couldn't run ({type(e).__name__})."
         if code:
@@ -838,8 +905,10 @@ class Runs:
                 "url": compare_url(remote, r["branch"])}
 
     def _scan(self, r, where):
-        """The privacy scan's report on the files the branch changes, or None when it is clean or the project has no
-        scan. The script is the user's checkout's, not the branch's: what is being checked can't loosen the check."""
+        """The privacy scan's report on what the branch adds, or None when it adds nothing the scan flags or the project
+        has no scan. Findings the same files already had at the start commit (the scan's known false positives, like an
+        `git@github.com` remote in the docs) don't count, so they don't stop every build that touches those files. The
+        script is the user's checkout's, not the branch's: what is being checked can't loosen the check."""
         script = Path(r["path"]).joinpath(*PRIVACY_SCAN)
         if not script.is_file():
             return None
@@ -847,12 +916,46 @@ class Runs:
                            f"{r['base']}..{r['branch']}")
         if code:
             return "The changed files couldn't be listed for the scan."
-        files = [f"./{n}" for n in names.splitlines() if n]
-        if not files:
+        names = [n for n in names.splitlines() if n]
+        if not names:
+            return None
+        found = self._run_scan(script, where, names)
+        if found is None or isinstance(found, str):
+            return found
+        with tempfile.TemporaryDirectory(prefix="run-scan-") as before:
+            try:
+                for n in names:  # the same files as they were at the start commit, those that existed
+                    p = subprocess.run(["git", "-C", str(where), "show", f"{r['base']}:{n}"], capture_output=True,
+                                       stdin=subprocess.DEVNULL, timeout=30, env=self.git_env)
+                    if p.returncode == 0:
+                        (Path(before) / n).parent.mkdir(parents=True, exist_ok=True)
+                        (Path(before) / n).write_bytes(p.stdout)
+            except (OSError, subprocess.TimeoutExpired):
+                return "The privacy scan didn't finish."
+            had = self._run_scan(script, before, [n for n in names if (Path(before) / n).is_file()])
+        if isinstance(had, str):
+            return had
+        new = found[1] - (had[1] if had else collections.Counter())
+        lines = []
+        for line, key in found[0]:
+            if new[key] > 0:
+                new[key] -= 1
+                lines.append(line)
+        return "\n".join(lines)[-MAX_EVENT_TEXT:] if lines else None
+
+    def _run_scan(self, script, cwd, names):
+        """None when clean; else ([(line, (file, match))], Counter of (file, match)), or a message when the scan's report
+        can't be read as findings (then it stops the push as it is)."""
+        if not names:
             return None
         try:
-            p = subprocess.run(["bash", str(script), *files], cwd=where, capture_output=True, text=True, errors="replace",
-                               stdin=subprocess.DEVNULL, timeout=PUSH_TIMEOUT, env=self.env)
+            p = subprocess.run(["bash", str(script), *(f"./{n}" for n in names)], cwd=cwd, capture_output=True, text=True,
+                               errors="replace", stdin=subprocess.DEVNULL, timeout=PUSH_TIMEOUT, env=self.env)
         except (OSError, subprocess.TimeoutExpired):
             return "The privacy scan didn't finish."
-        return None if p.returncode == 0 else ((p.stdout + p.stderr).strip()[-MAX_EVENT_TEXT:] or "It reported a problem.")
+        if p.returncode == 0:
+            return None
+        hits = [(line, (m.group(1), m.group(2))) for line in p.stdout.splitlines() if (m := SCAN_HIT.fullmatch(line))]
+        if not hits:
+            return (p.stdout + p.stderr).strip()[-MAX_EVENT_TEXT:] or "It reported a problem."
+        return hits, collections.Counter(key for _, key in hits)

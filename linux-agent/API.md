@@ -823,8 +823,12 @@ When a run ends `done` (Claude has ended by then), the agent pushes its branch i
 checkbox of the plan is ticked, the branch has a commit beyond the one it started from, the worktree has no uncommitted
 changes and the project has a remote `origin`. When the user's checkout has `pve-runners/scripts/privacy-scan.sh`, that
 script first scans the files the branch changes (deleted ones left out); a finding stops the push. The push is exactly
-`git push -u origin <run branch>` in the run's worktree, with the PC's own git credentials: never another branch, never
-forced, never a merge or a pull request, and no GitHub API. Runs that end `failed`, `timed_out`, `interrupted` or
+`git push -u origin <run branch>` in the run's worktree, with the PC's own git credentials and git hooks off: never another
+branch, never forced, never a merge or a pull request, and no GitHub API. The scan only stops it for findings the branch
+adds: one the same file already had at the start commit (a known false positive) doesn't count. The agent notes git's
+settings (every scope, `branch.*` left out) before Claude starts, and doesn't push when they changed during the build, so
+a remote, `insteadOf`, hooks path or similar that Claude set can't redirect the push or run with the PC's credentials.
+The push takes no lock: until its result is in, the run stays `running` (Stop does nothing then). Runs that end `failed`, `timed_out`, `interrupted` or
 `stopped` are never pushed, and a push failing never changes a run's status.
 
 ```json
@@ -833,7 +837,8 @@ forced, never a merge or a pull request, and no GitHub API. Runs that end `faile
 ```
 
 - `result`: `pushed`, `not_pushed` or `push_failed`. `message`: one line to show as it is.
-- `reason` (`not_pushed` only): `switched_off`, `unticked`, `no_commits`, `uncommitted`, `no_origin` or `privacy_scan`.
+- `reason` (`not_pushed` only): `switched_off`, `unticked`, `no_commits`, `uncommitted`, `no_origin`, `git_settings` or
+  `privacy_scan`.
 - `detail`: the privacy scan's output (`privacy_scan`) or git's error (`push_failed`, any `user:token@` in a URL replaced
   by `***`), else null.
 - `url` (`pushed` only): the GitHub page that compares the branch for a new pull request, when `origin` is on github.com
@@ -842,4 +847,5 @@ forced, never a merge or a pull request, and no GitHub API. Runs that end `faile
 ### `POST /api/v1/runs/<id>/push`
 
 The user's "Push again" (after `push_failed`) or "Push" (after `switched_off`): the same checks and push, without the
-switch. **200** `{"run": {…}}` with the new `push`; **409** `not_done` for a run that didn't end `done`.
+switch. **200** `{"run": {…}}` with the new `push`; **409** `not_done` for a run that didn't end `done`, `pushing` while
+another push of it is going on.

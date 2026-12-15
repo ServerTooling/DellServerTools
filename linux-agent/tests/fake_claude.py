@@ -257,7 +257,9 @@ def build(text, sid, mcp_config):
     """Plays a build: writes the plan the brief names, ticks and commits it step by step. A `FAKE:` word in the spec
     changes that: noplan, half (stops after the first step), error (an error result), crash, hang (until interrupted or
     killed), permission (asks for `npm test` first), background (the last step is done by a background task), dirty
-    (leaves a file uncommitted), leak (commits a file with a LAN address in it)."""
+    (leaves a file uncommitted), leak (commits a file with a LAN address in it), touch (adds a line to README, whose
+    remote address the privacy scan already flagged before the build), reroute (points origin's push URL elsewhere
+    in the repository's git settings)."""
     fake = set(re.findall(r"FAKE:(\w+)", text))
     git = lambda *a: subprocess.run(["git", "-c", "user.name=Test", "-c", "user.email=test@example.com", *a], check=True,
                                     capture_output=True)
@@ -292,6 +294,11 @@ def build(text, sid, mcp_config):
         start_background(sid, False)
         threading.Timer(0.5, tick, (3,)).start()
         return result(sid, True, "waiting")
+    if "reroute" in fake:
+        git("config", "remote.origin.pushurl", os.path.abspath("elsewhere.git"))
+    if "touch" in fake:
+        with open("README", "a") as f:
+            f.write("one more line\n")
     if "leak" in fake:
         with open("notes.txt", "w") as f:
             f.write("the server is at 192.168." + "1.20\n")  # split: this file is privacy-scanned too
