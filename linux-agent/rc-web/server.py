@@ -560,6 +560,8 @@ def runs_post(path, req):
         return 200, RUNS.stop(run_id)
     if action == "dismiss":
         return 200, RUNS.dismiss(run_id)
+    if action == "push":
+        return 200, RUNS.push(run_id)
     if action == "permission":
         return 200, RUNS.answer(run_id, req)
     if action == "permission_mode":

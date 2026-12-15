@@ -613,6 +613,16 @@ class Runs:
             self.store.update(run_id, dismissed=1)
         return {"run": self.view(self._get(run_id), detail=True)}
 
+    def push(self, run_id):
+        """The user's "Push" / "Push again": the same checks and push as when the run ended, but not the switch (this tap
+        is the user's say-so). Never for a run that isn't done."""
+        with self.lock:
+            r = self._get(run_id)
+            if r["status"] != DONE:
+                raise RunError(409, "not_done", "Only a finished build is pushed.")
+            self.store.update(run_id, push=self._push(r))
+        return {"run": self.view(self._get(run_id), detail=True)}
+
     def _live_chat(self, run_id):
         r = self._get(run_id)
         if r["status"] != RUNNING or not r["chat"] or not chat.runner_state(chat.CHATS / r["chat"])["running"]:

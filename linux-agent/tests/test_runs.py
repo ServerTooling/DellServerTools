@@ -336,6 +336,29 @@ class RunsTest(unittest.TestCase):
         r = self.over(self.build())
         self.assertEqual("pushed", r["push"]["result"], "a clean branch passes the scan")
 
+    def test_a_rejected_push_leaves_the_build_done_and_can_be_tried_again(self):
+        hook = ORIGIN / "hooks" / "pre-receive"
+        hook.write_text("#!/bin/sh\necho 'no pushes today' >&2\nexit 1\n")
+        hook.chmod(0o755)
+        r = self.over(self.build())
+        self.assertEqual(("done", "history", "push_failed"), (r["status"], r["group"], r["push"]["result"]))
+        self.assertIn("no pushes today", r["push"]["detail"])
+        self.assertEqual("idle", self.alert(r["id"])["state"], "a failed push doesn't make the build need you")
+        code, again = self.api("POST", f"/api/v1/runs/{r['id']}/push", {})
+        self.assertEqual((200, "push_failed"), (code, again["run"]["push"]["result"]))
+        hook.unlink()
+        code, again = self.api("POST", f"/api/v1/runs/{r['id']}/push", {})
+        self.assertEqual((200, "done", "pushed"), (code, again["run"]["status"], again["run"]["push"]["result"]))
+        self.assertEqual([r["branch"]], list(self.pushed()))
+        self.assertEqual("pushed", self.detail(r["id"])["run"]["push"]["result"])
+
+    def test_only_a_done_build_can_be_pushed(self):
+        run_id = self.build("half")
+        self.assertEqual("failed", self.over(run_id)["status"])
+        self.assertEqual((409, "not_done"), (lambda c, r: (c, r["code"]))(*self.api("POST", f"/api/v1/runs/{run_id}/push", {})))
+        self.assertEqual("unknown_run", self.api("POST", "/api/v1/runs/0123456789abcdef/push", {})[1]["code"])
+        self.assertEqual({}, self.pushed())
+
     def test_a_build_that_goes_wrong_needs_attention_until_dismissed(self):
         for word, error in {"half": "2 of 3 steps not done", "noplan": "without a plan", "error": "usage limit",
                             "crash": "stopped unexpectedly"}.items():
