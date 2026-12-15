@@ -30,7 +30,7 @@ Steps:
 - [x] Agent: tests and code for not-pushed reasons (unticked step, no new commits, uncommitted changes, no origin) and the privacy-scan finding with its output (fake Claude words `dirty`, `leak`)
 - [x] Agent: test and code for a rejected push (`push_failed`, status stays `done`) and `POST runs/<id>/push` succeeding once the remote accepts
 - [x] Agent: test and code for the switch (`push` on specs, `POST specs/settings`), switched off → "Not pushed: switched off", on-demand push works
-- [ ] Agent: Claude's disallowed tools still include `git push`, `git merge`, `gh pr`; prompt still says never push (test)
+- [x] Agent: Claude's disallowed tools still include `git push`, `git merge`, `gh pr`; prompt still says never push (test)
 - [ ] Agent docs: API.md "Specs and runs" (push result, `runs/<id>/push`, `specs/settings`, spec `push`), linux-agent CLAUDE.md, Home prompt if it mentions never pushing
 - [ ] App core: `ClaudeRun.push`, `ClaudeSpec.push`, client calls `pushRun` and `setPushSetting`, `ClaudeBuilds.push()` and `setPush()`, JSON parsing unit tests
 - [ ] Fake builds backend (`FakeAgentBuilds`): push results, `runs/<id>/push`, `specs/settings`

@@ -54,6 +54,14 @@ class Plan(unittest.TestCase):
         self.assertNotIn("abc@", said)
         self.assertIn("https://***@github.com/a/b.git/", said)
 
+    def test_claude_itself_still_can_not_push_merge_or_open_a_pull_request(self):
+        args = runs.claude_args("/x/mcp.json")
+        denied = args[args.index("--disallowedTools") + 1:args.index("--append-system-prompt")]
+        for rule in ("Bash(git push:*)", "Bash(git merge:*)", "Bash(gh pr:*)"):
+            self.assertIn(rule, denied)
+        self.assertIn("Never push, merge, open a pull request", runs.SYSTEM_PROMPT)
+        self.assertIn("Never push, merge", runs.BRIEF)
+
     def test_the_time_limit_can_not_be_turned_off(self):
         for raw, seconds in {"": 43200, "0": 60, "7200": 7200, "999999": 86400, "inf": 43200, "-1": 43200}.items():
             with mock.patch.dict(os.environ, RC_RUN_TIMEOUT=raw):
