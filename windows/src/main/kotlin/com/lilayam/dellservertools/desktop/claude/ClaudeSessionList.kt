@@ -20,7 +20,10 @@ object ClaudeErrors {
     /** The agent no longer accepts this computer's signature: it must pair again. */
     fun needsPairing(e: Throwable) = e is ClaudeApiException && e.code in setOf("unknown_device", "bad_signature", "unsigned")
 
-    fun describe(e: Throwable): String {
+    /** The sentence shown; what caused it also goes to the app's log ([source] names the part, as on Android). */
+    fun describe(e: Throwable, source: String = "claude"): String = describeText(e).also { com.lilayam.dellservertools.core.logs.AppLog.shown(source, it, e) }
+
+    private fun describeText(e: Throwable): String {
         val causes = generateSequence(e) { it.cause }.toList()
         return when {
             e is ClaudeApiException -> when (e.code) {

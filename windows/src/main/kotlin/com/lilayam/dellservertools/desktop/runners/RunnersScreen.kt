@@ -77,6 +77,22 @@ fun RunnersScreen(
     onEdit: () -> Unit = {},
     openUrl: (String) -> Boolean = { ExternalLinks.open(it) },
 ) {
+    androidx.compose.runtime.CompositionLocalProvider(LocalAppLoki provides { services.logs.store.load() }) {
+        RunnersScreenBody(services, profile, onBack, onEdit, openUrl)
+    }
+}
+
+/** The app's own Logs settings, for the runner manager's "Use the app's Logs settings" button. */
+private val LocalAppLoki = androidx.compose.runtime.staticCompositionLocalOf<() -> com.lilayam.dellservertools.core.logs.LokiSettings?> { { null } }
+
+@Composable
+private fun RunnersScreenBody(
+    services: Services,
+    profile: ServerProfile,
+    onBack: () -> Unit,
+    onEdit: () -> Unit,
+    openUrl: (String) -> Boolean,
+) {
     if (profile.type == ServerType.RUNNER_MANAGER) {
         val client = remember(profile) { ClaudeAccess.managerClient(services, profile) }
         if (client == null) {
@@ -361,8 +377,26 @@ private fun GroupCard(g: SettingsGroup, state: RunnersUiState, controller: Runne
         if (expanded) {
             Column(Modifier.padding(start = 12.dp, end = 12.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 g.fields.forEach { f -> SettingField(f, state.edits, controller) }
+                if (g.fields.any { it.name == "loki_token" }) UseAppLoki(controller)
             }
         }
+    }
+}
+
+/** Fills the Loki fields from the app's Logs settings, so Grafana is typed in once; saving still needs Save. */
+@Composable
+private fun UseAppLoki(controller: RunnersController) {
+    val load = LocalAppLoki.current
+    val loki = remember { load() }
+    if (loki != null && loki.configured) {
+        OutlinedButton(onClick = {
+            controller.edit("logs.url", loki.url)
+            controller.edit("logs.user", loki.user)
+            controller.edit("loki_token", loki.token)
+        }, modifier = Modifier.testTag("use-app-loki")) { Text("Use the app's Logs settings") }
+    } else {
+        Text("Set up Logs on the app's Servers screen to fill these in with one click.",
+            style = MaterialTheme.typography.bodySmall, modifier = Modifier.testTag("use-app-loki-hint"))
     }
 }
 

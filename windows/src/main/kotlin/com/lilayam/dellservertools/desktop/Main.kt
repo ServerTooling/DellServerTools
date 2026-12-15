@@ -33,6 +33,8 @@ fun main() = application {
     val services = Services.open(AppDirs.default())
     val scope = rememberControllerScope()
     val tray = rememberTrayState()
+    // The app's log for Grafana Loki: crash handler, sends after errors and every 15 minutes while it runs.
+    remember { services.logs.install(scope) }
     // Claude "Needs you" alerts as tray notifications while the app runs (Android polls in the background instead).
     val alerts = remember {
         NeedsYouPoller(scope, hosts = { NeedsYouPoller.pairedHosts(services) }, notify = { a ->

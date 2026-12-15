@@ -33,6 +33,13 @@ class Services(
                 ?: com.lilayam.dellservertools.core.MemoryTextStore())
     }
 
+    /** The app's log for Grafana Loki: the spool file and the settings (token in [secrets]). */
+    val logs: com.lilayam.dellservertools.desktop.logs.DesktopLogs by lazy {
+        com.lilayam.dellservertools.desktop.logs.DesktopLogs(
+            com.lilayam.dellservertools.desktop.logs.DesktopLogs.spoolFor(dataDir),
+            com.lilayam.dellservertools.desktop.logs.LokiStore(dataDir?.let { java.io.File(it, "loki.json") }, secrets))
+    }
+
     fun profile(id: String): ServerProfile? = _profiles.value.firstOrNull { it.id == id }
 
     /** Adds or replaces [profile]. The password (or Proxmox API token secret) is kept only when the profile remembers it. */

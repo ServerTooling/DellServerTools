@@ -171,8 +171,8 @@ class MemoryController(private val scope: CoroutineScope) {
     }
 
     private fun describe(e: Throwable): String = when (e) {
-        is ClaudeApiException -> MemoryErrors.describe(e)
+        is ClaudeApiException -> MemoryErrors.describe(e).also { com.lilayam.dellservertools.core.logs.AppLog.shown("claude-memory", it, e) }
         is IllegalArgumentException -> e.message ?: "Nothing to remember."
-        else -> ClaudeErrors.describe(e)
+        else -> ClaudeErrors.describe(e, "claude-memory")
     }
 }

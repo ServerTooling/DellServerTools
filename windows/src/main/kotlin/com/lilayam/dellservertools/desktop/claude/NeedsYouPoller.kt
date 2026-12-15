@@ -87,7 +87,10 @@ class NeedsYouPoller(
 
     /** One round over every paired PC. One PC off or unreachable doesn't keep the others from being asked. */
     fun pollOnce() {
+        var asked = 0
+        var failed = 0
         hosts().forEach { (profile, client) ->
+            asked++
             runCatching {
                 val info = client.info()
                 if (!info.hasSessionState) return@runCatching
@@ -95,8 +98,10 @@ class NeedsYouPoller(
                 val folders = if (sessions.any { it.needsYou }) runCatching { client.folders().folders }.getOrDefault(emptyList())
                 else emptyList()
                 process(profile, info.hostname.ifBlank { profile.displayName }, sessions) { SessionAlerts.link(it, folders) }
-            }
+            }.onFailure { failed++; com.lilayam.dellservertools.core.logs.AppLog.warn("needs-you", "Couldn't ask ${profile.displayName}", it) }
         }
+        // What the background check did, as Android's NeedsYouWorker logs it (repeats are dropped by AppLog).
+        if (asked > 0) com.lilayam.dellservertools.core.logs.AppLog.info("needs-you", "Background check: $asked asked, $failed unreachable")
     }
 
     /**

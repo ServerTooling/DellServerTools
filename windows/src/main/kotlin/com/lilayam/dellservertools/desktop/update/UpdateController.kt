@@ -40,7 +40,10 @@ class UpdateController(
         scope.launch(Dispatchers.IO) {
             runCatching { check(installed) }
                 .onSuccess { r -> _state.update { it.copy(checking = false, available = r) } }
-                .onFailure { e -> _state.update { it.copy(checking = false, error = "Update check failed: ${e.message}") } }
+                .onFailure { e ->
+                    com.lilayam.dellservertools.core.logs.AppLog.warn("update", "Update check failed", e)
+                    _state.update { it.copy(checking = false, error = "Update check failed: ${e.message}") }
+                }
         }
     }
 
@@ -56,7 +59,10 @@ class UpdateController(
             }.onSuccess {
                 _state.update { it.copy(progress = null) }
                 exit()
-            }.onFailure { e -> _state.update { it.copy(progress = null, error = "Update failed: ${e.message}") } }
+            }.onFailure { e ->
+                com.lilayam.dellservertools.core.logs.AppLog.error("update", "Update failed", e)
+                _state.update { it.copy(progress = null, error = "Update failed: ${e.message}") }
+            }
         }
     }
 }

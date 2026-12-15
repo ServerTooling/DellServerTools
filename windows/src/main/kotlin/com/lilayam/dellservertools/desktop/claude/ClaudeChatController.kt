@@ -130,7 +130,7 @@ class ClaudeChatController(
             }.onFailure { e ->
                 val rcHasIt = e is ClaudeApiException && e.code == "remote_control_session" && target is ChatTarget.Session
                 _state.update { s ->
-                    s.copy(connecting = false, error = ClaudeErrors.describe(e),
+                    s.copy(connecting = false, error = ClaudeErrors.describe(e, "claude-chat"),
                         takeOverOffer = if (rcHasIt) (target as ChatTarget.Session).session else null,
                         steps = s.steps.mapIndexed { i, st -> if (i == s.steps.lastIndex && !st.done) st.copy(failed = true) else st })
                 }
@@ -253,7 +253,7 @@ class ClaudeChatController(
         val chat = sync?.chatId ?: return
         scope.launch(Dispatchers.IO) {
             runCatching { c.interrupt(chat) }
-                .onFailure { e -> _state.update { it.copy(message = "Couldn't stop Claude: ${ClaudeErrors.describe(e)}") } }
+                .onFailure { e -> _state.update { it.copy(message = "Couldn't stop Claude: ${ClaudeErrors.describe(e, "claude-chat")}") } }
         }
     }
 
@@ -264,7 +264,7 @@ class ClaudeChatController(
         scope.launch(Dispatchers.IO) {
             runCatching { c.answerPermission(chat, id, allow) }.onFailure { e ->
                 val msg = if (e is ClaudeApiException && e.code == "already_answered") "That question was already answered."
-                else "Couldn't answer: ${ClaudeErrors.describe(e)}"
+                else "Couldn't answer: ${ClaudeErrors.describe(e, "claude-chat")}"
                 _state.update { it.copy(message = msg) }
             }
         }
@@ -279,7 +279,7 @@ class ClaudeChatController(
         val next = if (reply.reaction == emoji) null else emoji
         scope.launch(Dispatchers.IO) {
             runCatching { c.react(chat, seq, next) }
-                .onFailure { e -> _state.update { it.copy(message = "Couldn't react: ${ClaudeErrors.describe(e)}") } }
+                .onFailure { e -> _state.update { it.copy(message = "Couldn't react: ${ClaudeErrors.describe(e, "claude-chat")}") } }
         }
     }
 
@@ -312,7 +312,7 @@ class ClaudeChatController(
             result.onSuccess { f ->
                 _state.update { s -> s.copy(attachments = s.attachments.map { if (it.key == key) it.copy(file = f, sent = f.size, size = f.size) else it }) }
             }.onFailure { e ->
-                _state.update { s -> s.copy(attachments = s.attachments.map { if (it.key == key) it.copy(error = ClaudeErrors.describe(e)) else it }) }
+                _state.update { s -> s.copy(attachments = s.attachments.map { if (it.key == key) it.copy(error = ClaudeErrors.describe(e, "claude-chat")) else it }) }
             }
             uploads.remove(key)
         }
@@ -355,7 +355,7 @@ class ClaudeChatController(
             }
             _state.update { it.copy(downloads = it.downloads - file.fileId) }
             result.onSuccess(then).onFailure { e ->
-                _state.update { it.copy(message = "Couldn't download ${file.name}: ${ClaudeErrors.describe(e)}") }
+                _state.update { it.copy(message = "Couldn't download ${file.name}: ${ClaudeErrors.describe(e, "claude-chat")}") }
             }
         }
     }

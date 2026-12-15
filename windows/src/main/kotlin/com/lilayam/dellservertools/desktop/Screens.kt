@@ -54,6 +54,7 @@ fun ProfilesScreen(
     onAddLinuxPc: (() -> Unit)? = null,
     onAddRunnerManager: (() -> Unit)? = null,
     onReminders: (() -> Unit)? = null,
+    onLogs: (() -> Unit)? = null,
 ) {
     val profiles by services.profiles.collectAsState()
     var importError by remember { mutableStateOf<String?>(null) }
@@ -64,6 +65,7 @@ fun ProfilesScreen(
             Text("Servers", style = MaterialTheme.typography.headlineSmall)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 onReminders?.let { OutlinedButton(onClick = it, modifier = Modifier.testTag("open-reminders")) { Text("Reminders") } }
+                onLogs?.let { OutlinedButton(onClick = it, modifier = Modifier.testTag("open-logs")) { Text("Logs") } }
                 onAddLinuxPc?.let { OutlinedButton(onClick = it, modifier = Modifier.testTag("addLinuxPc")) { Text("Add Linux PC (Claude)") } }
                 onAddRunnerManager?.let {
                     OutlinedButton(onClick = it, modifier = Modifier.testTag("addRunnerManager")) { Text("Add GitHub runner manager") }
