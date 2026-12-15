@@ -754,8 +754,9 @@ edited file is used from the next message sent while the chat is idle.
 A spec is `docs/specs/YYYY-MM-DD-<topic>-design.md` in a listed folder (lowercase topic, UTF-8, at most 128 KB, the newest
 50 per folder; the Home assistant writes them there). The user reads one in the app, approves its exact text, and starts
 a build with a tap. A build is one Claude working in its own git worktree, `<project>/.claude/worktrees/run-…`, on a new
-branch `claude-run/…` from the checkout's current commit. It commits there and never pushes, merges or opens a pull
-request; the agent never deletes the worktree or the branch. Additive: no `API_VERSION` bump.
+branch `claude-run/…` from the checkout's current commit. Claude commits there and can't push, merge or open a pull
+request; once it has ended, the agent itself pushes a cleanly finished build's branch (see "Pushing a finished build").
+The agent never deletes the worktree or the branch, here or on GitHub. Additive: no `API_VERSION` bump.
 
 Folders and specs are given by name, never as a path, and no symlink below the folder is followed. Approving and starting
 work only with a paired device's signature, as every call here; Claude has no tool for either. Errors: **400**
@@ -764,15 +765,21 @@ work only with a paired device's signature, as every call here; Claude has no to
 ### `GET /api/v1/specs[?folder=myproject&spec=<name>]`
 
 `{"specs": [{"folder": "myproject", "spec": "2026-01-31-dark-mode-design.md", "title": "Dark mode", "hash": "<sha256>",
-"state": "new", "problem": null, "lastRun": {"id": "<id>", "status": "done"}}]}`, newest first; with `folder` and `spec`,
+"state": "new", "problem": null, "push": true, "lastRun": {"id": "<id>", "status": "done"}}]}`, newest first; with `folder` and `spec`,
 `{"spec": {…, "text": "# Dark mode…"}}`. `state`: `new`, `approved`, or `changed` (edited after it was approved: it must be
 approved again). `problem`: why it can't be approved (characters that don't show on screen, not UTF-8, empty), or null.
+`push`: the project's "Push finished builds" switch (on unless switched off; missing from older agents, which never push).
 A client must show `text` as it is, not rendered: Markdown would hide comments and link targets.
 
 ### `POST /api/v1/specs/approve`
 
 `{"folder": "myproject", "spec": "<name>", "hash": "<the hash of the text shown>"}`. **200** `{"spec": {…}}`; **409**
 `spec_changed` when the file says something else by now, `spec_unreadable` when it has a `problem`.
+
+### `POST /api/v1/specs/settings`
+
+`{"folder": "myproject", "push": false}` and nothing else: a project's build settings, kept in the agent's run store by
+the project's path. **200** `{"settings": {"folder": "myproject", "push": false}}`; **400** `unknown_folder`, `bad_request`.
 
 ### `POST /api/v1/runs`
 
@@ -789,7 +796,7 @@ itself, so a later edit of the file doesn't reach it.
 {"id": "<16 hex>", "folder": "myproject", "spec": "<name>", "title": "Dark mode", "status": "running", "group": "active",
  "error": null, "summary": "Claude's last message", "branch": "claude-run/…", "worktree": ".claude/worktrees/run-…",
  "commits": null, "created": 1764950000.0, "ended": null, "done": 3, "total": 8,
- "tokens": {"input": 10, "output": 900, "cacheRead": 50000, "cacheWrite": 4000},
+ "tokens": {"input": 10, "output": 900, "cacheRead": 50000, "cacheWrite": 4000}, "push": null,
  "asks": [{"id": "<16 hex>", "tool": "Bash", "summary": "Bash: npm test", "detail": "{…}", "t": 1764950000.0}],
  "steps": [{"text": "Write the failing test", "done": true}], "permissionMode": "acceptEdits"}
 ```
@@ -799,6 +806,7 @@ itself, so a later edit of the file doesn't reach it.
   agent restart alone doesn't end a build: it runs in its own systemd scope, and the agent follows it again.
 - `group`: `active`, `attention` (failed, timed out or interrupted, until dismissed) or `history`.
 - `done`/`total` and `steps` (at most 200) are the checkboxes in the plan file Claude keeps in the worktree.
+- `push`: null unless the run ended `done`, then what became of its push (below).
 - `steps` and `permissionMode` (while running) only in the single run. Event `type`s: `assistant`, `tool`, `permission`,
   `permission_answer`, `mode`, `error`; skip others.
 
@@ -808,3 +816,36 @@ itself, so a later edit of the file doesn't reach it.
 true}`) and `permission_mode` (`{"mode": "auto"}`) work as `chat/permission` and `chat/permission_mode`, with the same four
 modes; a build starts in `acceptEdits`. The first three answer **200** `{"run": {…}}`; **409** `already_answered`,
 `not_running`, `busy` (dismissing a running one). A build's chat can't be reached through `chat/…`.
+
+### Pushing a finished build
+
+When a run ends `done` (Claude has ended by then), the agent pushes its branch if the project's `push` switch is on, every
+checkbox of the plan is ticked, the branch has a commit beyond the one it started from, the worktree has no uncommitted
+changes and the project has a remote `origin`. When the user's checkout has `pve-runners/scripts/privacy-scan.sh`, that
+script first scans the files the branch changes (deleted ones left out); a finding stops the push. The push is exactly
+`git push -u origin <run branch>` in the run's worktree, with the PC's own git credentials and git hooks off: never another
+branch, never forced, never a merge or a pull request, and no GitHub API. The scan only stops it for findings the branch
+adds: one the same file already had at the start commit (a known false positive) doesn't count. The agent notes git's
+settings (every scope, `branch.*` left out) before Claude starts, and doesn't push when they changed during the build, so
+a remote, `insteadOf`, hooks path or similar that Claude set can't redirect the push or run with the PC's credentials.
+The push takes no lock: until its result is in, the run stays `running` (Stop does nothing then). Runs that end `failed`, `timed_out`, `interrupted` or
+`stopped` are never pushed, and a push failing never changes a run's status.
+
+```json
+"push": {"result": "pushed", "reason": null, "message": "Pushed", "detail": null,
+         "url": "https://github.com/example-org/example-repo/compare/claude-run/…?expand=1"}
+```
+
+- `result`: `pushed`, `not_pushed` or `push_failed`. `message`: one line to show as it is.
+- `reason` (`not_pushed` only): `switched_off`, `unticked`, `no_commits`, `uncommitted`, `no_origin`, `git_settings` or
+  `privacy_scan`.
+- `detail`: the privacy scan's output (`privacy_scan`) or git's error (`push_failed`, any `user:token@` in a URL replaced
+  by `***`), else null.
+- `url` (`pushed` only): the GitHub page that compares the branch for a new pull request, when `origin` is on github.com
+  (`git@github.com:owner/repo(.git)`, `https://github.com/owner/repo(.git)`); null for other hosts.
+
+### `POST /api/v1/runs/<id>/push`
+
+The user's "Push again" (after `push_failed`) or "Push" (after `switched_off`): the same checks and push, without the
+switch. **200** `{"run": {…}}` with the new `push`; **409** `not_done` for a run that didn't end `done`, `pushing` while
+another push of it is going on.

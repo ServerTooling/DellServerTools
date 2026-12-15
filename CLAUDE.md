@@ -72,7 +72,8 @@ There is no lint task configured. Every push to `main` that touches `android/` i
 - `core/claude/ClaudeAssistant`: the Home assistant and quick questions (agent features `assistant`, `quick_question`):
   ordinary in-app chats in the agent's reserved folders `.assistant` and `.quick`, plus the read-only connections view.
   `ClaudeBuilds` (agent feature `runs`) is the Builds screen's shared logic: specs shown as plain text section by section,
-  approved by hash, and built only from the user's tap.
+  approved by hash, and built only from the user's tap. The agent (never Claude) pushes a cleanly finished build's
+  branch; the screen shows the push result with Open PR / Push again and the project's "Push finished builds" switch.
 - `core/idrac/IdracWebClient`: fetches the iDRAC web console preview image. Other iDRAC functions (racadm, power, SOL `console com2`) go over SSH.
 - `ui/theme/`: the one app look ("Blueprint soft", light and dark from the phone setting): `AppTheme`, the `Blueprint` extra colours (states, grid, card), bundled Space Grotesk and IBM Plex Mono (`res/font`, licences in `android/third_party/fonts`), and drop-in `Button`/`OutlinedButton`/`FilledTonalButton`/`Card` that screens import instead of the material3 ones (Material 3 ignores theme shapes for buttons). Take colours from the theme, never hard-coded.
 - `ui/`: Compose screens, with `ViewModel`s (`ServersViewModel`, `ProxmoxViewModel`, `TerminalViewModel`, `IdracScreenViewModel`); `Stores.kt` holds persistence (credentials encrypted with Android Keystore); `App.kt` is the navigation root.

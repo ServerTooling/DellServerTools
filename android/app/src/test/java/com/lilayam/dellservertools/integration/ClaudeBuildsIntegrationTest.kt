@@ -5,7 +5,9 @@ import com.lilayam.dellservertools.core.claude.ClaudeBuilds
 import com.lilayam.dellservertools.core.claude.ClaudeFolder
 import com.lilayam.dellservertools.core.claude.ClaudeHostClient
 import com.lilayam.dellservertools.core.claude.ClaudeSigner
+import com.lilayam.dellservertools.core.claude.ClaudeSpec
 import com.lilayam.dellservertools.core.claude.PermissionMode
+import com.lilayam.dellservertools.core.claude.PushResult
 import com.lilayam.dellservertools.core.claude.RunGroup
 import com.lilayam.dellservertools.core.claude.RunStatus
 import com.lilayam.dellservertools.core.claude.SessionAlerts
@@ -107,6 +109,38 @@ class ClaudeBuildsIntegrationTest {
         assertTrue(builds.back())
         waitFor("the list") { state.runs(RunGroup.HISTORY).size == 1 }
         assertFalse(builds.back())
+    }
+
+    @Test
+    fun `a build whose push failed is pushed again, and the project's switch is set`() {
+        val run = FakeAgentBuilds.Run("00000000000000ff", "myproject", "Dark mode").apply {
+            done = 3
+            end("done")
+            push = FakeAgentBuilds.pushFailed("rejected")
+        }
+        agent.builds.runs += run
+        agent.builds.remoteAccepts = false
+        builds.open(client, run.id)
+        waitFor("the build") { state.complete }
+        assertEquals(PushResult.PUSH_FAILED to "Push again", state.run?.push?.let { it.result to it.action })
+        builds.push()
+        waitFor("the second try") { agent.builds.posts.size == 1 && !state.busy }
+        assertEquals(PushResult.PUSH_FAILED, state.run?.push?.result)
+        agent.builds.remoteAccepts = true
+        builds.push()
+        waitFor("the push") { state.run?.push?.result == PushResult.PUSHED && !state.busy }
+        assertEquals(listOf("runs/${run.id}/push", "runs/${run.id}/push"), agent.builds.posts.map { it.first })
+        assertEquals(FakeAgentBuilds.PR_URL, state.run?.push?.prUrl)
+
+        assertTrue(builds.back())
+        builds.showSpec(spec.let { ClaudeSpec(it.folder, it.name, it.title, it.hash, SpecApproval.NEW, null) })
+        waitFor("the text") { state.reading?.spec?.push == true }
+        builds.setPush(false)
+        waitFor("the switch") { state.reading?.spec?.push == false && !state.busy }
+        val (path, body) = agent.builds.posts.last()
+        assertEquals("specs/settings" to setOf("folder", "push"), path to body.keySet())
+        assertEquals("myproject" to false, body.getString("folder") to body.getBoolean("push"))
+        assertFalse(spec.push)
     }
 
     @Test

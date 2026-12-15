@@ -269,6 +269,14 @@ class ClaudeHostClient(
 
     fun dismissRun(id: String): ClaudeRun = runAction(id, "dismiss", JSONObject())
 
+    /** Pushes a done build's branch on the user's tap ("Push again", or "Push" with the switch off). */
+    fun pushRun(id: String): ClaudeRun = runAction(id, "push", JSONObject())
+
+    /** A project's "Push finished builds" switch; what it is now. */
+    fun setPushSetting(folder: String, push: Boolean): Boolean =
+        JSONObject(request("POST", "/api/v1/specs/settings", JSONObject().put("folder", folder).put("push", push)))
+            .getJSONObject("settings").getBoolean("push")
+
     fun answerRun(id: String, ask: String, allow: Boolean): ClaudeRun =
         runAction(id, "permission", JSONObject().put("id", ask).put("allow", allow))
 

@@ -5,6 +5,7 @@ import shutil
 import sqlite3
 import stat
 import subprocess
+import threading
 import time
 import unittest
 from unittest import mock
@@ -19,6 +20,7 @@ import runs
 SPEC = "2026-01-31-dark-mode-design.md"
 TEXT = "# Dark mode\n\n## Goal\n\nA dark look.\n"
 PROJECT = ROOT / "buildme"
+ORIGIN = HOME / "origin.git"
 
 
 def git(*args, cwd=PROJECT):
@@ -32,6 +34,34 @@ class Plan(unittest.TestCase):
                                 "~~~~\n- [ ] no\n~~~\n- [ ] no\n~~~~\n+ [ ]  Four  words\n[ ] no bullet\n")
         self.assertEqual([("One", True), ("Two", False), ("Three", True), ("Four words", False)],
                          [(s["text"], s["done"]) for s in steps])
+
+    def test_the_compare_url_is_built_only_for_github(self):
+        branch = "claude-run/2026-01-31-dark-mode-abc123"
+        url = f"https://github.com/example-org/example-repo/compare/{branch}?expand=1"
+        for remote in ("git@github.com:example-org/example-repo.git", "git@github.com:example-org/example-repo",
+                       "https://github.com/example-org/example-repo", "https://github.com/example-org/example-repo.git",
+                       "https://github.com/example-org/example-repo/", "ssh://git@github.com/example-org/example-repo.git",
+                       "https://user:token@github.com/example-org/example-repo.git"):
+            self.assertEqual(url, runs.compare_url(remote, branch), remote)
+        for remote in ("git@gitlab.com:example-org/example-repo.git", "https://git.example.org/example-org/example-repo",
+                       "https://github.com.example.org/a/b", "/srv/git/repo.git", "https://github.com/only-owner",
+                       "https://github.com/a/b/c", "https://github.com/a/b c", "git@github.com:../x.git", ""):
+            self.assertIsNone(runs.compare_url(remote, branch), remote)
+
+    def test_credentials_never_show_in_gits_error(self):
+        said = runs.scrub("fatal: unable to access 'https://user:ghp_secret@github.com/a/b.git/': 403\n"
+                          "remote: https://x-access-token:abc@example.org/r")
+        self.assertNotIn("ghp_secret", said)
+        self.assertNotIn("abc@", said)
+        self.assertIn("https://***@github.com/a/b.git/", said)
+
+    def test_claude_itself_still_can_not_push_merge_or_open_a_pull_request(self):
+        args = runs.claude_args("/x/mcp.json")
+        denied = args[args.index("--disallowedTools") + 1:args.index("--append-system-prompt")]
+        for rule in ("Bash(git push:*)", "Bash(git merge:*)", "Bash(gh pr:*)"):
+            self.assertIn(rule, denied)
+        self.assertIn("Never push, merge, open a pull request", runs.SYSTEM_PROMPT)
+        self.assertIn("Never push, merge", runs.BRIEF)
 
     def test_the_time_limit_can_not_be_turned_off(self):
         for raw, seconds in {"": 43200, "0": 60, "7200": 7200, "999999": 86400, "inf": 43200, "-1": 43200}.items():
@@ -58,6 +88,10 @@ class RunsTest(unittest.TestCase):
         git("init", "-q", "-b", "main")
         git("add", "README")
         git("commit", "-qm", "first")
+        shutil.rmtree(ORIGIN, ignore_errors=True)
+        self.addCleanup(shutil.rmtree, ORIGIN, True)
+        git("init", "-q", "--bare", str(ORIGIN))
+        git("remote", "add", "origin", str(ORIGIN))
         self.trust(PROJECT)
         self.write(TEXT)
 
@@ -110,6 +144,12 @@ class RunsTest(unittest.TestCase):
 
     def over(self, run_id):
         return self.until(run_id, lambda r: r["status"] != "running")
+
+    @staticmethod
+    def pushed():
+        """{branch: commit} of what the bare origin holds."""
+        out = git("for-each-ref", "--format=%(refname:short) %(objectname)", "refs/heads", cwd=ORIGIN)
+        return dict(line.split() for line in out.splitlines())
 
     def alert(self, run_id):
         sessions = self.api("GET", "/api/v1/sessions/state")[1]["sessions"]
@@ -224,6 +264,183 @@ class RunsTest(unittest.TestCase):
         self.assertEqual({"id": run_id, "status": "done"},
                          next(s["lastRun"] for s in self.api("GET", "/api/v1/specs")[1]["specs"] if s["spec"] == SPEC))
         self.assertEqual(201, self.start()[0], "an approved spec can be built again, next to the old worktree")
+
+    def test_a_finished_build_is_pushed_after_claude_and_only_its_branch(self):
+        calls = []
+        real = runs._git
+
+        def spy(path, env, *args, **kw):
+            calls.append(args)
+            return real(path, env, *args, **kw)
+
+        with mock.patch.object(runs, "_git", spy):
+            r = self.over(self.build())
+        self.assertEqual("done", r["status"])
+        self.assertEqual({"result": "pushed", "reason": None, "message": "Pushed", "detail": None, "url": None}, r["push"],
+                         "no URL for a remote that isn't on github.com")
+        where = PROJECT / r["worktree"]
+        self.assertEqual({r["branch"]: git("rev-parse", "HEAD", cwd=where)}, self.pushed(), "main stays where it is")
+        self.assertEqual(f"origin/{r['branch']}", git("rev-parse", "--abbrev-ref", "@{upstream}", cwd=where))
+        self.assertEqual([(*runs.NO_HOOKS, "push", "--no-verify", "-u", "origin", r["branch"])],
+                         [a for a in calls if "push" in a])
+        self.assertFalse([a for a in calls if any("force" in x or x.startswith("+") for x in a)])
+        self.assertEqual(r["push"], self.api("GET", "/api/v1/runs")[1]["runs"][0]["push"])
+
+    def test_a_build_that_did_not_finish_is_never_pushed(self):
+        for word in ("half", "error", "crash"):  # blocked (steps left unticked), failed
+            with self.subTest(word):
+                r = self.over(self.build(word))
+                self.assertEqual(("failed", None), (r["status"], r["push"]))
+        run_id = self.build("hang")
+        self.until(run_id, lambda r: r["done"] == 1)
+        self.assertEqual(("stopped", None), (lambda r: (r["status"], r["push"]))(
+            self.api("POST", f"/api/v1/runs/{run_id}/stop", {})[1]["run"]))
+        run_id = self.build("hang")
+        self.until(run_id, lambda r: r["done"] == 1)
+        with mock.patch.object(runs, "TIMEOUT", 0):
+            self.assertEqual(("timed_out", None), (lambda r: (r["status"], r["push"]))(self.over(run_id)))
+        run_id = self.build("hang")
+        self.until(run_id, lambda r: r["done"] == 1)
+        d = chat.CHATS / server.RUNS.store.get(run_id)["chat"]
+        claude = fake_log()[-1]["pid"]
+        with server.RUNS.lock:
+            for pid in (chat.runner_info(d)["pid"], claude):
+                os.kill(pid, 9)
+            time.sleep(0.2)
+            runs.Runs(server.ENV, server.GIT_ENV).recover()
+        self.assertEqual(("interrupted", None), (lambda r: (r["status"], r["push"]))(self.detail(run_id)["run"]))
+        self.assertEqual({}, self.pushed())
+
+    def test_a_done_build_that_is_not_clean_is_not_pushed_and_says_why(self):
+        r = self.over(self.build("dirty"))
+        self.assertEqual("done", r["status"])
+        self.assertEqual(("not_pushed", "uncommitted", "Not pushed: the worktree has uncommitted changes"),
+                         (r["push"]["result"], r["push"]["reason"], r["push"]["message"]))
+        where = PROJECT / r["worktree"]
+        (where / "scratch.txt").unlink()
+        stored = server.RUNS.store.get(r["id"])
+        plan = where / stored["plan"]
+        ticked = plan.read_text()
+        plan.write_text(ticked.replace("- [x] Step 2", "- [ ] Step 2"))
+        self.assertEqual("unticked", server.RUNS._push(stored)["reason"])
+        plan.write_text(ticked)
+        git("reset", "-q", "--soft", stored["base"], cwd=where)
+        self.assertEqual("no_commits", server.RUNS._push(stored)["reason"])
+        git("commit", "-qm", "all of it", cwd=where)
+        git("remote", "remove", "origin")
+        self.assertEqual(("no_origin", "Not pushed: the project has no remote named origin"),
+                         (lambda p: (p["reason"], p["message"]))(server.RUNS._push(stored)))
+        self.assertEqual({}, self.pushed())
+
+    def test_a_privacy_scan_finding_stops_the_push(self):
+        scan = PROJECT / "pve-runners" / "scripts" / "privacy-scan.sh"
+        scan.parent.mkdir(parents=True)
+        shutil.copy(AGENT.parent / "pve-runners" / "scripts" / "privacy-scan.sh", scan)
+        git("add", "-A")
+        git("commit", "-qm", "the scan")
+        r = self.over(self.build("leak"))
+        self.assertEqual(("done", "not_pushed", "privacy_scan", "Not pushed: privacy scan found something"),
+                         (r["status"], r["push"]["result"], r["push"]["reason"], r["push"]["message"]))
+        self.assertIn("notes.txt:1:192.168." + "1.20", r["push"]["detail"])
+        self.assertEqual({}, self.pushed())
+        r = self.over(self.build())
+        self.assertEqual("pushed", r["push"]["result"], "a clean branch passes the scan")
+
+    def test_findings_the_changed_files_already_had_do_not_stop_the_push(self):
+        scan = PROJECT / "pve-runners" / "scripts" / "privacy-scan.sh"
+        scan.parent.mkdir(parents=True)
+        shutil.copy(AGENT.parent / "pve-runners" / "scripts" / "privacy-scan.sh", scan)
+        remote = "git" + "@github.com:example-org/example-repo.git"  # one of the scan's known false positives
+        (PROJECT / "README").write_text(f"clone {remote}\n")
+        git("add", "-A")
+        git("commit", "-qm", "the scan, and a README it flags")
+        r = self.over(self.build("touch"))
+        self.assertEqual(("done", "pushed"), (r["status"], r["push"]["result"]), r["push"])
+        r = self.over(self.build("touch", "leak"))
+        self.assertEqual("privacy_scan", r["push"]["reason"], "what the branch adds still stops it")
+        self.assertIn("notes.txt:1:192.168." + "1.20", r["push"]["detail"])
+        self.assertNotIn("README", r["push"]["detail"], "only the new finding is reported")
+
+    def test_a_build_that_changes_gits_settings_is_not_pushed_and_hooks_never_run(self):
+        r = self.over(self.build("reroute"))
+        self.assertEqual(("done", "not_pushed", "git_settings"), (r["status"], r["push"]["result"], r["push"]["reason"]))
+        self.assertEqual("Not pushed: the repository's git settings changed during the build", r["push"]["message"])
+        code, again = self.api("POST", f"/api/v1/runs/{r['id']}/push", {})
+        self.assertEqual((200, "git_settings"), (code, again["run"]["push"]["reason"]), "Push again checks it too")
+        self.assertEqual({}, self.pushed())
+        git("config", "--unset", "remote.origin.pushurl")
+        ran = PROJECT / "hook-ran"
+        hook = PROJECT / ".git" / "hooks" / "pre-push"
+        hook.write_text(f"#!/bin/sh\ntouch {ran}\n")
+        hook.chmod(0o755)
+        git("branch", "-q", "mine")
+        git("push", "-q", "-u", "origin", "mine")  # the user's own push meanwhile: not a reason to refuse
+        ran.unlink()
+        r = self.over(self.build())
+        self.assertEqual("pushed", r["push"]["result"], r["push"])
+        self.assertFalse(ran.exists(), "a hook in the repository never runs with the push")
+
+    def test_pushing_holds_no_lock_and_the_build_ends_done_once_it_is_in(self):
+        release, started = threading.Event(), threading.Event()
+        real = runs.Runs._push
+
+        def slow(runs_, r, *a):
+            started.set()
+            release.wait(30)
+            return real(runs_, r, *a)
+
+        with mock.patch.object(runs.Runs, "_push", slow):
+            run_id = self.build()
+            self.assertTrue(started.wait(30))
+            self.assertTrue(server.RUNS.lock.acquire(timeout=2), "the lock is free while it pushes")
+            server.RUNS.lock.release()
+            r = self.api("POST", f"/api/v1/runs/{run_id}/stop", {})[1]["run"]
+            self.assertEqual(("running", None), (r["status"], r["push"]), "Claude is done: stop doesn't undo it")
+            release.set()
+            r = self.over(run_id)
+        self.assertEqual(("done", "pushed"), (r["status"], r["push"]["result"]))
+
+    def test_a_rejected_push_leaves_the_build_done_and_can_be_tried_again(self):
+        hook = ORIGIN / "hooks" / "pre-receive"
+        hook.write_text("#!/bin/sh\necho 'no pushes today' >&2\nexit 1\n")
+        hook.chmod(0o755)
+        r = self.over(self.build())
+        self.assertEqual(("done", "history", "push_failed"), (r["status"], r["group"], r["push"]["result"]))
+        self.assertIn("no pushes today", r["push"]["detail"])
+        self.assertEqual("idle", self.alert(r["id"])["state"], "a failed push doesn't make the build need you")
+        code, again = self.api("POST", f"/api/v1/runs/{r['id']}/push", {})
+        self.assertEqual((200, "push_failed"), (code, again["run"]["push"]["result"]))
+        hook.unlink()
+        code, again = self.api("POST", f"/api/v1/runs/{r['id']}/push", {})
+        self.assertEqual((200, "done", "pushed"), (code, again["run"]["status"], again["run"]["push"]["result"]))
+        self.assertEqual([r["branch"]], list(self.pushed()))
+        self.assertEqual("pushed", self.detail(r["id"])["run"]["push"]["result"])
+
+    def test_only_a_done_build_can_be_pushed(self):
+        run_id = self.build("half")
+        self.assertEqual("failed", self.over(run_id)["status"])
+        self.assertEqual((409, "not_done"), (lambda c, r: (c, r["code"]))(*self.api("POST", f"/api/v1/runs/{run_id}/push", {})))
+        self.assertEqual("unknown_run", self.api("POST", "/api/v1/runs/0123456789abcdef/push", {})[1]["code"])
+        self.assertEqual({}, self.pushed())
+
+    def test_with_the_switch_off_nothing_is_pushed_until_the_user_asks(self):
+        self.assertTrue(self.spec()["push"], "on by default")
+        self.assertTrue(next(s for s in self.api("GET", "/api/v1/specs")[1]["specs"] if s["spec"] == SPEC)["push"])
+        for bad in ({"folder": "buildme", "push": "no"}, {"folder": "buildme"}, {"folder": "..", "push": False},
+                    {"folder": "buildme", "push": False, "path": "/tmp"}):
+            self.assertEqual(400, self.api("POST", "/api/v1/specs/settings", bad)[0], bad)
+        self.assertEqual(401, self.agent.request("POST", "/api/v1/specs/settings", {"folder": "buildme", "push": False})[0])
+        code, r = self.api("POST", "/api/v1/specs/settings", {"folder": "buildme", "push": False})
+        self.assertEqual((200, {"folder": "buildme", "push": False}), (code, r["settings"]))
+        self.assertFalse(self.spec()["push"])
+        r = self.over(self.build())
+        self.assertEqual(("done", "not_pushed", "switched_off", "Not pushed: switched off"),
+                         (r["status"], r["push"]["result"], r["push"]["reason"], r["push"]["message"]))
+        self.assertEqual({}, self.pushed())
+        r = self.api("POST", f"/api/v1/runs/{r['id']}/push", {})[1]["run"]
+        self.assertEqual("pushed", r["push"]["result"])
+        self.assertEqual([r["branch"]], list(self.pushed()))
+        self.assertTrue(self.api("POST", "/api/v1/specs/settings", {"folder": "buildme", "push": True})[1]["settings"]["push"])
 
     def test_a_build_that_goes_wrong_needs_attention_until_dismissed(self):
         for word, error in {"half": "2 of 3 steps not done", "noplan": "without a plan", "error": "usage limit",
@@ -364,6 +581,28 @@ class RunsTest(unittest.TestCase):
         self.assertEqual((503, "store_failed"), (lambda c, r: (c, r["code"]))(*self.api("GET", "/api/v1/runs")))
         self.assertEqual(200, self.api("GET", "/api/v1/sessions/state")[0], "the other alerts still work")
         store.path.unlink()
+
+    def test_an_older_store_gains_the_push_result_and_pushing_is_on_by_default(self):
+        store = runs.RunStore()
+        store.path.parent.mkdir(parents=True, exist_ok=True)
+        with sqlite3.connect(store.path) as c:  # runs.db as agents before pushing made it
+            c.execute("CREATE TABLE runs(id TEXT PRIMARY KEY, folder TEXT, path TEXT, spec TEXT, hash TEXT, title TEXT, "
+                      "prompt TEXT, session TEXT, chat TEXT, branch TEXT, worktree TEXT, plan TEXT, base TEXT, status TEXT, "
+                      "error TEXT, summary TEXT, created REAL, ended REAL, dismissed INTEGER DEFAULT 0, commits INTEGER, "
+                      "done INTEGER DEFAULT 0, total INTEGER DEFAULT 0, steps TEXT DEFAULT '[]', tokens TEXT DEFAULT '{}', "
+                      "asks TEXT DEFAULT '[]', background INTEGER DEFAULT 0, turn TEXT DEFAULT 'null', seq INTEGER DEFAULT 0)")
+            c.execute("INSERT INTO runs(id, status, created) VALUES('00000000000000aa', 'done', 1)")
+        c.close()
+        self.assertIsNone(store.get("00000000000000aa")["push"])
+        self.assertIsNone(store.get("00000000000000aa")["gitconfig"], "an older run has no settings to trust: not pushed")
+        store.update("00000000000000aa", push={"result": "pushed"})
+        self.assertEqual({"result": "pushed"}, store.get("00000000000000aa")["push"])
+        self.assertTrue(store.push_on("/somewhere"))
+        store.set_push("/somewhere", False)
+        self.assertFalse(store.push_on("/somewhere"))
+        self.assertTrue(store.push_on("/elsewhere"))
+        store.set_push("/somewhere", True)
+        self.assertTrue(store.push_on("/somewhere"))
 
     def test_the_agent_advertises_it_and_the_home_chat_knows_how(self):
         import assistant
