@@ -63,6 +63,7 @@ class BuildsUiTest {
             onNodeWithTag("spec-build").assertDoesNotExist()
             click("spec-next")
             click("spec-approve")
+            says("spec-build-note", "pushed to GitHub")
             click("spec-build")
             pollUntil("the build") { agent.builds.runs.size == 1 }
             val run = agent.builds.runs.single()
@@ -99,6 +100,80 @@ class BuildsUiTest {
             says("run-status", "Timed out · 2 of 3 steps")
             click("run-dismiss", "run-detail")
             pollUntil("the dismissal") { run.group == "history" }
+        }
+    }
+
+    private fun finished(agent: FakeClaudeHost, push: org.json.JSONObject) =
+        FakeAgentBuilds.Run("00000000000000ee", "myproject", "Dark mode").apply {
+            done = 3
+            end("done")
+            this.push = push
+        }.also { agent.builds.runs += it }
+
+    private fun ComposeUiTest.openRun(agent: FakeClaudeHost, run: FakeAgentBuilds.Run) {
+        pair(agent)
+        click("open-builds", "deck")
+        click("run-${run.id}", "builds-list")
+        pollUntil("the build") { onNodeWithTag("run-status").assertIsDisplayed(); true }
+        onNodeWithTag("run-detail").performScrollToNode(hasTestTag("run-push"))
+    }
+
+    @Test
+    fun `a pushed build offers to open the pull request page`() = runComposeUiTest {
+        FakeClaudeHost().use { agent ->
+            agent.builds.enabled = true
+            openRun(agent, finished(agent, FakeAgentBuilds.pushed(FakeAgentBuilds.PR_URL)))
+            says("run-push", "Pushed")
+            onNodeWithTag("run-detail").performScrollToNode(hasTestTag("run-open-pr"))
+            onNodeWithTag("run-open-pr").assertIsDisplayed()
+            onNodeWithTag("run-push-action").assertDoesNotExist()
+            assertEquals(emptyList<Any>(), agent.builds.posts.toList())
+        }
+    }
+
+    @Test
+    fun `a build that was not pushed says why`() = runComposeUiTest {
+        FakeClaudeHost().use { agent ->
+            agent.builds.enabled = true
+            openRun(agent, finished(agent, FakeAgentBuilds.notPushed("uncommitted", "Not pushed: the worktree has uncommitted changes")))
+            says("run-push", "Not pushed: the worktree has uncommitted changes")
+            onNodeWithTag("run-push-action").assertDoesNotExist()
+            onNodeWithTag("run-open-pr").assertDoesNotExist()
+        }
+    }
+
+    @Test
+    fun `a failed push is tried again`() = runComposeUiTest {
+        FakeClaudeHost().use { agent ->
+            agent.builds.enabled = true
+            val run = finished(agent, FakeAgentBuilds.pushFailed("! [remote rejected]"))
+            openRun(agent, run)
+            says("run-push-detail", "remote rejected")
+            says("run-push-action", "Push again")
+            click("run-push-action", "run-detail")
+            pollUntil("the push") { onNodeWithTag("run-detail").performScrollToNode(hasTestTag("run-open-pr")); true }
+            assertEquals("runs/${run.id}/push", agent.builds.posts.single().first)
+        }
+    }
+
+    @Test
+    fun `a switched off build is pushed on a click, and the switch is set`() = runComposeUiTest {
+        FakeClaudeHost().use { agent ->
+            agent.builds.enabled = true
+            val spec = FakeAgentBuilds.Spec("myproject", "2026-01-31-dark-mode-design.md", "Dark mode", "# Dark mode\n")
+            agent.builds.specs += spec
+            val run = finished(agent, FakeAgentBuilds.notPushed("switched_off", "Not pushed: switched off"))
+            openRun(agent, run)
+            says("run-push", "Not pushed: switched off")
+            says("run-push-action", "Push")
+            click("run-push-action", "run-detail")
+            pollUntil("the push") { onNodeWithTag("run-detail").performScrollToNode(hasTestTag("run-open-pr")); true }
+            assertEquals("runs/${run.id}/push", agent.builds.posts.single().first)
+            click("back")
+            click("spec-${spec.name}", "builds-list")
+            click("spec-push-switch")
+            pollUntil("the switch") { !spec.push }
+            assertEquals("specs/settings" to false, agent.builds.posts.last().let { it.first to it.second.getBoolean("push") })
         }
     }
 
