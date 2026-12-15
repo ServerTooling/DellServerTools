@@ -396,6 +396,40 @@ def add_worktree(path, name, branch, base, env):
     return parent / name
 
 
+# ---------------------------------------------------------------------- pushing a finished build
+
+GITHUB_REMOTE = re.compile(r"(?:git@github\.com:|ssh://git@github\.com/|https://(?:[^/@\s]+@)?github\.com/)"
+                           r"([A-Za-z0-9][A-Za-z0-9-]{0,38})/([A-Za-z0-9._-]{1,100}?)(?:\.git)?/?")
+CREDENTIALS = re.compile(r"([a-z][a-z0-9+.-]*://)[^/@\s]+@", re.IGNORECASE)
+PUSH_TIMEOUT = 120
+PRIVACY_SCAN = ("pve-runners", "scripts", "privacy-scan.sh")
+NOT_PUSHED = {
+    "switched_off": "Not pushed: switched off",
+    "unticked": "Not pushed: not every step of the plan is ticked",
+    "no_commits": "Not pushed: the branch has no new commits",
+    "uncommitted": "Not pushed: the worktree has uncommitted changes",
+    "no_origin": "Not pushed: the project has no remote named origin",
+    "privacy_scan": "Not pushed: privacy scan found something",
+}
+
+
+def compare_url(remote, branch):
+    """The GitHub page that compares `branch` for a new pull request, for an `origin` on github.com; else None."""
+    m = GITHUB_REMOTE.fullmatch(remote or "")
+    if not m or m.group(2) in (".", ".."):
+        return None
+    return f"https://github.com/{m.group(1)}/{m.group(2)}/compare/{branch}?expand=1"
+
+
+def scrub(text):
+    """git's own words, without a `user:token@` a remote URL may carry."""
+    return CREDENTIALS.sub(r"\1***@", text)
+
+
+def _not_pushed(reason, detail=None):
+    return {"result": "not_pushed", "reason": reason, "message": NOT_PUSHED[reason], "detail": detail, "url": None}
+
+
 # ---------------------------------------------------------------------- runs
 
 def _event(e):

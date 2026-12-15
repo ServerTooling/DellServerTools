@@ -33,6 +33,26 @@ class Plan(unittest.TestCase):
         self.assertEqual([("One", True), ("Two", False), ("Three", True), ("Four words", False)],
                          [(s["text"], s["done"]) for s in steps])
 
+    def test_the_compare_url_is_built_only_for_github(self):
+        branch = "claude-run/2026-01-31-dark-mode-abc123"
+        url = f"https://github.com/example-org/example-repo/compare/{branch}?expand=1"
+        for remote in ("git@github.com:example-org/example-repo.git", "git@github.com:example-org/example-repo",
+                       "https://github.com/example-org/example-repo", "https://github.com/example-org/example-repo.git",
+                       "https://github.com/example-org/example-repo/", "ssh://git@github.com/example-org/example-repo.git",
+                       "https://user:token@github.com/example-org/example-repo.git"):
+            self.assertEqual(url, runs.compare_url(remote, branch), remote)
+        for remote in ("git@gitlab.com:example-org/example-repo.git", "https://git.example.org/example-org/example-repo",
+                       "https://github.com.example.org/a/b", "/srv/git/repo.git", "https://github.com/only-owner",
+                       "https://github.com/a/b/c", "https://github.com/a/b c", "git@github.com:../x.git", ""):
+            self.assertIsNone(runs.compare_url(remote, branch), remote)
+
+    def test_credentials_never_show_in_gits_error(self):
+        said = runs.scrub("fatal: unable to access 'https://user:ghp_secret@github.com/a/b.git/': 403\n"
+                          "remote: https://x-access-token:abc@example.org/r")
+        self.assertNotIn("ghp_secret", said)
+        self.assertNotIn("abc@", said)
+        self.assertIn("https://***@github.com/a/b.git/", said)
+
     def test_the_time_limit_can_not_be_turned_off(self):
         for raw, seconds in {"": 43200, "0": 60, "7200": 7200, "999999": 86400, "inf": 43200, "-1": 43200}.items():
             with mock.patch.dict(os.environ, RC_RUN_TIMEOUT=raw):

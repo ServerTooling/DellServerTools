@@ -24,7 +24,7 @@ Readings taken (the simplest reading of the spec):
 Steps:
 
 - [x] Save the spec and this plan
-- [ ] Agent: compare URL from origin's URL (unit tests for SSH, HTTPS with and without .git, other hosts), credential scrubbing
+- [x] Agent: compare URL from origin's URL (unit tests for SSH, HTTPS with and without .git, other hosts), credential scrubbing
 - [ ] Agent: `push` column (with migration for an existing runs.db) and the `projects` table with the push switch, default on
 - [ ] Agent: test with a bare `origin` that a done build is pushed (branch at the run's commit, `-u origin <branch>` only, never `--force`, other branches untouched) and failing runs are not; implement the checks and push in `_end`
 - [ ] Agent: tests and code for not-pushed reasons (unticked step, no new commits, uncommitted changes, no origin) and the privacy-scan finding with its output (fake Claude words `dirty`, `leak`)
