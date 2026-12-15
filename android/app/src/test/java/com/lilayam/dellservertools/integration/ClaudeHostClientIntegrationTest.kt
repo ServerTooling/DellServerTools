@@ -59,6 +59,36 @@ class ClaudeHostClientIntegrationTest {
     }
 
     @Test
+    fun `a PC that answers a moment late is retried instead of failing`() {
+        // Coming back to the app (or the PC waking) can leave the network unusable for a second or two.
+        val port = java.net.ServerSocket(0).use { it.localPort }
+        val late = java.util.concurrent.CompletableFuture<FakeClaudeHost>()
+        Thread {
+            Thread.sleep(800)
+            late.complete(FakeClaudeHost(port))
+        }.start()
+        try {
+            val info = ClaudeHostClient.pair("127.0.0.1", port, "Pixel-test", secret, "123456")
+            assertEquals("mypc", info.hostname)
+            val c = ClaudeHostClient("127.0.0.1", port, "Pixel-test", secret)
+            assertEquals("myproject", c.folders().folders.first().name)
+        } finally {
+            late.get().close()
+        }
+    }
+
+    @Test
+    fun `a PC that stays unreachable still fails within seconds`() {
+        val port = java.net.ServerSocket(0).use { it.localPort }
+        val started = System.nanoTime()
+        assertThrows<java.net.ConnectException> {
+            ClaudeHostClient("127.0.0.1", port, "Pixel-test", secret).info()
+        }
+        val seconds = (System.nanoTime() - started) / 1e9
+        assertTrue(seconds in 4.5..10.0, "gave up after $seconds s")
+    }
+
+    @Test
     fun `every request is signed and carries the CSRF header on POSTs`() {
         val c = paired()
         agent.server.takeRequest() // the pairing

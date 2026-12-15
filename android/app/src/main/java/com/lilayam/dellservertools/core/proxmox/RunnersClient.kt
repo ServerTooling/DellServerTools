@@ -1,5 +1,6 @@
 package com.lilayam.dellservertools.core.proxmox
 
+import com.lilayam.dellservertools.core.NetRetry
 import com.lilayam.dellservertools.core.claude.ClaudeSigner
 import com.lilayam.dellservertools.core.formatHostForUrl
 import java.io.IOException
@@ -201,20 +202,21 @@ class RunnersClient private constructor(
             return info.optString("hostId")
         }
 
-        private fun plainSend(url: String, method: String, body: ByteArray?, headers: Map<String, String>): String {
-            val conn = URL(url).openConnection() as HttpURLConnection
-            conn.instanceFollowRedirects = false
-            return exchange(conn, method, body, headers)
-        }
+        private fun plainSend(url: String, method: String, body: ByteArray?, headers: Map<String, String>): String =
+            NetRetry.retry {
+                val conn = URL(url).openConnection() as HttpURLConnection
+                conn.instanceFollowRedirects = false
+                exchange(conn, method, body, headers)
+            }
 
         private fun proxmoxCall(proxmox: ProxmoxClient, host: String, port: Int):
             (String, String, JSONObject?) -> String {
             val base = "https://${formatHostForUrl(host)}:$port/api/v1"
-            fun once(method: String, path: String, body: JSONObject?): String {
+            fun once(method: String, path: String, body: JSONObject?): String = NetRetry.retry {
                 val conn = URL(base + path).openConnection() as HttpsURLConnection
                 conn.sslSocketFactory = proxmox.tls.socketFactory
                 conn.hostnameVerifier = proxmox.tls.hostnameVerifier
-                return exchange(conn, method, body?.toString()?.toByteArray(Charsets.UTF_8),
+                exchange(conn, method, body?.toString()?.toByteArray(Charsets.UTF_8),
                     mapOf("Authorization" to proxmox.runnersAuthorization()))
             }
             return { method, path, body ->

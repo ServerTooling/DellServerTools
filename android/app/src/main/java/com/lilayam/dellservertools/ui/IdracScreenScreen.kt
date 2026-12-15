@@ -61,7 +61,6 @@ import androidx.compose.ui.text.input.KeyboardType
 import com.lilayam.dellservertools.core.SpecialKeys
 import java.text.DateFormat
 import java.util.Date
-import kotlinx.coroutines.delay
 
 /** The server's screen as the iDRAC6 sees it ("Virtual Console Preview"), refreshed automatically. */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -97,12 +96,7 @@ fun IdracScreenScreen(profile: ServerProfile, vms: AppViewModels) {
     LaunchedEffect(state.authFailed) {
         if (state.authFailed) vms.servers.forgetSessionPassword(profile.id)
     }
-    LaunchedEffect(autoRefresh) {
-        while (autoRefresh) {
-            delay(REFRESH_MS)
-            vm.refresh()
-        }
-    }
+    PollWhileShown(autoRefresh, REFRESH_MS) { vm.refresh() }
     // Free the iDRAC web session as soon as the screen is left.
     DisposableEffect(profile.id) { onDispose { vm.close() } }
 

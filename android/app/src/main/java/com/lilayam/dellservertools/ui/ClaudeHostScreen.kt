@@ -47,7 +47,6 @@ import com.lilayam.dellservertools.core.claude.target
 import com.lilayam.dellservertools.ui.theme.Blueprint
 import com.lilayam.dellservertools.ui.theme.Button
 import com.lilayam.dellservertools.ui.theme.ScreenHeader
-import kotlinx.coroutines.delay
 
 /**
  * A Linux PC's Claude Control Deck, through its claude-rc agent: Now (what needs you first), Folders (My folders and
@@ -77,13 +76,8 @@ fun ClaudeHostScreen(profile: ServerProfile, vms: AppViewModels) {
         val client = vms.servers.claudeClient(profile)
         if (client == null) vms.servers.edit(profile) else vm.open(client)
     }
-    // Like the page: refresh every 30 s while shown.
-    LaunchedEffect(profile.id) {
-        while (true) {
-            delay(30_000)
-            vm.poll()
-        }
-    }
+    // Like the page: refresh every 30 s while shown, and as soon as the app is back.
+    PollWhileShown(enabled = true, intervalMs = 30_000) { vm.poll() }
     LaunchedEffect(state.message) {
         state.message?.let {
             vms.servers.showMessage(it)
