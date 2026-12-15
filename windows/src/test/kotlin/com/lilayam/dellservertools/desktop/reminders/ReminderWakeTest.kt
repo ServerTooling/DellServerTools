@@ -59,6 +59,17 @@ class ReminderWakeTest {
         assertTrue(s.contains("ParseExact('2026-12-07T06:00:00', 'yyyy-MM-ddTHH:mm:ss', [Globalization.CultureInfo]::InvariantCulture)"), s)
         assertTrue(s.contains("-Argument '--reminder-wake'") && s.contains("-StartWhenAvailable") && s.contains("Register-ScheduledTask -TaskName 'Dell Server Tools reminder'"), s)
         assertTrue(!s.contains("-RunLevel Highest") && !s.contains("-User"), "never needs admin rights")
-        assertEquals("Unregister-ScheduledTask -TaskName 'Dell Server Tools reminder' -Confirm:\$false -ErrorAction SilentlyContinue", scripts[1])
+        // Removing a task that isn't there (no reminders yet) is not a failure.
+        assertTrue(scripts[1].contains("Get-ScheduledTask -TaskName 'Dell Server Tools reminder' -ErrorAction SilentlyContinue | " +
+            "Unregister-ScheduledTask -Confirm:\$false"), scripts[1])
+        // Both report their own outcome: exit 0 when done, else 1 with the reason on stderr.
+        scripts.forEach { assertTrue(it.startsWith("\$ErrorActionPreference = 'Stop'; try { ") &&
+            it.endsWith("; exit 0 } catch { [Console]::Error.WriteLine(\$_.Exception.Message); exit 1 }"), it) }
+    }
+
+    @Test
+    fun `a failure names PowerShell's exit code and reason`() {
+        assertEquals("PowerShell exited with 1: Access is denied.", TaskSchedulerWake.failure(1, "Access is denied.\r\n"))
+        assertEquals("PowerShell exited with 1: (no output)", TaskSchedulerWake.failure(1, ""))
     }
 }
