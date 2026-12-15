@@ -553,6 +553,8 @@ def runs_post(path, req):
     """POST specs/approve, runs and runs/<id>/<action>: only ever from a paired device's signed request."""
     if path == "/api/v1/specs/approve":
         return 200, {"spec": RUNS.approve(folders(), req)}
+    if path == "/api/v1/specs/settings":
+        return 200, {"settings": RUNS.settings(folders(), req)}
     if path == "/api/v1/runs":
         return 201, RUNS.start(folders(), req)
     run_id, _, action = path[len("/api/v1/runs/"):].partition("/")
@@ -570,7 +572,8 @@ def runs_post(path, req):
 
 
 def _is_runs(path):
-    return path in ("/api/v1/specs", "/api/v1/specs/approve", "/api/v1/runs") or path.startswith("/api/v1/runs/")
+    return path in ("/api/v1/specs", "/api/v1/specs/approve", "/api/v1/specs/settings", "/api/v1/runs") or \
+        path.startswith("/api/v1/runs/")
 
 
 def session_to_remote_control(req):

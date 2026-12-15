@@ -359,6 +359,25 @@ class RunsTest(unittest.TestCase):
         self.assertEqual("unknown_run", self.api("POST", "/api/v1/runs/0123456789abcdef/push", {})[1]["code"])
         self.assertEqual({}, self.pushed())
 
+    def test_with_the_switch_off_nothing_is_pushed_until_the_user_asks(self):
+        self.assertTrue(self.spec()["push"], "on by default")
+        self.assertTrue(next(s for s in self.api("GET", "/api/v1/specs")[1]["specs"] if s["spec"] == SPEC)["push"])
+        for bad in ({"folder": "buildme", "push": "no"}, {"folder": "buildme"}, {"folder": "..", "push": False},
+                    {"folder": "buildme", "push": False, "path": "/tmp"}):
+            self.assertEqual(400, self.api("POST", "/api/v1/specs/settings", bad)[0], bad)
+        self.assertEqual(401, self.agent.request("POST", "/api/v1/specs/settings", {"folder": "buildme", "push": False})[0])
+        code, r = self.api("POST", "/api/v1/specs/settings", {"folder": "buildme", "push": False})
+        self.assertEqual((200, {"folder": "buildme", "push": False}), (code, r["settings"]))
+        self.assertFalse(self.spec()["push"])
+        r = self.over(self.build())
+        self.assertEqual(("done", "not_pushed", "switched_off", "Not pushed: switched off"),
+                         (r["status"], r["push"]["result"], r["push"]["reason"], r["push"]["message"]))
+        self.assertEqual({}, self.pushed())
+        r = self.api("POST", f"/api/v1/runs/{r['id']}/push", {})[1]["run"]
+        self.assertEqual("pushed", r["push"]["result"])
+        self.assertEqual([r["branch"]], list(self.pushed()))
+        self.assertTrue(self.api("POST", "/api/v1/specs/settings", {"folder": "buildme", "push": True})[1]["settings"]["push"])
+
     def test_a_build_that_goes_wrong_needs_attention_until_dismissed(self):
         for word, error in {"half": "2 of 3 steps not done", "noplan": "without a plan", "error": "usage limit",
                             "crash": "stopped unexpectedly"}.items():

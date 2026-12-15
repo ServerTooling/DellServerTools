@@ -352,9 +352,12 @@ class RunStore:
 
     def push_on(self, path):
         """Whether a finished build of this project is pushed: on unless the user switched it off."""
+        return self.pushes().get(path, True)
+
+    def pushes(self):
+        """{project path: push switch} of the projects whose switch was ever set."""
         with self.db() as c:
-            row = c.execute("SELECT push FROM projects WHERE path=?", (path,)).fetchone()
-        return row is None or bool(row["push"])
+            return {r["path"]: bool(r["push"]) for r in c.execute("SELECT path, push FROM projects")}
 
     def set_push(self, path, on):
         with self.db() as c:
@@ -471,7 +474,7 @@ class Runs:
     # ------------------------------------------------------------------ specs
 
     def specs(self, fs):
-        approved, last = self.store.approvals(), {}
+        approved, pushes, last = self.store.approvals(), self.store.pushes(), {}
         for r in self.store.runs():
             last.setdefault((r["path"], r["spec"]), {"id": r["id"], "status": r["status"]})
         out = []
@@ -479,18 +482,31 @@ class Runs:
             for name in _spec_names(path):
                 with contextlib.suppress(RunError):
                     s = read_spec(fs, folder, name)
-                    out.append({**self._spec(s, approved), "lastRun": last.get((s.path, name))})
+                    out.append({**self._spec(s, approved, pushes), "lastRun": last.get((s.path, name))})
         return sorted(out, key=lambda s: s["spec"], reverse=True)
 
     @staticmethod
-    def _spec(s, approved):
+    def _spec(s, approved, pushes):
+        """`push`: the project's "Push finished builds" switch, shown with its specs."""
         have = approved.get((s.path, s.name))
         return {"folder": s.folder, "spec": s.name, "title": s.title, "hash": s.hash, "problem": s.problem,
-                "state": "new" if have is None else "approved" if have == s.hash else "changed"}
+                "state": "new" if have is None else "approved" if have == s.hash else "changed",
+                "push": pushes.get(s.path, True)}
 
     def spec(self, fs, folder, name):
         s = read_spec(fs, folder, name)
-        return {**self._spec(s, self.store.approvals()), "text": "" if s.problem else s.text}
+        return {**self._spec(s, self.store.approvals(), self.store.pushes()), "text": "" if s.problem else s.text}
+
+    def settings(self, fs, req):
+        """POST specs/settings: a project's build settings, given by folder name. Only `push` so far."""
+        folder = req.get("folder")
+        if not isinstance(folder, str) or folder not in fs:
+            raise RunError(400, "unknown_folder", "unknown folder")
+        if set(req) != {"folder", "push"} or not isinstance(req["push"], bool):
+            raise RunError(400, "bad_request", "folder and push (true or false), nothing else")
+        path = str(Path(fs[folder]).resolve())
+        self.store.set_push(path, req["push"])
+        return {"folder": folder, "push": self.store.push_on(path)}
 
     def approve(self, fs, req):
         """The user approved the text with this hash; if the file says something else by now, nothing is approved."""
@@ -502,7 +518,7 @@ class Runs:
         if req["hash"] != s.hash:
             raise RunError(409, "spec_changed", "The spec changed while you were reading. Read it again.")
         self.store.approve(s)
-        return self._spec(s, {(s.path, s.name): s.hash})
+        return self._spec(s, {(s.path, s.name): s.hash}, self.store.pushes())
 
     # ------------------------------------------------------------------ reading
 
