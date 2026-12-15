@@ -30,7 +30,21 @@ class Services(
     val reminders: com.lilayam.dellservertools.desktop.reminders.ReminderController by lazy {
         com.lilayam.dellservertools.desktop.reminders.ReminderController(
             dataDir?.let { com.lilayam.dellservertools.core.JsonFileStore(java.io.File(it, "reminders.json")) }
-                ?: com.lilayam.dellservertools.core.MemoryTextStore())
+                ?: com.lilayam.dellservertools.core.MemoryTextStore(),
+            // Task Scheduler starts a closed app for a reminder (installed copies on Windows only).
+            wake = if (dataDir != null) com.lilayam.dellservertools.desktop.reminders.TaskSchedulerWake.forThisComputer() else null)
+    }
+
+    /** The app's log for Grafana Loki: the spool file and the settings (token in [secrets]). */
+    val logs: com.lilayam.dellservertools.desktop.logs.DesktopLogs by lazy {
+        com.lilayam.dellservertools.desktop.logs.DesktopLogs(
+            com.lilayam.dellservertools.desktop.logs.DesktopLogs.spoolFor(dataDir),
+            com.lilayam.dellservertools.desktop.logs.LokiStore(dataDir?.let { java.io.File(it, "loki.json") }, secrets))
+    }
+
+    /** Text handed to the app to remember (Send to, the tray, the command line); memory-only without a data folder. */
+    val share: com.lilayam.dellservertools.desktop.share.ShareInbox by lazy {
+        com.lilayam.dellservertools.desktop.share.ShareInbox(dataDir ?: java.nio.file.Files.createTempDirectory("dst-share").toFile())
     }
 
     fun profile(id: String): ServerProfile? = _profiles.value.firstOrNull { it.id == id }

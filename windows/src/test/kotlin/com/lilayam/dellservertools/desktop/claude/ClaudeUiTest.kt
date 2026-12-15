@@ -82,7 +82,7 @@ class ClaudeUiTest {
     }
 
     @Test
-    fun `chat with Claude in a folder and answer its permission question, with no mode picker`() = runComposeUiTest {
+    fun `chat with Claude in a folder, answer its permission question and switch the permission mode`() = runComposeUiTest {
         FakeClaudeHost().use { agent ->
             agent.hasChat = true
             agent.hasSessions = true
@@ -93,7 +93,7 @@ class ClaudeUiTest {
             shows("start-chat-dialog")  // no session yet and Remote Control off: it asks
             onNodeWithTag("start-new").performClick()
             shows("chat-input")
-            onNodeWithTag("chat-mode").assertDoesNotExist()
+            onNodeWithTag("chat-mode").assertTextContains("Manual", substring = true)
             onNodeWithTag("chat-input").performTextInput("hello from windows")
             onNodeWithTag("chat-send").performClick()
             pollUntil("the message") { agent.chat.sent.any { it.text == "hello from windows" } }
@@ -105,6 +105,16 @@ class ClaudeUiTest {
             onNodeWithTag("permission-allow").performClick()
             pollUntil("the answer") { agent.chat.answers.isNotEmpty() }
             assertTrue(agent.chat.modes.isEmpty())
+
+            // The four modes of the Claude app's mode sheet, and nothing that skips permission checks.
+            onNodeWithTag("chat-mode").performClick()
+            shows("mode-sheet")
+            listOf("default", "acceptEdits", "plan", "auto").forEach { shows("mode-option-$it") }
+            onNodeWithTag("mode-option-bypassPermissions").assertDoesNotExist()
+            onNodeWithTag("mode-option-plan").performClick()
+            pollUntil("the mode") { agent.chat.modes == listOf("plan") }
+            shows("chat-mode-change")
+            pollUntil("the picker confirms") { onNodeWithTag("chat-mode").assertTextContains("Plan", substring = true); true }
 
             onNodeWithTag("chat-sessions").performClick()
             shows("sessions-sheet")

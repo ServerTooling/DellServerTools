@@ -54,6 +54,9 @@ fun ProfilesScreen(
     onAddLinuxPc: (() -> Unit)? = null,
     onAddRunnerManager: (() -> Unit)? = null,
     onReminders: (() -> Unit)? = null,
+    onLogs: (() -> Unit)? = null,
+    notice: String? = null,
+    onDismissNotice: () -> Unit = {},
 ) {
     val profiles by services.profiles.collectAsState()
     var importError by remember { mutableStateOf<String?>(null) }
@@ -64,6 +67,7 @@ fun ProfilesScreen(
             Text("Servers", style = MaterialTheme.typography.headlineSmall)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 onReminders?.let { OutlinedButton(onClick = it, modifier = Modifier.testTag("open-reminders")) { Text("Reminders") } }
+                onLogs?.let { OutlinedButton(onClick = it, modifier = Modifier.testTag("open-logs")) { Text("Logs") } }
                 onAddLinuxPc?.let { OutlinedButton(onClick = it, modifier = Modifier.testTag("addLinuxPc")) { Text("Add Linux PC (Claude)") } }
                 onAddRunnerManager?.let {
                     OutlinedButton(onClick = it, modifier = Modifier.testTag("addRunnerManager")) { Text("Add GitHub runner manager") }
@@ -80,6 +84,12 @@ fun ProfilesScreen(
                     modifier = Modifier.testTag("import-jnlp"),
                 ) { Text("Import .jnlp") }
                 Button(onClick = onAdd, modifier = Modifier.testTag("addServer")) { Text("Add server") }
+            }
+        }
+        notice?.let {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(it, modifier = Modifier.padding(top = 10.dp).testTag("notice"))
+                TextButton(onClick = onDismissNotice, modifier = Modifier.testTag("notice-ok")) { Text("OK") }
             }
         }
         importError?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.testTag("importError")) }

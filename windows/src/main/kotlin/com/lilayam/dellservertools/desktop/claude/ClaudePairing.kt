@@ -134,7 +134,9 @@ class ClaudePairingController(
                     _state.value = PairingState()
                     onDone("Paired with ${hostname.ifBlank { profile.host }} as $name.")
                 }
-                .onFailure { e -> _state.value = PairingState(error = describePairing(e, profile)) }
+                .onFailure { e ->
+                    _state.value = PairingState(error = describePairing(e, profile).also { com.lilayam.dellservertools.core.logs.AppLog.shown("pairing", it, e) })
+                }
         }
     }
 

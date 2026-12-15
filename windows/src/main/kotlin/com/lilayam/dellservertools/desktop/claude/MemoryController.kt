@@ -153,12 +153,12 @@ class MemoryController(private val scope: CoroutineScope) {
     }
 
     /** Quick capture: saves [text] as a new memory named from it, on [client]'s PC. */
-    fun capture(client: ClaudeHostClient, text: String) {
+    fun capture(client: ClaudeHostClient, text: String, subject: String? = null) {
         if (_state.value.capture == CaptureStatus.Saving) return
         val seq = captureSeq.incrementAndGet()
         _state.update { it.copy(capture = CaptureStatus.Saving) }
         scope.launch(Dispatchers.IO) {
-            val result = runCatching { client.remember(text) }
+            val result = runCatching { client.remember(text, subject) }
             val status = result.fold({ CaptureStatus.Saved(it.name) }, { CaptureStatus.Failed(describe(it)) })
             _state.update { if (seq == captureSeq.get()) it.copy(capture = status) else it }
         }
@@ -171,8 +171,8 @@ class MemoryController(private val scope: CoroutineScope) {
     }
 
     private fun describe(e: Throwable): String = when (e) {
-        is ClaudeApiException -> MemoryErrors.describe(e)
+        is ClaudeApiException -> MemoryErrors.describe(e).also { com.lilayam.dellservertools.core.logs.AppLog.shown("claude-memory", it, e) }
         is IllegalArgumentException -> e.message ?: "Nothing to remember."
-        else -> ClaudeErrors.describe(e)
+        else -> ClaudeErrors.describe(e, "claude-memory")
     }
 }

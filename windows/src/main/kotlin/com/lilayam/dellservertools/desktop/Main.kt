@@ -1,6 +1,7 @@
 package com.lilayam.dellservertools.desktop
 
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -29,10 +30,27 @@ private object TrayDot : Painter() {
     override fun DrawScope.onDraw() = drawCircle(Color(0xFFD97757))
 }
 
-fun main() = application {
+fun main(args: Array<String>) {
     val services = Services.open(AppDirs.default())
+    val shared = com.lilayam.dellservertools.desktop.share.ShareInbox.fromArgs(args.toList())
+    // One copy only: a second start (Explorer's Send to while the app is open) hands its text over and exits.
+    val woken = com.lilayam.dellservertools.desktop.reminders.TaskSchedulerWake.WAKE_ARG in args
+    if (!services.share.acquireSingleInstance()) {
+        // Task Scheduler's wake-up while the app already runs: it announces the reminder itself, nothing to hand over.
+        if (!woken) services.share.post(shared)
+        return
+    }
+    shared?.let(services.share::offer)
+    // The "Send to > Claude memory" entry, Windows' stand-in for Android's share sheet (installed copies only).
+    Thread { com.lilayam.dellservertools.desktop.share.SendToShortcut.ensure() }.apply { isDaemon = true }.start()
+    runApp(services, woken)
+}
+
+private fun runApp(services: Services, woken: Boolean) = application {
     val scope = rememberControllerScope()
     val tray = rememberTrayState()
+    // The app's log for Grafana Loki: crash handler, sends after errors and every 15 minutes while it runs.
+    remember { services.logs.install(scope) }
     // Claude "Needs you" alerts as tray notifications while the app runs (Android polls in the background instead).
     val alerts = remember {
         NeedsYouPoller(scope, hosts = { NeedsYouPoller.pairedHosts(services) }, notify = { a ->
@@ -56,15 +74,19 @@ fun main() = application {
     }
     // Reminders: tray notifications while the app runs; ones missed while it was closed are announced at this start.
     DisposableEffect(Unit) {
-        services.reminders.start(scope, notify = { a -> tray.sendNotification(Notification(a.title, a.text, Notification.Type.Info)) })
+        services.reminders.start(scope, notify = { a -> tray.sendNotification(Notification(a.title, a.text, Notification.Type.Info)) },
+            woken = woken)
         onDispose { services.reminders.stop() }
     }
     var window by remember { mutableStateOf<ComposeWindow?>(null) }
-    val windowState = rememberWindowState()
+    // Started by Task Scheduler for a reminder: the tray notification is the point, the window stays minimized.
+    val windowState = rememberWindowState(isMinimized = woken)
     val showWindow = {
         windowState.isMinimized = false
         window?.apply { isVisible = true; toFront(); requestFocus() }
     }
+    // Text a second copy handed over (Send to while the app runs): show the window with Remember this.
+    LaunchedEffect(Unit) { services.share.watch(scope) { java.awt.EventQueue.invokeLater { showWindow() } } }
     if (SystemTray.isSupported()) {
         Tray(
             icon = TrayDot,
@@ -75,6 +97,11 @@ fun main() = application {
             onAction = { if (!alerts.openLast()) showWindow() },
             menu = {
                 Item("Open Dell Server Tools", onClick = { showWindow() })
+                // Windows' stand-in for sharing text to the app: what's on the clipboard, as a Claude memory.
+                Item("Remember clipboard text", onClick = {
+                    clipboardText()?.let { services.share.offer(com.lilayam.dellservertools.desktop.share.SharedText(it)) }
+                    showWindow()
+                })
                 Item("Exit", onClick = ::exitApplication)
             },
         )
@@ -88,3 +115,8 @@ fun main() = application {
             windowShown = shown)
     }
 }
+
+/** The clipboard's text, or null when it holds none (an image, files, nothing). */
+private fun clipboardText(): String? = runCatching {
+    java.awt.Toolkit.getDefaultToolkit().systemClipboard.getData(java.awt.datatransfer.DataFlavor.stringFlavor) as? String
+}.getOrNull()?.takeIf { it.isNotBlank() }

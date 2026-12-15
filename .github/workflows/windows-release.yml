@@ -1,6 +1,6 @@
 name: windows release
 
-# Every merge to main that touches windows/ builds the MSI on a Windows runner and publishes it as release
+# Every merge to main that touches windows/ or the shared core it compiles (android/.../core) builds the MSI on a Windows runner and publishes it as release
 # windows-v<major>.<minor>.<run number> (major.minor from windows/VERSION). It is never marked "latest": that is
 # the Android app's release (release.yml), which its updater finds through releases/latest. The Windows app's own
 # updater lists releases and keeps only windows-v* tags. The MSI is not code-signed yet (needs a certificate);
@@ -10,6 +10,8 @@ on:
     branches: [main]
     paths:
       - "windows/**"
+      # The app compiles the Android app's core as a shared source root: a core fix must reach Windows users too.
+      - "android/app/src/main/java/com/lilayam/dellservertools/core/**"
       - ".github/workflows/windows-release.yml"
   workflow_dispatch:
 

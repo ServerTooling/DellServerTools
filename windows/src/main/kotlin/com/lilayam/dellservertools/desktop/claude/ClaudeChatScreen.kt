@@ -73,8 +73,8 @@ import java.time.Instant
 import java.time.ZoneId
 
 /**
- * In-app chat with Claude in one folder of a Linux PC (the Android ClaudeChatScreen, typed). Speak mode and the
- * permission-mode picker are not here: voice is phone-only, and the Claude app owns permission mode, model and effort.
+ * In-app chat with Claude in one folder of a Linux PC (the Android ClaudeChatScreen): typed, or spoken in speak mode
+ * ([speak]) with Windows' own speech recognition and voice. Model and effort stay with the Claude app.
  */
 @Composable
 fun ClaudeChatScreen(
@@ -88,6 +88,9 @@ fun ClaudeChatScreen(
     pickFiles: () -> List<File> = ::pickFilesWithDialog,
     /** Hands a downloaded file to the system; tests record it instead. */
     openFile: (File) -> Unit = ::openDownloaded,
+    speak: Boolean = false,
+    /** Speak mode's engines; tests hand in scripted ones. */
+    speech: (() -> Pair<com.lilayam.dellservertools.core.voice.SpeechIn, com.lilayam.dellservertools.core.voice.SpeechOut>)? = null,
 ) {
     val client = remember(profile) { ClaudeAccess.client(services, profile) }
     if (client == null) {
@@ -96,9 +99,11 @@ fun ClaudeChatScreen(
     }
     val scope = rememberControllerScope()
     val dataDir = services.dataDir ?: File(System.getProperty("java.io.tmpdir"), "DellServerTools")
-    val controller = remember(profile.id) { ClaudeChatController(scope, dataDir) }
+    val controller = remember(profile.id) {
+        if (speech != null) ClaudeChatController(scope, dataDir, speech) else ClaudeChatController(scope, dataDir)
+    }
     DisposableEffect(controller, folder, target) {
-        controller.open(client, folder, target)
+        controller.open(client, folder, target, speak)
         onDispose { controller.close() }
     }
     ClaudeChatContent(profile, folder, controller, onBack, pickFiles, openFile)
@@ -136,8 +141,12 @@ internal fun ClaudeChatContent(
                     style = MaterialTheme.typography.labelMedium, modifier = Modifier.testTag("chat-status"),
                 )
             }
+            if (!state.speaking) {
+                OutlinedButton(onClick = controller::startSpeaking, modifier = Modifier.testTag("chat-speak")) { Text("Speak") }
+            }
             if (state.hasSessions) OutlinedButton(onClick = controller::showSessions, modifier = Modifier.testTag("chat-sessions")) { Text("Sessions") }
             if (state.chat != null) {
+                if (state.canPickMode) ModePicker(state, controller)
                 OutlinedButton(onClick = controller::newChat, modifier = Modifier.testTag("chat-new")) { Text("New") }
                 val canRename = state.canRename && state.chat?.session != null
                 val canMove = state.canMoveToRemoteControl && state.chat?.session != null
@@ -166,7 +175,11 @@ internal fun ClaudeChatContent(
                 TextButton(onClick = controller::clearMessage) { Text("OK") }
             }
         }
-        if (state.chat == null) Connecting(state, controller) else ChatPanel(state, controller, pickFiles, openFile)
+        when {
+            state.chat == null -> Connecting(state, controller)
+            state.speaking -> SpeakPanel(state, folder, controller)
+            else -> ChatPanel(state, controller, pickFiles, openFile)
+        }
     }
     if (sessions.open) {
         SessionsDialog(sessions, state.chat?.id, onOpen = controller::openSession, onNew = controller::startNewChat,
@@ -496,5 +509,45 @@ private fun openDownloaded(file: File) {
     runCatching {
         val desktop = Desktop.getDesktop()
         desktop.open(if (ChatFiles.safeToOpen(file)) file else file.parentFile)
+    }
+}
+
+/** The chat's permission mode as a button; clicking it opens "Select mode", like the Claude app's mode sheet. */
+@Composable
+private fun ModePicker(state: ClaudeChatUiState, controller: ClaudeChatController) {
+    var open by remember { mutableStateOf(false) }
+    val mode = state.mode
+    OutlinedButton(onClick = { open = true }, modifier = Modifier.testTag("chat-mode")) {
+        Text(mode.label + if (state.pendingMode != null) " ..." else " \u25BE", fontFamily = FontFamily.Monospace)
+    }
+    if (open) {
+        AlertDialog(
+            onDismissRequest = { open = false },
+            modifier = Modifier.testTag("mode-sheet"),
+            title = { Text("Select mode") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("How Claude asks before it acts in this chat. You can change it at any time, even mid-turn.", fontSize = 13.sp)
+                    com.lilayam.dellservertools.core.claude.PermissionMode.entries.forEach { m ->
+                        val selected = m == mode
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth()
+                                .border(1.dp, if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant)
+                                .clickable { open = false; controller.setPermissionMode(m) }
+                                .padding(horizontal = 14.dp, vertical = 10.dp)
+                                .testTag("mode-option-${m.wire}"),
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text(m.label, fontWeight = FontWeight.SemiBold)
+                                Text(m.description, fontSize = 13.sp)
+                            }
+                            if (selected) Text("\u2713", color = MaterialTheme.colorScheme.primary)
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { open = false }) { Text("Close") } },
+        )
     }
 }

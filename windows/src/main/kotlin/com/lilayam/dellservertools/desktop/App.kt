@@ -32,8 +32,13 @@ sealed interface Screen {
     data class Memory(val profileId: String, val open: String? = null) : Screen
     data class Search(val profileId: String) : Screen
     data object Reminders : Screen
+    data object Logs : Screen
+    /** Text handed to the app (Android's share target): saved as a memory on a paired Linux PC. */
+    data class MemoryShare(val shared: com.lilayam.dellservertools.desktop.share.SharedText) : Screen
     data class Builds(val profileId: String, val runId: String? = null) : Screen
-    data class ClaudeChat(val profileId: String, val folder: String, val target: com.lilayam.dellservertools.core.claude.ChatTarget) : Screen
+    /** [speak] opens it in speak mode (the deck's Speak buttons). */
+    data class ClaudeChat(val profileId: String, val folder: String, val target: com.lilayam.dellservertools.core.claude.ChatTarget,
+                          val speak: Boolean = false) : Screen
 }
 
 /** Navigation root. */
@@ -45,6 +50,8 @@ fun App(
     alerts: com.lilayam.dellservertools.desktop.claude.NeedsYouPoller? = null,
     /** The window is on screen (not minimized or hidden); a deck nobody sees doesn't silence the tray. */
     windowShown: Boolean = true,
+    /** Speak mode's engines for tests (scripted); null uses Windows speech. */
+    speechForTests: (() -> Pair<com.lilayam.dellservertools.core.voice.SpeechIn, com.lilayam.dellservertools.core.voice.SpeechOut>)? = null,
     onExit: () -> Unit = {},
 ) {
     var screen by remember { mutableStateOf<Screen>(Screen.Profiles) }
@@ -55,7 +62,13 @@ fun App(
             alerts.consumeOpen()
         }
     }
-    val back = { screen = Screen.Profiles }
+    var notice by remember { mutableStateOf<String?>(null) }
+    // Text from Send to, the tray or the command line: Remember this, wherever the user was.
+    val shared by services.share.pending.collectAsState()
+    LaunchedEffect(shared) {
+        shared?.let { screen = Screen.MemoryShare(it); services.share.consume() }
+    }
+    val back = { notice = null; screen = Screen.Profiles }
     MaterialTheme {
         Surface {
             when (val s = screen) {
@@ -79,6 +92,9 @@ fun App(
                     onAddLinuxPc = { screen = Screen.LinuxPcEdit(null) },
                     onAddRunnerManager = { screen = Screen.LinuxPcEdit(null, ServerType.RUNNER_MANAGER) },
                     onReminders = { screen = Screen.Reminders },
+                    onLogs = { screen = Screen.Logs },
+                    notice = notice,
+                    onDismissNotice = { notice = null },
                     onPreview = { screen = Screen.IdracPreview(it) },
                     onImport = { screen = Screen.Edit(it.profile.id.takeIf { _ -> it.existing }, it.profile.takeIf { _ -> !it.existing }, it.message) },
                     updates = updates,
@@ -113,7 +129,9 @@ fun App(
                         onMemory = { screen = Screen.Memory(p.id) },
                         onBuilds = { run -> screen = Screen.Builds(p.id, run) },
                         onSearch = { screen = Screen.Search(p.id) },
-                        onChat = { folder, target -> screen = Screen.ClaudeChat(p.id, folder, target) })
+                        onChat = { folder, target ->
+                            screen = Screen.ClaudeChat(p.id, folder, target, com.lilayam.dellservertools.desktop.claude.SpeakNext.take())
+                        })
                 } ?: back()
                 is Screen.Builds -> services.profile(s.profileId)?.let { p ->
                     com.lilayam.dellservertools.desktop.claude.BuildsScreen(services, p, s.runId, onBack = { screen = Screen.ClaudeHost(p.id) })
@@ -121,6 +139,11 @@ fun App(
                 is Screen.Memory -> services.profile(s.profileId)?.let { p ->
                     com.lilayam.dellservertools.desktop.claude.MemoryScreen(services, p, onBack = { screen = Screen.ClaudeHost(p.id) }, openNote = s.open)
                 } ?: back()
+                is Screen.MemoryShare -> com.lilayam.dellservertools.desktop.claude.MemoryShareScreen(services, s.shared) { msg ->
+                    screen = Screen.Profiles
+                    notice = msg
+                }
+                Screen.Logs -> com.lilayam.dellservertools.desktop.logs.LogsScreen(services, onBack = back)
                 Screen.Reminders -> com.lilayam.dellservertools.desktop.reminders.RemindersScreen(services.reminders, onBack = back)
                 is Screen.Search -> services.profile(s.profileId)?.let { p ->
                     com.lilayam.dellservertools.desktop.claude.SearchScreen(services, p, onBack = { screen = Screen.ClaudeHost(p.id) },
@@ -129,7 +152,7 @@ fun App(
                 } ?: back()
                 is Screen.ClaudeChat -> services.profile(s.profileId)?.let { p ->
                     ClaudeChatScreen(services, p, s.folder, s.target, onBack = { screen = Screen.ClaudeHost(p.id) },
-                        onEdit = { screen = Screen.LinuxPcEdit(p.id) })
+                        onEdit = { screen = Screen.LinuxPcEdit(p.id) }, speak = s.speak, speech = speechForTests)
                 } ?: back()
             }
         }

@@ -172,7 +172,7 @@ class DeckUiTest {
     }
 
     @Test
-    fun `Home has Open and Quick question but no Speak, and System keeps the tools`() = runComposeUiTest {
+    fun `Home has Open, Speak and Quick question, and System keeps the tools`() = runComposeUiTest {
         agent().use { a ->
             a.configured("myproject")
             a.hasChat = true
@@ -183,7 +183,7 @@ class DeckUiTest {
             pair(a)
             go("home-open")
             go("home-quick")
-            assertFalse(has("home-speak"))
+            assertTrue(has("home-speak"))
             for (tag in listOf("host-health", "open-memory", "remember-this", "open-search", "claude-agent-version", "home-connections")) go(tag)
         }
     }

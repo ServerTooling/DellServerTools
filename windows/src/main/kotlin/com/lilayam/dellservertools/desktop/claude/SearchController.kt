@@ -53,7 +53,9 @@ class SearchController(private val scope: CoroutineScope) {
         }
     }
 
-    private fun describe(e: Throwable): String {
+    private fun describe(e: Throwable): String = describeText(e).also { com.lilayam.dellservertools.core.logs.AppLog.shown("claude-search", it, e) }
+
+    private fun describeText(e: Throwable): String {
         val causes = generateSequence(e) { it.cause }.toList()
         return when {
             e is ClaudeApiException -> e.message ?: "The agent refused the search."

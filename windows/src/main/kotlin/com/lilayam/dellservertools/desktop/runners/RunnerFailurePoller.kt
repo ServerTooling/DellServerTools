@@ -71,7 +71,10 @@ class RunnerFailurePoller(
 
     @Synchronized
     fun pollOnce() {
+        var asked = 0
+        var failed = 0
         hosts().forEach { (profile, client) ->
+            asked++
             runCatching {
                 val check = RunnerFailures.check(client)
                 val w = store.watch()
@@ -80,8 +83,9 @@ class RunnerFailurePoller(
                 RunnerAlerts.summary(d.notify)?.let { (title, text) ->
                     notify(DesktopAlert(DesktopAlert.Kind.RUNNER_FAILURE, title, text, profile.id))
                 }
-            }
+            }.onFailure { failed++; com.lilayam.dellservertools.core.logs.AppLog.warn("runner-alerts", "Couldn't check ${profile.displayName}", it) }
         }
+        if (asked > 0) com.lilayam.dellservertools.core.logs.AppLog.info("runner-alerts", "Background check: $asked asked, $failed unreachable")
     }
 
     companion object {

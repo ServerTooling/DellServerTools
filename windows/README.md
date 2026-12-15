@@ -42,10 +42,11 @@ The iDRAC6's legacy SSH algorithms are enabled for iDRAC profiles only (`SshShel
 
 ## Parity with the Android app
 
-See the checklist in `CLAUDE.md`. Done: server profiles, SSH terminal with quick commands (racadm power
-actions ask first), iDRAC screen preview, Proxmox login with certificate pinning, node/guest list and
-start/shutdown/reboot/stop. Also: in-app updater (own `windows-v*` releases only). Not yet: the rest of the Proxmox screens, Claude host /
-Control Deck, GitHub runners.
+See the checklist in `CLAUDE.md`. The app has the Android app's features: server profiles and the SSH terminal,
+Proxmox, GitHub runners and the runner manager, the Claude Control Deck with chat and speak mode (Windows speech),
+Memory and Search, reminders, and logs to Grafana Loki. Where Windows works differently: "Send to > Claude memory"
+and the tray's "Remember clipboard text" stand in for the share sheet, Task Scheduler starts the closed app for a
+reminder, and web pages open in your browser instead of inside the app.
 
 For the graphical iDRAC console (the legacy Java viewer) on Windows use `../pc-console/`, which is a
 separate PowerShell launcher.

@@ -1,0 +1,43 @@
+package com.lilayam.dellservertools.desktop.share
+
+import java.io.File
+import java.util.concurrent.TimeUnit
+
+/**
+ * The "Send to > Claude memory" entry in Explorer's right-click menu: a shortcut in the user's own SendTo folder
+ * (no admin rights) that starts the app with `--remember`. Created through Windows' own WScript.Shell, so no shortcut
+ * library is needed. Only on Windows, only from an installed copy (a launcher .exe), and only when missing.
+ */
+object SendToShortcut {
+    const val NAME = "Claude memory (Dell Server Tools).lnk"
+
+    fun folder(env: Map<String, String> = System.getenv()): File? =
+        env["APPDATA"]?.takeIf { it.isNotBlank() }?.let { File(it, "Microsoft\\Windows\\SendTo") }
+
+    /** The installed launcher, or null when running from Gradle or a plain JVM. */
+    fun launcher(): String? = ProcessHandle.current().info().command().orElse(null)
+        ?.takeIf { it.endsWith(".exe", ignoreCase = true) && !File(it).name.equals("java.exe", ignoreCase = true) &&
+            !File(it).name.equals("javaw.exe", ignoreCase = true) }
+
+    /** The PowerShell that makes the shortcut; quotes in paths are doubled for PowerShell's single-quoted strings. */
+    fun script(link: File, target: String): String {
+        fun q(s: String) = "'" + s.replace("'", "''") + "'"
+        return "\$s = (New-Object -ComObject WScript.Shell).CreateShortcut(${q(link.path)}); " +
+            "\$s.TargetPath = ${q(target)}; \$s.Arguments = '--remember'; " +
+            "\$s.Description = 'Save the text of the selected files as a Claude memory'; \$s.Save()"
+    }
+
+    fun ensure() {
+        if (!System.getProperty("os.name").orEmpty().startsWith("Windows", ignoreCase = true)) return
+        val target = launcher() ?: return
+        val dir = folder() ?: return
+        val link = File(dir, NAME)
+        if (link.isFile) return
+        runCatching {
+            val p = ProcessBuilder("powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script(link, target))
+                .redirectErrorStream(true).start()
+            p.inputStream.readAllBytes()
+            p.waitFor(20, TimeUnit.SECONDS)
+        }.onFailure { com.lilayam.dellservertools.core.logs.AppLog.warn("share", "Couldn't add the Send to shortcut", it) }
+    }
+}

@@ -225,7 +225,9 @@ class RunnersController(
         }
     }
 
-    private fun describe(e: Throwable): String {
+    private fun describe(e: Throwable): String = describeText(e).also { com.lilayam.dellservertools.core.logs.AppLog.shown("runners", it, e) }
+
+    private fun describeText(e: Throwable): String {
         val causes = generateSequence(e) { it.cause }.toList()
         return when {
             // The GitHub runner manager on a PC: its pairing codes (linux-agent/API.md).

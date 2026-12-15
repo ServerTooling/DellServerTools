@@ -59,7 +59,7 @@ sourceSets {
 val syncSharedTests by tasks.registering(Sync::class) {
     into(layout.buildDirectory.dir("shared-android-tests"))
     from(androidApp.resolve("test/java/com/lilayam/dellservertools/core")) {
-        include("*.kt", "proxmox/**", "vnc/**", "claude/**")
+        include("*.kt", "proxmox/**", "vnc/**", "claude/**", "logs/**", "voice/**")
         into("core")
     }
     from(androidApp.resolve("sharedTest/java/com/lilayam/dellservertools/testing")) {
