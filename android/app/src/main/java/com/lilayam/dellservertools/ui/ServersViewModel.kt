@@ -381,6 +381,9 @@ class ServersViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    /** Moves [profile] into or out of Home's "Hidden" section; everything saved with it stays as it is. */
+    fun setHidden(profile: ServerProfile, hidden: Boolean) = upsert(profile.copy(hidden = hidden))
+
     private fun upsert(profile: ServerProfile) = _state.update { s ->
         val existing = s.profiles.indexOfFirst { it.id == profile.id }
         val profiles = if (existing >= 0) {

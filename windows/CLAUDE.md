@@ -20,7 +20,7 @@ connections, tests for every behavior, no new dependencies without justification
 
 | Android | Desktop |
 |---|---|
-| HomeScreen (profiles list/add/edit/delete) | done (`ProfilesScreen`, `ProfileEditScreen`) |
+| HomeScreen (profiles list/add/edit/delete, Hide/Show into a collapsed Hidden section) | done (`ProfilesScreen`, `ProfileEditScreen`; `Services.setHidden`) |
 | TerminalScreen + quick commands | done (`TerminalScreen`, with Paste script (`PasteScriptDialog`, load from a file) and the key bar (`TerminalKeyBar`)) |
 | IdracScreenScreen (console preview) | done (`IdracPreviewScreen`); auto-refresh missing |
 | JNLP import | done (`JnlpImport`, "Import .jnlp" on the profiles screen, `FilePicker`) |

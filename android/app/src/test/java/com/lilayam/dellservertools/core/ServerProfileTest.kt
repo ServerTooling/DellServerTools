@@ -34,6 +34,15 @@ class ServerProfileTest {
     }
 
     @Test
+    fun `a hidden server stays hidden, and servers saved before hiding existed are shown`() {
+        val idrac = ServerProfile(type = ServerType.IDRAC6, name = "R710", host = "192.0.2.15", username = "root")
+        assertFalse(idrac.hidden)
+        val back = ServerProfile.listFromJson(ServerProfile.listToJson(listOf(idrac.copy(hidden = true)))).single()
+        assertTrue(back.hidden)
+        assertFalse(ServerProfile.listFromJson("""[{"type":"IDRAC6","host":"192.0.2.15"}]""").single().hidden)
+    }
+
+    @Test
     fun `bad or unknown json is ignored`() {
         assertEquals(emptyList<ServerProfile>(), ServerProfile.listFromJson(null))
         assertEquals(emptyList<ServerProfile>(), ServerProfile.listFromJson("not json"))

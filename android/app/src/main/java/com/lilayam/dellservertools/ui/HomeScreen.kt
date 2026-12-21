@@ -96,6 +96,8 @@ fun HomeScreen(profiles: List<ServerProfile>, vm: ServersViewModel, update: Upda
 
     val reachable = vm.state.collectAsStateWithLifecycle().value.reachable
     LaunchedEffect(profiles) { vm.checkReachable() }
+    val (hidden, shown) = profiles.partition { it.hidden }
+    var showHidden by rememberSaveable { mutableStateOf(false) }
 
     Column(Modifier.fillMaxSize()) {
         ScreenHeader(title = "Dell Server Tools", eyebrow = "Homelab") {
@@ -123,11 +125,24 @@ fun HomeScreen(profiles: List<ServerProfile>, vm: ServersViewModel, update: Upda
                         style = MaterialTheme.typography.bodyMedium,
                     )
                 }
-            } else {
-                item { SectionLabel("Devices [${profiles.size}]") }
+            } else if (shown.isNotEmpty()) {
+                item { SectionLabel("Devices [${shown.size}]") }
             }
-            items(profiles, key = { it.id }) { profile ->
+            items(shown, key = { it.id }) { profile ->
                 DeviceCard(profile, reachable[profile.id], vm)
+            }
+            if (hidden.isNotEmpty()) {
+                item {
+                    SectionLabel(
+                        "Hidden [${hidden.size}] ${if (showHidden) "▾" else "▸"}",
+                        Modifier.clickable { showHidden = !showHidden }.testTag("hidden-toggle"),
+                    )
+                }
+                if (showHidden) {
+                    items(hidden, key = { it.id }) { profile ->
+                        DeviceCard(profile, reachable[profile.id], vm)
+                    }
+                }
             }
             item { SectionLabel("Add") }
             item {
@@ -217,6 +232,18 @@ private fun DeviceCard(profile: ServerProfile, up: Boolean?, vm: ServersViewMode
             IconButton(onClick = { vm.edit(profile) }) { Icon(Icons.Filled.Edit, "Edit ${profile.displayName}") }
         }
     }
+}
+
+/** Hides a saved server from Home (into its "Hidden" section) or shows it again; nothing saved with it changes. */
+@Composable
+private fun HideFromHomeButton(profile: ServerProfile, vm: ServersViewModel) {
+    TextButton(
+        onClick = {
+            vm.setHidden(profile, !profile.hidden)
+            vm.home()
+        },
+        modifier = Modifier.fillMaxWidth().testTag("toggle-hidden"),
+    ) { Text(if (profile.hidden) "Show on Home" else "Hide from Home") }
 }
 
 @Composable
@@ -470,6 +497,7 @@ fun EditServerScreen(screen: Screen.Edit, vm: ServersViewModel) {
                 modifier = Modifier.fillMaxWidth().testTag("save"),
             ) { Text("Save") }
             if (!screen.isNew) {
+                HideFromHomeButton(original, vm)
                 TextButton(onClick = { confirmDelete = true }, modifier = Modifier.fillMaxWidth()) {
                     Text("Delete server", color = MaterialTheme.colorScheme.error)
                 }
@@ -596,6 +624,7 @@ private fun EditLinuxPcScreen(screen: Screen.Edit, vm: ServersViewModel) {
                 modifier = Modifier.fillMaxWidth().testTag("save"),
             ) { Text(if (code.isNotEmpty()) "Pair and save" else "Save") }
             if (!screen.isNew) {
+                HideFromHomeButton(original, vm)
                 TextButton(onClick = { confirmDelete = true }, modifier = Modifier.fillMaxWidth()) {
                     Text("Delete server", color = MaterialTheme.colorScheme.error)
                 }

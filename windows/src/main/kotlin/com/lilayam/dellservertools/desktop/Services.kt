@@ -63,6 +63,12 @@ class Services(
         }
     }
 
+    /** Moves a server into or out of the Servers screen's "Hidden" section; its secrets are not touched. */
+    fun setHidden(id: String, hidden: Boolean) {
+        _profiles.value = _profiles.value.map { if (it.id == id) it.copy(hidden = hidden) else it }
+        profileStore.save(_profiles.value)
+    }
+
     fun delete(id: String) {
         _profiles.value = _profiles.value.filterNot { it.id == id }
         profileStore.save(_profiles.value)
