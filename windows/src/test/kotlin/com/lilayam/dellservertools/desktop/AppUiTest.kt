@@ -58,6 +58,31 @@ class AppUiTest {
     }
 
     @Test
+    fun `hide a server and show it again, keeping its saved password`() = runComposeUiTest {
+        val s = services()
+        setContent { App(s) }
+        onNodeWithTag("addServer").performClick()
+        onNodeWithTag("field:name").performTextInput("R710")
+        onNodeWithTag("field:host").performTextInput("192.0.2.10")
+        onNodeWithTag("field:secret").performTextInput("calvin")
+        onNodeWithTag("rememberPassword").performClick()
+        onNodeWithTag("saveServer").performClick()
+        val saved = s.profiles.value.single()
+
+        onNodeWithTag("hide:R710").performClick()
+        onNodeWithTag("server:R710").assertDoesNotExist()
+        onNodeWithTag("hiddenToggle").assertTextContains("Show hidden servers (1)")
+        assertTrue(s.profiles.value.single().hidden)
+        assertEquals("calvin", s.storedSecret(saved), "hiding keeps the stored password")
+
+        onNodeWithTag("hiddenToggle").performClick()
+        onNodeWithTag("show:R710").performClick()
+        onNodeWithTag("server:R710").assertIsDisplayed()
+        onNodeWithTag("hiddenToggle").assertDoesNotExist()
+        assertEquals(false, s.profiles.value.single().hidden)
+    }
+
+    @Test
     fun `adding a Proxmox server defaults the API port and offers realm and token fields`() = runComposeUiTest {
         val s = services()
         setContent { App(s) }

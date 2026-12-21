@@ -46,6 +46,8 @@ data class ServerProfile(
     val runnersPort: Int = DEFAULT_RUNNERS_PORT,
     /** Linux PC and runner manager: the name this phone paired with (X-CC-Device); blank until paired. */
     val deviceName: String = "",
+    /** Kept but not listed with the other servers on Home: they sit in its collapsed "Hidden" section. */
+    val hidden: Boolean = false,
 ) {
     val displayName: String get() = name.ifBlank { host }
 
@@ -76,6 +78,7 @@ data class ServerProfile(
         .put("webPort", webPort)
         .put("runnersPort", runnersPort)
         .put("deviceName", deviceName)
+        .put("hidden", hidden)
 
     companion object {
         const val DEFAULT_RUNNERS_PORT = 8765
@@ -106,6 +109,7 @@ data class ServerProfile(
                 webPort = json.optInt("webPort", 443),
                 runnersPort = json.optInt("runnersPort", DEFAULT_RUNNERS_PORT),
                 deviceName = json.optString("deviceName"),
+                hidden = json.optBoolean("hidden", false),
             )
         }
 

@@ -46,4 +46,34 @@ class ServerManagementE2ETest : E2ETest() {
         waitForText("Add your iDRAC6", substring = true)
         compose.onNodeWithText("R710").assertDoesNotExist()
     }
+
+    @Test
+    fun hideAndShowAServerOnHome() {
+        launch()
+        waitForText("Add your iDRAC6", substring = true)
+        tap("add-idrac")
+        type("field-name", "Lab R710")
+        type("field-host", "192.0.2.15")
+        tap("save")
+        waitForText("Lab R710")
+
+        compose.onNodeWithContentDescription("Edit Lab R710").performClick()
+        compose.onNodeWithText("Hide from Home").performScrollTo().performClick()
+        waitForText("Hidden [1]", substring = true)
+        compose.onNodeWithText("Lab R710").assertDoesNotExist()
+        compose.onNodeWithText("Devices [", substring = true).assertDoesNotExist()
+
+        // Still hidden after a restart, and still there behind the toggle.
+        launch()
+        waitForText("Hidden [1]", substring = true)
+        compose.onNodeWithText("Lab R710").assertDoesNotExist()
+        tap("hidden-toggle")
+        waitForText("Lab R710")
+
+        compose.onNodeWithContentDescription("Edit Lab R710").performClick()
+        compose.onNodeWithText("Show on Home").performScrollTo().performClick()
+        waitForText("Devices [1]", substring = true)
+        compose.onNodeWithText("Hidden [", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("Lab R710").assertExists()
+    }
 }

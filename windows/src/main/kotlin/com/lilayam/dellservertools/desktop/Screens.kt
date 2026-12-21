@@ -139,8 +139,10 @@ fun ProfilesScreen(
             }
         }
         if (profiles.isEmpty()) Text("No servers yet. Add an iDRAC6 or a Proxmox VE host.", modifier = Modifier.testTag("emptyHint"))
+        val (hidden, shown) = profiles.partition { it.hidden }
+        var showHidden by remember { mutableStateOf(false) }
         LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(profiles, key = { it.id }) { p ->
+            items(shown + if (showHidden) hidden else emptyList(), key = { it.id }) { p ->
                 Card(Modifier.fillMaxWidth().testTag("server:${p.displayName}")) {
                     Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(p.displayName, style = MaterialTheme.typography.titleMedium)
@@ -167,10 +169,21 @@ fun ProfilesScreen(
                                 }
                             }
                             OutlinedButton(onClick = { onEdit(p.id) }, modifier = Modifier.testTag("edit:${p.displayName}")) { Text("Edit") }
+                            TextButton(onClick = { services.setHidden(p.id, !p.hidden) },
+                                modifier = Modifier.testTag("${if (p.hidden) "show" else "hide"}:${p.displayName}")) {
+                                Text(if (p.hidden) "Show" else "Hide")
+                            }
                             TextButton(onClick = { services.delete(p.id) }, modifier = Modifier.testTag("delete:${p.displayName}")) {
                                 Text("Delete")
                             }
                         }
+                    }
+                }
+            }
+            if (hidden.isNotEmpty()) {
+                item {
+                    TextButton(onClick = { showHidden = !showHidden }, modifier = Modifier.testTag("hiddenToggle")) {
+                        Text("${if (showHidden) "Collapse" else "Show"} hidden servers (${hidden.size})")
                     }
                 }
             }
