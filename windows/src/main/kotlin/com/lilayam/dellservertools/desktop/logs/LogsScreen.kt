@@ -132,7 +132,7 @@ fun LogsScreen(services: Services, onBack: () -> Unit) {
                         OutlinedTextField(
                             value = token, onValueChange = { token = it.trim() }, singleLine = true, label = { Text("Token") },
                             placeholder = { Text(if (state.tokenSet) "Saved; leave empty to keep" else "Not set") },
-                            supportingText = { Text("A Grafana Cloud access policy token with logs:write. Kept encrypted with Windows DPAPI.") },
+                            supportingText = { Text("A Grafana Cloud access policy token with logs:write. Kept encrypted (Windows DPAPI, or your Linux login keyring).") },
                             visualTransformation = PasswordVisualTransformation(),
                             modifier = Modifier.fillMaxWidth().testTag("logs-token"),
                         )

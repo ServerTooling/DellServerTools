@@ -17,7 +17,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 /**
- * The app's log for Grafana Loki on Windows: Android's LogShipWorker without WorkManager. While the app runs it sends
+ * The app's log for Grafana Loki on Windows and Linux: Android's LogShipWorker without WorkManager. While the app runs it sends
  * every 15 minutes and a minute after an error (several errors make one send); lines written while it was closed or
  * offline wait in the spool file and go with the next send. The crash handler writes the trace before the app dies.
  */
@@ -92,7 +92,8 @@ class DesktopLogs(
         /** The computer's name labels the stream (`host`), like a PC's hostname does for its agent. */
         fun computerName(): String = (System.getenv("COMPUTERNAME")?.takeIf { it.isNotBlank() }
             ?: runCatching { java.net.InetAddress.getLocalHost().hostName }.getOrNull().orEmpty())
-            .replace(Regex("[^A-Za-z0-9 ._-]"), "").take(40).ifBlank { "windows" }
+            .replace(Regex("[^A-Za-z0-9 ._-]"), "").take(40)
+            .ifBlank { if (com.lilayam.dellservertools.desktop.linux.LinuxInstall.isLinux) "linux" else "windows" }
 
         fun spoolFor(dataDir: File?): LogSpool =
             LogSpool(dataDir?.let { JsonFileStore(File(it, "logs/app-log.json")) } ?: MemoryTextStore())
