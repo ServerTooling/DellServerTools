@@ -680,4 +680,30 @@ class ScreenshotTest : ProxmoxE2ETestBase() {
             ClaudeChatViewModel.startService = true
         }
     }
+
+    /** Home's collapsed "Hidden" section and the Edit screen's Hide/Show button. */
+    @Test
+    fun hiddenServerScreens() {
+        launch()
+        waitForText("Add your iDRAC6", substring = true)
+        for ((name, host) in listOf("R710" to "192.0.2.15", "Spare R610" to "192.0.2.16")) {
+            tap("add-idrac")
+            type("field-name", name)
+            type("field-host", host)
+            tap("save")
+            waitForText(name)
+        }
+        compose.onNodeWithContentDescription("Edit Spare R610").performClick()
+        compose.onNodeWithText("Hide from Home").performScrollTo()
+        shot("h1-edit-hide-button")
+        compose.onNodeWithText("Hide from Home").performClick()
+        waitForText("Hidden [1]", substring = true)
+        shot("h2-home-hidden-collapsed")
+        tap("hidden-toggle")
+        waitForText("Spare R610")
+        shot("h3-home-hidden-open")
+        compose.onNodeWithContentDescription("Edit Spare R610").performClick()
+        compose.onNodeWithText("Show on Home").performScrollTo()
+        shot("h4-edit-show-button")
+    }
 }
