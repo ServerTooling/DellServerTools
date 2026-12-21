@@ -20,6 +20,9 @@ data class IdracPreviewState(
     val certPrompt: FingerprintPrompt? = null,
 )
 
+/** How often the iDRAC preview refreshes itself while "Auto" is on (Android's interval). */
+const val PREVIEW_AUTO_REFRESH_MS = 3_000L
+
 /** The iDRAC "Virtual Console Preview": logs in, grabs the screen image, logs out again (sessions are scarce). */
 class IdracPreviewController(
     private val scope: CoroutineScope,
@@ -54,6 +57,27 @@ class IdracPreviewController(
                 runCatching { client.logout() }
             }
         }
+    }
+
+    private var auto: kotlinx.coroutines.Job? = null
+
+    /**
+     * Android's "Auto": refresh every [intervalMs] until [stopAuto], never while a certificate question is open (a
+     * refresh would close it). Runs on the controller's scope, not the composition's, so UI tests can go idle.
+     */
+    fun startAuto(profile: ServerProfile, password: String, intervalMs: Long = PREVIEW_AUTO_REFRESH_MS) {
+        auto?.cancel()
+        auto = scope.launch {
+            while (true) {
+                kotlinx.coroutines.delay(intervalMs)
+                if (_state.value.certPrompt == null) refresh(profile, password)
+            }
+        }
+    }
+
+    fun stopAuto() {
+        auto?.cancel()
+        auto = null
     }
 
     /** The user approved the certificate shown in [IdracPreviewState.certPrompt]; pin it and retry. */

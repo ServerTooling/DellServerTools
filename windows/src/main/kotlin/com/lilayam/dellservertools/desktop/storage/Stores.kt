@@ -49,7 +49,7 @@ class TrustStore(private val file: File) : HostKeyStore {
 
 enum class SecretKind { PASSWORD, API_TOKEN, CLAUDE_DEVICE }
 
-/** Turns a secret into bytes that are useless without the current user's Windows login (or the dev fallback). */
+/** Turns a secret into bytes that are useless without the current user's login (DPAPI, the Linux keyring) or the dev key file. */
 interface SecretProtector {
     fun protect(plain: ByteArray): ByteArray
     fun unprotect(protectedBytes: ByteArray): ByteArray
@@ -84,13 +84,17 @@ class SecretStore(private val file: File, private val protector: SecretProtector
     fun deleteAll(profileId: String) = SecretKind.entries.forEach { save(profileId, it, null) }
 
     companion object {
-        /** DPAPI on Windows; elsewhere (development and the Linux CI tests) the clearly weaker [FileKeyProtector]. */
+        /**
+         * DPAPI on Windows; the keyring for an installed Linux copy ([KeyringProtector]); elsewhere (development and
+         * the tests) the clearly weaker [FileKeyProtector], so a test never touches the real keyring.
+         */
         fun forCurrentOs(dir: File): SecretStore = SecretStore(
             File(dir, "secrets.json"),
-            if (System.getProperty("os.name").orEmpty().startsWith("Windows", ignoreCase = true)) {
-                DpapiProtector()
-            } else {
-                FileKeyProtector(File(dir, "dev-secret.key"))
+            when {
+                System.getProperty("os.name").orEmpty().startsWith("Windows", ignoreCase = true) -> DpapiProtector()
+                com.lilayam.dellservertools.desktop.linux.LinuxInstall.installedLauncher() != null ->
+                    KeyringProtector.choose(dir) { com.lilayam.dellservertools.desktop.linux.LibsecretKeyring() }
+                else -> FileKeyProtector(File(dir, "dev-secret.key"))
             },
         )
     }

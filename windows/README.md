@@ -1,4 +1,4 @@
-# Dell Server Tools for Windows
+# Dell Server Tools for Windows and Ubuntu
 
 A Windows desktop app (Kotlin + Compose Multiplatform for Desktop) that mirrors the Android app in `../android/`:
 manage a Dell iDRAC6 and the Proxmox VE host on it from a PC. Everything runs locally, there is no backend.
@@ -14,6 +14,7 @@ Needs JDK 17. `./gradlew` bootstraps Gradle 8.10.2.
 ./gradlew test           # unit + integration + Compose UI tests (headless, runs on Linux/macOS/Windows)
 ./gradlew packageMsi     # Windows installer: build/compose/binaries/main/msi/
 ./gradlew packageExe     # Windows .exe installer
+./gradlew linuxTarball   # Ubuntu release: build/linux/DellServerTools-linux-<version>.tar.gz
 ```
 
 `packageMsi`/`packageExe` must run on Windows (jpackage needs the WiX Toolset 3.x on the PATH, which a
@@ -36,7 +37,16 @@ by the `syncSharedTests` task and run by `./gradlew test` too.
 Files live in `%APPDATA%\DellServerTools\` (`profiles.json`, `trust.json` with pinned TLS/SSH fingerprints,
 `secrets.json`). Passwords and API token secrets are protected with Windows DPAPI (`CryptProtectData`, via
 `jna-platform`): only the same Windows user can decrypt them. On non-Windows development hosts a clearly weaker
-AES key file is used instead (`FileKeyProtector`, documented TODO). Secrets are never logged.
+AES key file is used instead (`FileKeyProtector`). An installed Ubuntu copy keeps its files in
+`~/.config/DellServerTools/` and the AES key for them in the login keyring (libsecret, unlocked with your login). Secrets are never logged.
+
+## Ubuntu
+
+`linuxTarball` packs the app image (with its own Java runtime) and `packaging/linux/install.sh`, which installs per
+user into `~/.local/share/dellservertools` (no sudo). The app then updates itself from `linux-v*` releases. Speak
+mode uses `arecord`, whisper.cpp (`sudo apt install whisper.cpp`; the app downloads the `ggml-base.en` model once)
+and Speech Dispatcher (`spd-say`); notifications go through `notify-send`, reminders start a closed app through a
+systemd user timer.
 
 The iDRAC6's legacy SSH algorithms are enabled for iDRAC profiles only (`SshShellSession(legacyAlgorithms = ...)`).
 

@@ -133,7 +133,7 @@ compose.desktop {
             targetFormats(TargetFormat.Msi, TargetFormat.Exe, TargetFormat.Deb)
             packageName = "DellServerTools"
             packageVersion = this@Build_gradle.packageVersion
-            description = "Manage a Dell iDRAC6 and its Proxmox VE host from Windows"
+            description = "Manage a Dell iDRAC6 and its Proxmox VE host from Windows and Linux"
             vendor = "lilayam"
             modules("java.naming", "java.sql", "jdk.unsupported", "java.management")
             windows {
@@ -144,5 +144,20 @@ compose.desktop {
                 dirChooser = true
             }
         }
+    }
+}
+
+// The Linux release (.github/workflows/linux-release.yml): the app image (its own Java runtime) plus install.sh in one
+// tarball, DellServerTools-linux-<version>.tar.gz, with a single top folder. install.sh installs it per user, no root;
+// the app updates itself from later ones (desktop/update/LinuxUpdate.kt).
+val linuxTarball by tasks.registering(Tar::class) {
+    dependsOn("createDistributable")
+    val top = "DellServerTools-linux-$appVersion"
+    archiveFileName.set("$top.tar.gz")
+    destinationDirectory.set(layout.buildDirectory.dir("linux"))
+    compression = Compression.GZIP
+    into(top) {
+        from(layout.buildDirectory.dir("compose/binaries/main/app/DellServerTools"))
+        from("packaging/linux/install.sh") { filePermissions { unix("rwxr-xr-x") } }
     }
 }

@@ -46,19 +46,35 @@ fun main(args: Array<String>) {
     shared?.let(services.share::offer)
     // The "Send to > Claude memory" entry, Windows' stand-in for Android's share sheet (installed copies only).
     Thread { com.lilayam.dellservertools.desktop.share.SendToShortcut.ensure() }.apply { isDaemon = true }.start()
+    // Linux: the app menu entry and the file managers' "Claude memory" entries (installed copies only).
+    Thread { com.lilayam.dellservertools.desktop.linux.LinuxInstall.ensureIntegration() }.apply { isDaemon = true }.start()
     runApp(services, woken)
 }
 
 private fun runApp(services: Services, woken: Boolean) = application {
     val scope = rememberControllerScope()
     val tray = rememberTrayState()
+    // What a click on a notification does (set once the alerts and the window exist below).
+    val openFromNotification = remember { java.util.concurrent.atomic.AtomicReference<() -> Unit>({}) }
+    val linuxNotify = remember {
+        if (com.lilayam.dellservertools.desktop.linux.LinuxInstall.isLinux)
+            com.lilayam.dellservertools.desktop.linux.LinuxNotify(onOpen = { java.awt.EventQueue.invokeLater { openFromNotification.get()() } })
+        else null
+    }
+    // A notification: notify-send on Linux (GNOME shows no tray notifications), the tray elsewhere.
+    fun notify(title: String, text: String, type: Notification.Type) {
+        if (linuxNotify == null) return tray.sendNotification(Notification(title, text, type))
+        linuxNotify.show(title, text, when (type) {
+            Notification.Type.Error, Notification.Type.Warning -> com.lilayam.dellservertools.desktop.linux.LinuxNotify.Urgency.CRITICAL
+            else -> com.lilayam.dellservertools.desktop.linux.LinuxNotify.Urgency.NORMAL
+        })
+    }
     // The app's log for Grafana Loki: crash handler, sends after errors and every 15 minutes while it runs.
     remember { services.logs.install(scope) }
     // Claude "Needs you" alerts as tray notifications while the app runs (Android polls in the background instead).
     val alerts = remember {
         NeedsYouPoller(scope, hosts = { NeedsYouPoller.pairedHosts(services) }, notify = { a ->
-            tray.sendNotification(Notification(a.title, a.text,
-                if (a.kind == DesktopAlert.Kind.NEEDS_YOU) Notification.Type.Warning else Notification.Type.None))
+            notify(a.title, a.text, if (a.kind == DesktopAlert.Kind.NEEDS_YOU) Notification.Type.Warning else Notification.Type.None)
         })
     }
     DisposableEffect(alerts) {
@@ -69,7 +85,7 @@ private fun runApp(services: Services, woken: Boolean) = application {
     val runnerAlerts = remember {
         com.lilayam.dellservertools.desktop.runners.RunnerFailurePoller(scope, services.runnerWatch,
             hosts = { com.lilayam.dellservertools.desktop.runners.RunnerFailurePoller.hosts(services, services.runnerWatch) },
-            notify = { a -> tray.sendNotification(Notification(a.title, a.text, Notification.Type.Error)) })
+            notify = { a -> notify(a.title, a.text, Notification.Type.Error) })
     }
     DisposableEffect(runnerAlerts) {
         runnerAlerts.start()
@@ -77,13 +93,13 @@ private fun runApp(services: Services, woken: Boolean) = application {
     }
     // Reminders: tray notifications while the app runs; ones missed while it was closed are announced at this start.
     DisposableEffect(Unit) {
-        services.reminders.start(scope, notify = { a -> tray.sendNotification(Notification(a.title, a.text, Notification.Type.Info)) },
+        services.reminders.start(scope, notify = { a -> notify(a.title, a.text, Notification.Type.Info) },
             woken = woken)
         onDispose { services.reminders.stop() }
     }
     // App updates: checked at start and every few hours while the app sits in the tray; news goes to the tray.
     val updates = remember {
-        UpdateController(scope, announce = { tray.sendNotification(Notification("Dell Server Tools", it, Notification.Type.Info)) })
+        UpdateController(scope, announce = { notify("Dell Server Tools", it, Notification.Type.Info) })
     }
     LaunchedEffect(updates) { updates.startPeriodic() }
     var window by remember { mutableStateOf<ComposeWindow?>(null) }
@@ -93,6 +109,7 @@ private fun runApp(services: Services, woken: Boolean) = application {
         windowState.isMinimized = false
         window?.apply { isVisible = true; toFront(); requestFocus() }
     }
+    openFromNotification.set { if (!alerts.openLast()) showWindow() }
     // Text a second copy handed over (Send to while the app runs): show the window with Remember this.
     LaunchedEffect(Unit) { services.share.watch(scope) { java.awt.EventQueue.invokeLater { showWindow() } } }
     if (SystemTray.isSupported()) {

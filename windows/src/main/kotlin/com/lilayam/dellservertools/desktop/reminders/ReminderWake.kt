@@ -70,3 +70,41 @@ class TaskSchedulerWake(
         }
     }
 }
+
+/**
+ * Linux's wake-up: one systemd user timer (no root), replaced by the next pending reminder and stopped when none is
+ * left. `Persistent=true` starts it after a computer that was off or asleep comes back.
+ */
+class SystemdWake(
+    private val launcher: String,
+    private val zone: () -> ZoneId = { ZoneId.systemDefault() },
+    private val run: (List<String>) -> Int = ::exec,
+) : ReminderWake {
+    override fun set(atMillis: Long?) = runCatching {
+        run(stopCommand()) // fails harmlessly when no timer is set
+        if (atMillis != null) run(scheduleCommand(atMillis)).let { if (it != 0) error("systemd-run exited with $it") }
+    }.onFailure { AppLog.warn("reminders", "Couldn't update the systemd wake-up", it) }.let { }
+
+    fun stopCommand() = listOf("systemctl", "--user", "stop", "$UNIT.timer", "$UNIT.service")
+
+    fun scheduleCommand(atMillis: Long): List<String> {
+        val local = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss").format(Instant.ofEpochMilli(atMillis).atZone(zone()))
+        return listOf("systemd-run", "--user", "--unit=$UNIT", "--collect", "--on-calendar=$local",
+            "--timer-property=Persistent=true", "--description=Shows a Dell Server Tools reminder",
+            launcher, TaskSchedulerWake.WAKE_ARG)
+    }
+
+    companion object {
+        const val UNIT = "dellservertools-reminder"
+
+        private fun exec(cmd: List<String>): Int {
+            val p = ProcessBuilder(cmd).redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.DISCARD).start()
+            if (!p.waitFor(30, TimeUnit.SECONDS)) { p.destroy(); error("${cmd[0]} timed out") }
+            return p.exitValue()
+        }
+
+        /** The wake-up for an installed copy on Linux; none in development or tests. */
+        fun forThisComputer(): ReminderWake? =
+            com.lilayam.dellservertools.desktop.linux.LinuxInstall.installedLauncher()?.let { SystemdWake(it) }
+    }
+}
