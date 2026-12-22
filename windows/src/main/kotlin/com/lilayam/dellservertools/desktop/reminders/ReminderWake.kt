@@ -74,6 +74,10 @@ class TaskSchedulerWake(
 /**
  * Linux's wake-up: one systemd user timer (no root), replaced by the next pending reminder and stopped when none is
  * left. `Persistent=true` starts it after a computer that was off or asleep comes back.
+ *
+ * A timer starts the app inside its service, so the app that a reminder woke runs in that service's cgroup. Stopping
+ * the service would kill it, and its unit name stays taken while it runs. So each wake-up gets its own unit name (the
+ * time it fires) and only timers are ever stopped.
  */
 class SystemdWake(
     private val launcher: String,
@@ -85,11 +89,12 @@ class SystemdWake(
         if (atMillis != null) run(scheduleCommand(atMillis)).let { if (it != 0) error("systemd-run exited with $it") }
     }.onFailure { AppLog.warn("reminders", "Couldn't update the systemd wake-up", it) }.let { }
 
-    fun stopCommand() = listOf("systemctl", "--user", "stop", "$UNIT.timer", "$UNIT.service")
+    /** Stops every pending wake-up timer of the app (never a service: that may be the running app). */
+    fun stopCommand() = listOf("systemctl", "--user", "stop", "$UNIT-*.timer")
 
     fun scheduleCommand(atMillis: Long): List<String> {
         val local = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss").format(Instant.ofEpochMilli(atMillis).atZone(zone()))
-        return listOf("systemd-run", "--user", "--unit=$UNIT", "--collect", "--on-calendar=$local",
+        return listOf("systemd-run", "--user", "--unit=$UNIT-${atMillis / 1000}", "--collect", "--on-calendar=$local",
             "--timer-property=Persistent=true", "--description=Shows a Dell Server Tools reminder",
             launcher, TaskSchedulerWake.WAKE_ARG)
     }

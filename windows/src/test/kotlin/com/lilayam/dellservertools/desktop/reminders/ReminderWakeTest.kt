@@ -78,8 +78,10 @@ class ReminderWakeTest {
         val runs = CopyOnWriteArrayList<List<String>>()
         val w = SystemdWake("/home/u/.local/share/dellservertools/current/bin/DellServerTools", { utc }, run = { runs += it; 0 })
         w.set(now + hour)
-        assertEquals(listOf("systemctl", "--user", "stop", "dellservertools-reminder.timer", "dellservertools-reminder.service"), runs[0])
+        // Only timers: the service may be the app a reminder woke, and stopping it would kill that app.
+        assertEquals(listOf("systemctl", "--user", "stop", "dellservertools-reminder-*.timer"), runs[0])
         val schedule = runs[1]
+        assertTrue("--unit=dellservertools-reminder-${(now + hour) / 1000}" in schedule)
         assertTrue("--on-calendar=2026-12-07 13:00:00" in schedule)
         assertTrue("--timer-property=Persistent=true" in schedule)
         assertEquals(listOf("/home/u/.local/share/dellservertools/current/bin/DellServerTools", TaskSchedulerWake.WAKE_ARG), schedule.takeLast(2))
