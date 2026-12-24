@@ -13,7 +13,7 @@ fun repoRoot(): File? = generateSequence(File(System.getenv("DST_REPO") ?: Syste
     .firstOrNull { File(it, "linux-agent/tests/contract_agent.py").isFile }
 
 /**
- * The real claude-rc agent (linux-agent/rc-web/server.py) with its scripted stand-in for Claude
+ * The real Benchyard Agent (linux-agent/rc-web/server.py) with its scripted stand-in for Claude
  * (linux-agent/tests/fake_claude.py), started by linux-agent/tests/contract_agent.py. Skips the test when python3
  * or the agent's folder isn't there.
  */

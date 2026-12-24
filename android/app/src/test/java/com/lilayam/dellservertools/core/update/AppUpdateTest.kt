@@ -35,4 +35,33 @@ class AppUpdateTest {
         )
         assertNull(AppUpdate.parseRelease("""{"tag_name": "build-1"}"""))
     }
+
+    private fun releaseWith(vararg names: String) = AppUpdate.parseRelease(
+        """{"tag_name": "v1.2.0", "html_url": "p", "assets": [""" +
+            names.joinToString(",") { """{"name": "$it", "browser_download_url": "https://example.com/$it"}""" } + "]}",
+    )
+
+    @Test
+    fun `accepts the old and the new APK name`() {
+        assertEquals("https://example.com/Benchyard-7.apk", releaseWith("Benchyard-7.apk")?.apkUrl)
+        assertEquals("https://example.com/DellServerTools-7.apk", releaseWith("DellServerTools-7.apk")?.apkUrl)
+    }
+
+    @Test
+    fun `prefers the new name when both are published, whatever the order`() {
+        assertEquals(
+            "https://example.com/Benchyard-7.apk",
+            releaseWith("DellServerTools-7.apk", "Benchyard-7.apk")?.apkUrl,
+        )
+        assertEquals(
+            "https://example.com/Benchyard-7.apk",
+            releaseWith("Benchyard-7.apk", "DellServerTools-7.apk")?.apkUrl,
+        )
+        assertEquals(7L, releaseWith("DellServerTools-7.apk", "Benchyard-7.apk")?.versionCode)
+    }
+
+    @Test
+    fun `ignores look-alike names`() {
+        assertNull(releaseWith("Benchyard-7.apk.sha256", "Benchyard-linux-7.apk", "Other-7.apk"))
+    }
 }

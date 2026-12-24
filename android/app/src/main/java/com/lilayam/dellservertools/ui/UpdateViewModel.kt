@@ -77,7 +77,7 @@ class UpdateViewModel(application: Application) : AndroidViewModel(application) 
         if (_state.value.progress != null) return
         _state.update { it.copy(progress = -1f, message = null) }
         val app = getApplication<Application>()
-        val apk = File(File(app.cacheDir, "updates"), "DellServerTools.apk")
+        val apk = File(File(app.cacheDir, "updates"), "Benchyard.apk")
         viewModelScope.launch {
             val result = withContext(Dispatchers.IO) {
                 runCatching {

@@ -14,7 +14,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * A fake claude-rc agent (linux-agent/rc-web/server.py) over real HTTP, speaking linux-agent/API.md: pairing with a
+ * A fake Benchyard Agent (linux-agent/rc-web/server.py) over real HTTP, speaking linux-agent/API.md: pairing with a
  * one-time code, HMAC-signed requests (checked here with its own code, not the app's signer), folders and actions.
  * It plays `tailscale serve` too, so it doesn't check Tailscale headers.
  */
@@ -25,7 +25,7 @@ class FakeClaudeHost(listenPort: Int = 0) : Closeable {
     /** How often the folder list was read: the Control Deck polls it while shown. */
     val folderReads = java.util.concurrent.atomic.AtomicInteger()
 
-    /** The code `claude-rc pair` would have printed; single use. */
+    /** The code `benchyard-agent pair` would have printed; single use. */
     @Volatile
     var pairingCode: String? = "123456"
 
@@ -551,7 +551,7 @@ class FakeClaudeHost(listenPort: Int = 0) : Closeable {
         if (!Regex("[0-9a-f]{64}").matches(secret)) return error(400, "bad_secret", "bad secret")
         val code = pairingCode
         if (code == null || req.optString("code") != code) {
-            return error(403, "bad_code", "Wrong or expired code. Run `claude-rc pair` on the PC for a new one.")
+            return error(403, "bad_code", "Wrong or expired code. Run `benchyard-agent pair` on the PC for a new one.")
         }
         pairingCode = null
         devices[name] = secret

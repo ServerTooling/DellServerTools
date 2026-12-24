@@ -38,7 +38,7 @@ class AppUpdateIntegrationTest {
 
         val request = github.requests.single()
         assertEquals(FakeGitHubReleases.LATEST_PATH, request.path)
-        assertEquals("DellServerTools", request.getHeader("User-Agent"))
+        assertEquals("Benchyard", request.getHeader("User-Agent"))
         assertEquals("application/vnd.github+json", request.getHeader("Accept"))
     }
 
@@ -71,10 +71,22 @@ class AppUpdateIntegrationTest {
 
         // The APK link from the website downloads like the API's.
         val dir = Files.createTempDirectory("update").toFile()
-        val apk = File(dir, "DellServerTools.apk")
+        val apk = File(dir, "Benchyard.apk")
         AppUpdate.download(release, apk)
         assertArrayEquals(github.apkBytes, apk.readBytes())
         dir.deleteRecursively()
+    }
+
+    @Test
+    fun `website fallback finds an APK under either asset name`() {
+        github.apiRateLimited = true
+        github.versionCode = 105
+        for (prefix in listOf("Benchyard", "DellServerTools")) {
+            github.assetPrefix = prefix
+            val release = AppUpdate.checkForUpdate(104, github.url(), github.webUrl())!!
+            assertEquals(105, release.versionCode)
+            assertTrue(release.apkUrl.endsWith("/$prefix-105.apk"), release.apkUrl)
+        }
     }
 
     @Test
@@ -93,7 +105,7 @@ class AppUpdateIntegrationTest {
     fun `downloads the APK through the redirect and reports progress`() {
         val release = AppUpdate.checkForUpdate(1, github.url())!!
         val dir = Files.createTempDirectory("update").toFile()
-        val apk = File(dir, "updates/DellServerTools.apk")
+        val apk = File(dir, "updates/Benchyard.apk")
         val progress = mutableListOf<Float>()
         AppUpdate.download(release, apk) { progress += it }
 

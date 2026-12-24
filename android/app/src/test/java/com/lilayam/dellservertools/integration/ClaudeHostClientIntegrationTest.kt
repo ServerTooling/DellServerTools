@@ -19,7 +19,7 @@ import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 
-/** Drives [ClaudeHostClient] against a fake claude-rc agent over real HTTP: pairing, signing, folders, actions. */
+/** Drives [ClaudeHostClient] against a fake Benchyard Agent over real HTTP: pairing, signing, folders, actions. */
 class ClaudeHostClientIntegrationTest {
     private lateinit var agent: FakeClaudeHost
     private val secret = ClaudeSigner.newSecret()

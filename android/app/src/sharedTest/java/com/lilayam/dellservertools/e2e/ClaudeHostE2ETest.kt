@@ -240,7 +240,7 @@ class ClaudeHostE2ETest : E2ETest() {
         showInDeck("claude-agent-version")
         waitForText("Agent 1.0.0 · API v1")
 
-        // `claude-rc devices revoke` on the PC.
+        // `benchyard-agent devices revoke` on the PC.
         // An agent older than 1.1.0 has no stats: the card goes away instead of showing an error.
         agent.hasStats = false
         deckTab("system")

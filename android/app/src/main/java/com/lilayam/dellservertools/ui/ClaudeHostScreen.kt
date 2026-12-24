@@ -49,7 +49,7 @@ import com.lilayam.dellservertools.ui.theme.Button
 import com.lilayam.dellservertools.ui.theme.ScreenHeader
 
 /**
- * A Linux PC's Claude Control Deck, through its claude-rc agent: Now (what needs you first), Folders (My folders and
+ * A Linux PC's Claude Control Deck, through its Benchyard Agent: Now (what needs you first), Folders (My folders and
  * Hidden, and a folder opened) and System (health, use, tools and the agent), as a bottom bar.
  */
 @Composable

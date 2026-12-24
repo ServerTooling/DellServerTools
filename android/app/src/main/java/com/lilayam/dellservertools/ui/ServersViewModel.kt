@@ -66,7 +66,7 @@ sealed interface Screen {
     data class NodeSystem(val profileId: String, val node: String) : Screen
     data class BackupJobEdit(val profileId: String, val id: String?) : Screen
     data class Runners(val profileId: String) : Screen
-    /** A Linux PC's Claude Remote Control folders (the claude-rc agent). */
+    /** A Linux PC's Claude Remote Control folders (the Benchyard Agent). */
     data class ClaudeHost(val profileId: String) : Screen
 
     /** The assistant's memory on a Linux PC (agent feature `memory`). */
@@ -110,7 +110,7 @@ data class ConsoleVm(val node: String, val vmid: Int)
 /** Something that needs a password the app doesn't have yet. */
 data class PasswordRequest(val profileId: String, val profileName: String, val then: Screen)
 
-/** Pairing a Linux PC with a `claude-rc pair` code, from its edit form. */
+/** Pairing a Linux PC with a `benchyard-agent pair` code, from its edit form. */
 data class PairingState(val busy: Boolean = false, val error: String? = null)
 
 data class ServersUiState(
@@ -331,7 +331,7 @@ class ServersViewModel(application: Application) : AndroidViewModel(application)
     }
 
     private fun pairCommand(profile: ServerProfile) =
-        if (profile.type == ServerType.RUNNER_MANAGER) "gh-runner-manager pair" else "claude-rc pair"
+        if (profile.type == ServerType.RUNNER_MANAGER) "gh-runner-manager pair" else "benchyard-agent pair"
 
     private fun describePairing(e: Throwable, profile: ServerProfile): String =
         describePairingText(e, profile).also { AppLog.shown("pairing", it, e) }
@@ -364,7 +364,7 @@ class ServersViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    /** E.g. `Pixel-9-a1b2`: readable in `claude-rc devices list`, unique enough not to replace another phone. */
+    /** E.g. `Pixel-9-a1b2`: readable in `benchyard-agent devices list`, unique enough not to replace another phone. */
     private fun newDeviceName(): String {
         val model = android.os.Build.MODEL.orEmpty().replace(Regex("[^A-Za-z0-9._-]+"), "-").trim('-', '.', '_')
             .take(50).ifBlank { "phone" }

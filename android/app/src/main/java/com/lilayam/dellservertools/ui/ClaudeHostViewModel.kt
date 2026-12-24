@@ -62,7 +62,7 @@ data class ClaudeHostUiState(
     val message: String? = null,
 )
 
-/** A Linux PC's claude-rc agent: its folders and their Remote Control sessions, as the Control Deck page had them. */
+/** A Linux PC's Benchyard Agent: its folders and their Remote Control sessions, as the Control Deck page had them. */
 class ClaudeHostViewModel : ViewModel() {
     private val _state = MutableStateFlow(ClaudeHostUiState())
     val state: StateFlow<ClaudeHostUiState> = _state.asStateFlow()
@@ -332,7 +332,7 @@ class ClaudeHostViewModel : ViewModel() {
         return when {
             e is ClaudeApiException -> when (e.code) {
                 "unknown_device", "bad_signature", "unsigned" ->
-                    "This PC doesn't know this phone any more. Edit the PC and pair again (claude-rc pair)."
+                    "This PC doesn't know this phone any more. Edit the PC and pair again (benchyard-agent pair)."
                 "skew" -> "This phone's clock is more than a minute off the PC's. Set both to automatic time."
                 "forbidden" -> "The PC refused this phone's Tailscale account. Sign in to Tailscale as the PC's owner."
                 "not_trusted" -> "Claude hasn't been trusted in this folder yet. Start Remote Control once and answer its trust " +

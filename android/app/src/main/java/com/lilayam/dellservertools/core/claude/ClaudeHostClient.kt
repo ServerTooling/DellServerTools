@@ -128,7 +128,7 @@ data class ClaudeHostInfo(
 
 data class ClaudeFolders(val folders: List<ClaudeFolder>, val defaults: ClaudeDefaults, val user: String?)
 
-/** The result of an action: claude-rc's exit [code] (2 from start = waiting for an answer) and output. */
+/** The result of an action: the agent's exit [code] (2 from start = waiting for an answer) and output. */
 data class ClaudeActionResult(val code: Int, val output: String, val status: ClaudeFolder)
 
 data class ClaudeCreateResult(val output: String, val status: ClaudeFolder)
@@ -147,7 +147,7 @@ enum class ClaudeKey(val wire: String, val label: String) {
 }
 
 /**
- * The claude-rc agent's v1 API on a Linux PC (linux-agent/API.md), reached over Tailscale.
+ * The Benchyard Agent's v1 API on a Linux PC (linux-agent/API.md), reached over Tailscale.
  * Every call is signed with the secret this phone handed over when it paired.
  */
 class ClaudeHostClient(
@@ -469,7 +469,7 @@ class ClaudeHostClient(
         private fun enc(s: String): String = URLEncoder.encode(s, "UTF-8").replace("+", "%20")
 
         /**
-         * Pairs this phone with the agent using the one-time code `claude-rc pair` printed. [secretHex] is
+         * Pairs this phone with the agent using the one-time code `benchyard-agent pair` printed. [secretHex] is
          * the new secret (from [ClaudeSigner.newSecret]); store it only once this returns.
          */
         fun pair(host: String, port: Int, deviceName: String, secretHex: String, code: String,
