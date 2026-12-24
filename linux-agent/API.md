@@ -1,6 +1,6 @@
-# claude-rc agent API, version 1
+# Benchyard Agent API, version 1
 
-The contract between the agent (`rc-web/server.py`) and the DellServerTools app
+The contract between the agent (`rc-web/server.py`) and the Benchyard app
 (`android/.../core/claude/ClaudeHostClient.kt`). Change both sides together, with tests on both.
 
 ## Transport and who may call
@@ -23,7 +23,7 @@ All bodies are JSON (`Content-Type: application/json`), UTF-8. Every error is
 
 ## Pairing
 
-On the PC, `claude-rc pair` prints a 6-digit code. It works once, for 5 minutes, and is burnt after
+On the PC, `benchyard-agent pair` prints a 6-digit code. It works once, for 5 minutes, and is burnt after
 5 wrong tries; running `pair` again replaces it. The app makes a random 32-byte secret, keeps it in
 its Keystore-encrypted storage, and sends:
 
@@ -50,7 +50,7 @@ Response **200**: `{"device": "Pixel 9-a1b2", ...}` plus every field of `GET /ap
 | 429 | `rate_limited` | more than 5 pairing requests in the last minute |
 
 The agent stores devices in `~/.config/claude-control/devices.json` (mode 600) and never logs
-secrets, codes or signatures. `claude-rc devices list` shows them; `claude-rc devices revoke NAME`
+secrets, codes or signatures. `benchyard-agent devices list` shows them; `benchyard-agent devices revoke NAME`
 removes one (its next request gets `unknown_device`).
 
 ## Signing
@@ -175,7 +175,7 @@ until one does.
 environment; the value is never sent. The agent starts every `claude` (Remote Control sessions and in-app chats)
 without any `ANTHROPIC_*`, `CLAUDE_CODE_*` or `CLAUDECODE` variable, because the CLI silently prefers an inherited key
 over the user's Claude login. So the key is not used, but a client may warn that it is there. Missing from older
-agents (treat as `false`). `claude-rc check` says the same on stderr (`apiKeyPresent: true`).
+agents (treat as `false`). `benchyard-agent check` says the same on stderr (`apiKeyPresent: true`).
 
 `agentVersion` is `dev` when run from a checkout without a valid `VERSION`. `user` is the
 `Tailscale-User-Name` header (may be `null`). A client should refuse an `apiVersion` it doesn't know.
@@ -207,7 +207,7 @@ Agent 1.1.0+; an older agent answers 404, so a client should hide its host-healt
 - `host.cpuPercent`: all cores busy = 100. `null` when it can't be read (likewise `uptimeSeconds`, `bootTime`).
 - `host.memAvailableBytes`: what new programs can still get (free plus reclaimable cache), not just "free".
 - `host.disk*`: the filesystem holding the project folders.
-- `sessions`: folders whose Remote Control is running in its systemd scope (one per `claude-rc start`), by
+- `sessions`: folders whose Remote Control is running in its systemd scope (one per `benchyard-agent start`), by
   folder `name`. `cpuPercent` is its share of the whole host, so it adds up with `host.cpuPercent`.
   `memoryBytes` is what the session holds (anonymous + kernel memory); `cacheBytes` is file cache it touched,
   which the kernel gives back under pressure. `ageSeconds`: since that session (re)started.
@@ -255,14 +255,14 @@ An older agent answers 404, so a client should hide the gauges then.
 
 | `action` | Extra field | Does |
 | --- | --- | --- |
-| `start` | | `claude-rc start` (idempotent; continues the last session when it can) |
-| `stop` | | `claude-rc stop` |
+| `start` | | `benchyard-agent start` (idempotent; continues the last session when it can) |
+| `stop` | | `benchyard-agent stop` |
 | `restart` | | stop, then start |
 | `log` | | last 40 lines of its output, in `output` |
 | `autostart` | `"on": true\|false` | start this folder at boot, or not |
 | `key` | `"key": "y"\|"n"\|"1"\|"2"\|"enter"` | types that answer (plus Enter) into its terminal |
 
-Response **200**: `{"code": <claude-rc exit code>, "output": "<its output>", "status": <folder status>}`.
+Response **200**: `{"code": <exit code of the agent command>, "output": "<its output>", "status": <folder status>}`.
 `code` 2 from `start` means it's waiting for an answer; that is not an error.
 
 | Status | `code` | When |
@@ -358,9 +358,9 @@ reached.
 
 ### `POST /api/v1/update`
 
-Body `{}`. Downloads `claude-control-<version>.tar.gz` and `SHA256SUMS` from that release, checks
+Body `{}`. Downloads `benchyard-agent-<version>.tar.gz` (or, from a release with only the old name, `claude-control-<version>.tar.gz`) and `SHA256SUMS` from that release, checks
 the hash, unpacks into `~/.local/share/claude-control/<version>/`, points `current` at it (the
-version before stays as `previous`, for `claude-rc rollback`), and restarts the agent about two
+version before stays as `previous`, for `benchyard-agent rollback`), and restarts the agent about two
 seconds after answering. Remote Control sessions keep running.
 
 ```json
@@ -376,7 +376,7 @@ verify (nothing changes); **409** `busy` while another update runs.
 In-app chats (this app chats with Claude Code directly) run next to Remote Control (1.4.0+, feature `sessions`):
 a folder can have Remote Control running (the Claude apps drive it) and several in-app chats, each its own Claude
 conversation, so two Claudes never write one conversation (they share the folder's files, like two terminals).
-Remote Control (re)started by claude-rc starts a new conversation when the folder's newest one belongs to an in-app
+Remote Control (re)started by the agent starts a new conversation when the folder's newest one belongs to an in-app
 chat. Before 1.4.0 a folder ran one or the other (`POST mode`). In-app, the agent runs a headless Claude Code
 (`claude -p`, stream-json) per chat in its own process (`rc-web/chat_runner.py`, in a systemd user scope), so a
 chat keeps going while the agent restarts or updates, and its history lives on the PC
@@ -399,12 +399,12 @@ update when Claude finishes the current task.") until then: show that message; n
 {"folder": "myproject", "mode": "app"}
 ```
 
-- `app`: stops Remote Control (`claude-rc start` then refuses this folder with exit code 4) and marks the folder
+- `app`: stops Remote Control (`benchyard-agent start` then refuses this folder with exit code 4) and marks the folder
   in-app. Needs `trusted`, otherwise **409** `not_trusted`.
 - `rc`: stops the folder's chats, unmarks it, and starts Remote Control, which continues the newest conversation
   (the in-app one), so switching keeps the conversation.
 
-Response **200**: `{"code": <claude-rc exit code>, "output": "…", "status": <folder status>}`. **400**
+Response **200**: `{"code": <exit code of the agent command>, "output": "…", "status": <folder status>}`. **400**
 `unknown_folder` / `bad_request`.
 
 ### `GET /api/v1/chats?folder=myproject`

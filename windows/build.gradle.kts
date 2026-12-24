@@ -133,11 +133,11 @@ compose.desktop {
             targetFormats(TargetFormat.Msi, TargetFormat.Exe, TargetFormat.Deb)
             packageName = "DellServerTools"
             packageVersion = this@Build_gradle.packageVersion
-            description = "Manage a Dell iDRAC6 and its Proxmox VE host from Windows and Linux"
+            description = "Benchyard: manage a Dell iDRAC6 and its Proxmox VE host from Windows and Linux"
             vendor = "lilayam"
             modules("java.naming", "java.sql", "jdk.unsupported", "java.management")
             windows {
-                menuGroup = "Dell Server Tools"
+                menuGroup = "Benchyard"
                 // A fixed UUID keeps upgrades in place instead of installing side by side.
                 upgradeUuid = "6f1c7a52-5b0e-4d6a-9a31-0d5f1f7c2b84"
                 perUserInstall = true
@@ -148,11 +148,11 @@ compose.desktop {
 }
 
 // The Linux release (.github/workflows/linux-release.yml): the app image (its own Java runtime) plus install.sh in one
-// tarball, DellServerTools-linux-<version>.tar.gz, with a single top folder. install.sh installs it per user, no root;
+// tarball, Benchyard-linux-<version>.tar.gz, with a single top folder. install.sh installs it per user, no root;
 // the app updates itself from later ones (desktop/update/LinuxUpdate.kt).
 val linuxTarball by tasks.registering(Tar::class) {
     dependsOn("createDistributable")
-    val top = "DellServerTools-linux-$appVersion"
+    val top = "Benchyard-linux-$appVersion"
     archiveFileName.set("$top.tar.gz")
     destinationDirectory.set(layout.buildDirectory.dir("linux"))
     compression = Compression.GZIP

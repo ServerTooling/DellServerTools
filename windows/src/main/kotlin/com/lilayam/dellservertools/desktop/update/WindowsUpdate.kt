@@ -15,7 +15,8 @@ data class WindowsRelease(val version: List<Int>, val tag: String, val msiUrl: S
 /**
  * Self-update from this app's own GitHub releases (tag prefix `windows-v`). It lists releases and keeps only
  * those: `releases/latest` belongs to the Android app and is never read here. Each release carries
- * `DellServerTools-<version>.msi` and `DellServerTools-<version>.msi.sha256`; the download is checked against
+ * `Benchyard-<version>.msi` and `Benchyard-<version>.msi.sha256` (also published as `DellServerTools-<version>.msi`
+ * and its `.sha256` for apps from before the rename, which only look for those names); the download is checked against
  * the checksum before msiexec sees it (the checksum guards against a corrupted or truncated download over the
  * HTTPS the release is served from; Authenticode signing of the MSI is a follow-up needing a certificate).
  *
@@ -25,7 +26,11 @@ object WindowsUpdate {
     const val TAG_PREFIX = "windows-v"
     const val RELEASES_URL = "https://api.github.com/repos/ServerTooling/DellServerTools/releases?per_page=50"
 
-    private val msiName = Regex("""^DellServerTools-(\d+(?:\.\d+){1,3})\.msi$""")
+    /** Package names in order of preference: the product name, then the one releases had before the rename. */
+    private val msiNames = listOf(
+        Regex("""^Benchyard-(\d+(?:\.\d+){1,3})\.msi$"""),
+        Regex("""^DellServerTools-(\d+(?:\.\d+){1,3})\.msi$"""),
+    )
 
     fun parseVersion(text: String): List<Int>? = text.split('.').map { it.toIntOrNull() ?: return null }.takeIf { it.isNotEmpty() }
 
@@ -40,14 +45,16 @@ object WindowsUpdate {
     }
 
     /**
-     * The newest non-draft, non-prerelease release tagged [prefix] that has a package matching [asset] and a checksum
-     * ending in [sumSuffix], or null. The defaults are the Windows stream; [LinuxUpdate] passes its own.
+     * The newest non-draft, non-prerelease release tagged [prefix] that has a package matching one of [packages] and
+     * that package's own checksum asset (`<package name>.sha256`), or null. [packages] are in order of preference: a
+     * release published under two names (the rename) is read through the first whose package and checksum are both
+     * there, so a checksum is never paired with a package of the other name. The defaults are the Windows stream;
+     * [LinuxUpdate] passes its own.
      */
     fun parseNewest(
         json: String,
         prefix: String = TAG_PREFIX,
-        asset: Regex = msiName,
-        sumSuffix: String = ".msi.sha256",
+        packages: List<Regex> = msiNames,
     ): WindowsRelease? {
         val releases = JSONArray(json)
         var best: WindowsRelease? = null
@@ -57,17 +64,13 @@ object WindowsUpdate {
             if (!tag.startsWith(prefix) || r.optBoolean("draft") || r.optBoolean("prerelease")) continue
             val version = parseVersion(tag.removePrefix(prefix)) ?: continue
             val assets = r.optJSONArray("assets") ?: continue
-            var msi: String? = null
-            var sum: String? = null
-            for (j in 0 until assets.length()) {
-                val a = assets.getJSONObject(j)
-                val name = a.optString("name")
-                if (asset.matches(name)) msi = a.optString("browser_download_url")
-                if (name.endsWith(sumSuffix)) sum = a.optString("browser_download_url")
-            }
-            if (msi == null || sum == null) continue
+            val urls = (0 until assets.length()).map { assets.getJSONObject(it) }
+                .associate { it.optString("name") to it.optString("browser_download_url") }
+            val pkg = packages.firstNotNullOfOrNull { re ->
+                urls.keys.firstOrNull { re.matches(it) && "$it.sha256" in urls }
+            } ?: continue
             if (best == null || isNewer(version, best.version)) {
-                best = WindowsRelease(version, tag, msi, sum, r.optString("html_url"))
+                best = WindowsRelease(version, tag, urls.getValue(pkg), urls.getValue("$pkg.sha256"), r.optString("html_url"))
             }
         }
         return best
@@ -165,7 +168,7 @@ object WindowsUpdate {
         appExe: String? = System.getProperty("jpackage.app-path"),
         start: (List<String>) -> Unit = { ProcessBuilder(it).start() },
     ) {
-        val version = msi.name.removePrefix("DellServerTools-").removeSuffix(".msi")
+        val version = msi.name.removePrefix("Benchyard-").removePrefix("DellServerTools-").removeSuffix(".msi")
         start(installCommand(installScript(msi, version, pid, appExe)))
     }
 
@@ -182,6 +185,6 @@ object WindowsUpdate {
     private fun open(url: String): HttpURLConnection = (URL(url).openConnection() as HttpURLConnection).apply {
         connectTimeout = 15_000
         readTimeout = 30_000
-        setRequestProperty("User-Agent", "DellServerTools")
+        setRequestProperty("User-Agent", "Benchyard")
     }
 }

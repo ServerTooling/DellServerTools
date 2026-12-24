@@ -100,7 +100,7 @@ fun HomeScreen(profiles: List<ServerProfile>, vm: ServersViewModel, update: Upda
     var showHidden by rememberSaveable { mutableStateOf(false) }
 
     Column(Modifier.fillMaxSize()) {
-        ScreenHeader(title = "Dell Server Tools", eyebrow = "Homelab") {
+        ScreenHeader(title = "Benchyard", eyebrow = "Homelab") {
             IconButton(onClick = { vm.navigate(Screen.Reminders) }, modifier = Modifier.testTag("open-reminders")) {
                 Icon(Icons.Filled.Notifications, "Reminders")
             }
@@ -517,7 +517,7 @@ fun EditServerScreen(screen: Screen.Edit, vm: ServersViewModel) {
 }
 
 /**
- * A Linux PC running the claude-rc agent, or a GitHub runner manager: name, Tailscale host and port, and the
+ * A Linux PC running the Benchyard Agent, or a GitHub runner manager: name, Tailscale host and port, and the
  * one-time pairing code. No username or password: both trust the PC owner's Tailscale identity plus the secret
  * made when pairing.
  */
@@ -529,7 +529,7 @@ private fun EditLinuxPcScreen(screen: Screen.Edit, vm: ServersViewModel) {
     val pairing = state.pairing
     val paired = !screen.isNew && vm.claudeDeviceSecret(original) != null && original.deviceName.isNotBlank()
     val manager = original.type == ServerType.RUNNER_MANAGER
-    val pairCommand = if (manager) "gh-runner-manager pair" else "claude-rc pair"
+    val pairCommand = if (manager) "gh-runner-manager pair" else "benchyard-agent pair"
     val kind = if (manager) "GitHub runner manager" else "Linux PC (Claude)"
     var name by rememberSaveable { mutableStateOf(original.name) }
     var host by rememberSaveable { mutableStateOf(original.host) }
@@ -556,8 +556,8 @@ private fun EditLinuxPcScreen(screen: Screen.Edit, vm: ServersViewModel) {
                         "(pve-runners/ in this app's repository), then run `gh-runner-manager pair` there and " +
                         "enter the code it prints."
                 } else {
-                    "Manages Claude Code Remote Control on a Linux PC running the claude-rc agent " +
-                        "(linux-agent/ in this app's repository), over Tailscale. On the PC, run `claude-rc pair` " +
+                    "Manages Claude Code Remote Control on a Linux PC running the Benchyard Agent " +
+                        "(linux-agent/ in this app's repository), over Tailscale. On the PC, run `benchyard-agent pair` " +
                         "and enter the code it prints."
                 },
                 style = MaterialTheme.typography.bodySmall,
@@ -639,7 +639,7 @@ private fun EditLinuxPcScreen(screen: Screen.Edit, vm: ServersViewModel) {
                 if (manager) {
                     "run `gh-runner-manager devices revoke ${original.deviceName.ifBlank { "NAME" }}` there."
                 } else {
-                    "run `claude-rc devices revoke ${original.deviceName.ifBlank { "NAME" }}` there."
+                    "run `benchyard-agent devices revoke ${original.deviceName.ifBlank { "NAME" }}` there."
                 },
             confirmLabel = "Delete",
             onConfirm = { vm.delete(original) },
@@ -675,7 +675,7 @@ fun AppHelpDialog(version: String, checking: Boolean, onCheckForUpdate: () -> Un
                 Text("Linux PC (Claude)", fontWeight = FontWeight.SemiBold)
                 Text(
                     "Start, stop and answer Claude Code Remote Control sessions for each project folder on a Linux " +
-                        "PC running the claude-rc agent, over Tailscale. Pair once with the code from `claude-rc pair`; " +
+                        "PC running the Benchyard Agent, over Tailscale. Pair once with the code from `benchyard-agent pair`; " +
                         "permission mode, model and effort stay in the Claude app.",
                 )
                 Text("GitHub runner manager", fontWeight = FontWeight.SemiBold)

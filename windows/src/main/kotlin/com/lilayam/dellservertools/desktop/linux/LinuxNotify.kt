@@ -25,7 +25,7 @@ class LinuxNotify(
     companion object {
         const val OPEN = "open"
 
-        fun command(title: String, text: String, urgency: Urgency) = listOf("notify-send", "--app-name=Dell Server Tools",
+        fun command(title: String, text: String, urgency: Urgency) = listOf("notify-send", "--app-name=Benchyard",
             "--urgency=${urgency.value}", "--action=$OPEN=Open", "--wait", "--", title, text)
 
         /** The action notify-send printed, or null when the notification closed without one (or timed out). */

@@ -57,11 +57,16 @@ class ReminderWakeTest {
         w.set(null)
         val s = scripts[0]
         assertTrue(s.contains("ParseExact('2026-12-07T06:00:00', 'yyyy-MM-ddTHH:mm:ss', [Globalization.CultureInfo]::InvariantCulture)"), s)
-        assertTrue(s.contains("-Argument '--reminder-wake'") && s.contains("-StartWhenAvailable") && s.contains("Register-ScheduledTask -TaskName 'Dell Server Tools reminder'"), s)
+        assertTrue(s.contains("-Argument '--reminder-wake'") && s.contains("-StartWhenAvailable") && s.contains("Register-ScheduledTask -TaskName 'Benchyard reminder'"), s)
         assertTrue(!s.contains("-RunLevel Highest") && !s.contains("-User"), "never needs admin rights")
         // Removing a task that isn't there (no reminders yet) is not a failure.
-        assertTrue(scripts[1].contains("Get-ScheduledTask -TaskName 'Dell Server Tools reminder' -ErrorAction SilentlyContinue | " +
-            "Unregister-ScheduledTask -Confirm:\$false"), scripts[1])
+        for (name in listOf("Benchyard reminder", "Dell Server Tools reminder")) {
+            assertTrue(scripts[1].contains("Get-ScheduledTask -TaskName '$name' -ErrorAction SilentlyContinue | " +
+                "Unregister-ScheduledTask -Confirm:\$false"), scripts[1])
+        }
+        // Scheduling also removes the task of the app's earlier name, and does so before registering the new one.
+        val old = s.indexOf("Get-ScheduledTask -TaskName 'Dell Server Tools reminder'")
+        assertTrue(old in 0 until s.indexOf("Register-ScheduledTask"), s)
         // Both report their own outcome: exit 0 when done, else 1 with the reason on stderr.
         scripts.forEach { assertTrue(it.startsWith("\$ErrorActionPreference = 'Stop'; try { ") &&
             it.endsWith("; exit 0 } catch { [Console]::Error.WriteLine(\$_.Exception.Message); exit 1 }"), it) }
@@ -76,15 +81,15 @@ class ReminderWakeTest {
     @Test
     fun `Linux sets one persistent systemd user timer and replaces it`() {
         val runs = CopyOnWriteArrayList<List<String>>()
-        val w = SystemdWake("/home/u/.local/share/dellservertools/current/bin/DellServerTools", { utc }, run = { runs += it; 0 })
+        val w = SystemdWake("/home/u/.local/share/benchyard/current/bin/DellServerTools", { utc }, run = { runs += it; 0 })
         w.set(now + hour)
         // Only timers: the service may be the app a reminder woke, and stopping it would kill that app.
-        assertEquals(listOf("systemctl", "--user", "stop", "dellservertools-reminder-*.timer"), runs[0])
+        assertEquals(listOf("systemctl", "--user", "stop", "benchyard-reminder-*.timer"), runs[0])
         val schedule = runs[1]
-        assertTrue("--unit=dellservertools-reminder-${(now + hour) / 1000}" in schedule)
+        assertTrue("--unit=benchyard-reminder-${(now + hour) / 1000}" in schedule)
         assertTrue("--on-calendar=2026-12-07 13:00:00" in schedule)
         assertTrue("--timer-property=Persistent=true" in schedule)
-        assertEquals(listOf("/home/u/.local/share/dellservertools/current/bin/DellServerTools", TaskSchedulerWake.WAKE_ARG), schedule.takeLast(2))
+        assertEquals(listOf("/home/u/.local/share/benchyard/current/bin/DellServerTools", TaskSchedulerWake.WAKE_ARG), schedule.takeLast(2))
         runs.clear()
         w.set(null)
         assertEquals(1, runs.size, "no reminder left: the timer is only stopped")

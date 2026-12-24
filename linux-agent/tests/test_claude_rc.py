@@ -62,6 +62,42 @@ class ShellTest(unittest.TestCase):
         code, out = self.rc("devices", "revoke", "Nope")
         self.assertNotEqual(0, code)
 
+    def test_both_command_names_work_through_their_links(self):
+        # install.sh links ~/.local/bin/benchyard-agent and ~/.local/bin/claude-rc to the same script.
+        for name in ("benchyard-agent", "claude-rc"):
+            link = self.home / "bin" / name
+            link.symlink_to(AGENT / "claude-rc.sh")
+            r = subprocess.run([str(link), "version"], capture_output=True, text=True, env=self.env, timeout=30)
+            self.assertEqual((0, (AGENT / "VERSION").read_text()), (r.returncode, r.stdout), name)
+            r = subprocess.run([str(link), "autostart", "on", str(self.home / "nope")], capture_output=True,
+                               text=True, env=self.env, timeout=30)
+            self.assertIn("No such folder", r.stdout + r.stderr)
+            self.assertIn("benchyard-agent:", r.stdout + r.stderr, "messages use the new name under both")
+
+    def test_activate_links_both_commands_and_names_the_units_after_the_product(self):
+        # A stub systemctl stands in for the user manager; the unit names must not change (self-update relies on them).
+        bin_dir = self.home / "bin"
+        (bin_dir / "systemctl").write_text("#!/bin/sh\nexit 0\n")
+        (bin_dir / "systemctl").chmod(0o755)
+        (bin_dir / "sleep").write_text("#!/bin/sh\nexit 0\n")
+        (bin_dir / "sleep").chmod(0o755)
+        base = self.home / "data" / "claude-control"
+        (base / "1.0.0").mkdir(parents=True)
+        (base / "1.0.0" / "VERSION").write_text("1.0.0\n")
+        (base / "current").symlink_to("1.0.0")
+        env = {**self.env, "CLAUDE_CONTROL_HOME": str(base)}
+        r = subprocess.run(["bash", str(AGENT / "install.sh"), "--activate"], capture_output=True, text=True,
+                           env=env, timeout=60)
+        self.assertEqual(0, r.returncode, r.stdout + r.stderr)
+        target = str(base / "current" / "claude-rc.sh")
+        for name in ("benchyard-agent", "claude-rc"):
+            self.assertEqual(target, os.readlink(self.home / ".local" / "bin" / name))
+        units = self.home / ".config" / "systemd" / "user"
+        web = (units / "claude-rc-web.service").read_text()
+        self.assertIn("Description=Benchyard Agent:", web)
+        self.assertIn("Description=Benchyard Agent:", (units / "claude-rc-autostart.service").read_text())
+        self.assertNotIn("DellServerTools", web)
+
     def test_start_refuses_a_folder_in_in_app_mode(self):
         cfg = self.home / ".config" / "claude-rc"
         cfg.mkdir(parents=True)

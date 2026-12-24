@@ -60,7 +60,7 @@ runs:
 
     - uses: actions/upload-artifact@v4
       with:
-        name: DellServerTools-debug-apk
+        name: Benchyard-debug-apk
         path: android/app/build/outputs/apk/debug/app-debug.apk
         retention-days: 14
 

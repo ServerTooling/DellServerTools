@@ -8,13 +8,17 @@ import java.nio.file.StandardCopyOption
 import java.util.Base64
 import org.json.JSONObject
 
-/** Where the app keeps its files: `%APPDATA%\DellServerTools` on Windows, `~/.config/DellServerTools` elsewhere. */
+/**
+ * Where the app keeps its files: `%APPDATA%\DellServerTools` on Windows (the folder keeps its name from before the
+ * rename, so saved servers stay), `~/.config/Benchyard` on Linux (never released under another name).
+ */
 object AppDirs {
     fun default(env: Map<String, String> = System.getenv(), home: String = System.getProperty("user.home")): File {
-        val base = env["APPDATA"]?.takeIf { it.isNotBlank() }
+        val appData = env["APPDATA"]?.takeIf { it.isNotBlank() }
+        val base = appData
             ?: env["XDG_CONFIG_HOME"]?.takeIf { it.isNotBlank() }
             ?: File(home, ".config").path
-        return File(base, "DellServerTools").also { it.mkdirs() }
+        return File(base, if (appData != null) "DellServerTools" else "Benchyard").also { it.mkdirs() }
     }
 }
 

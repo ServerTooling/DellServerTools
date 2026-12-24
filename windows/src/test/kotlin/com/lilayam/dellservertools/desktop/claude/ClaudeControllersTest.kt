@@ -102,7 +102,7 @@ class ClaudeControllersTest {
     fun `saving without a code needs an existing pairing`() {
         val c = ClaudePairingController(scope, services)
         c.save(newPc(), "") { error("must not finish") }
-        assertEquals("Enter the code from `claude-rc pair` on the PC.", c.state.value.error)
+        assertEquals("Enter the code from `benchyard-agent pair` on the PC.", c.state.value.error)
         val p = paired()
         var done = false
         c.save(p.copy(name = "renamed"), "") { done = true }

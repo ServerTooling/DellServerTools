@@ -7,7 +7,7 @@ import org.json.JSONObject
 enum class ServerType(val label: String) {
     IDRAC6("iDRAC6"),
     PROXMOX("Proxmox VE"),
-    /** A Linux PC running the claude-rc agent (linux-agent/), reached over Tailscale; no Proxmox involved. */
+    /** A Linux PC running the Benchyard Agent (linux-agent/), reached over Tailscale; no Proxmox involved. */
     LINUX_CLAUDE("Linux · Claude"),
     /**
      * pve-runners' GitHub runner manager on a Linux PC (`gh-runner-manager`), reached over Tailscale and paired like

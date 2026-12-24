@@ -9,7 +9,7 @@ import java.util.concurrent.TimeUnit
 
 /**
  * Self-update of the per-user Linux install ([LinuxInstall]) from this app's `linux-v*` releases, each carrying
- * `DellServerTools-linux-<version>.tar.gz` and its `.sha256`. Listing, download and checksum are [WindowsUpdate]'s; the
+ * `Benchyard-linux-<version>.tar.gz` and its `.sha256`. Listing, download and checksum are [WindowsUpdate]'s; the
  * install needs no root and no helper: the verified tarball is unpacked next to the running version, `current` is
  * switched to it in one rename, and the app restarts from it once this process has exited. The version that was
  * running stays on disk (one step back by pointing `current` at it); older ones are removed.
@@ -17,14 +17,14 @@ import java.util.concurrent.TimeUnit
 object LinuxUpdate {
     const val TAG_PREFIX = "linux-v"
 
-    private val tarball = Regex("""^DellServerTools-linux-(\d+(?:\.\d+){1,3})\.tar\.gz$""")
+    private val tarball = Regex("""^Benchyard-linux-(\d+(?:\.\d+){1,3})\.tar\.gz$""")
 
-    fun parseNewest(json: String): WindowsRelease? = WindowsUpdate.parseNewest(json, TAG_PREFIX, tarball, ".tar.gz.sha256")
+    fun parseNewest(json: String): WindowsRelease? = WindowsUpdate.parseNewest(json, TAG_PREFIX, listOf(tarball))
 
     fun checkForUpdate(installed: String, url: String = WindowsUpdate.RELEASES_URL): WindowsRelease? =
         WindowsUpdate.checkForUpdate(installed, url) { parseNewest(it) }
 
-    fun fileName(release: WindowsRelease) = "DellServerTools-linux-${release.displayName}.tar.gz"
+    fun fileName(release: WindowsRelease) = "Benchyard-linux-${release.displayName}.tar.gz"
 
     /**
      * Installs the downloaded, verified [file]: unpacks it into `<root>/app/<version>`, points `current` at it, writes

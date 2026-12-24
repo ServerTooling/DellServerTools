@@ -1,7 +1,7 @@
 # CLAUDE.md — linux-agent
 
-The claude-rc agent: keeps `claude remote-control` running per folder in `~/repos` on a Linux PC, and
-serves the JSON API (`API.md`) the DellServerTools app uses to manage it. Bash + Python standard library
+The Benchyard Agent (command `benchyard-agent`; `claude-rc` stays as an alias): keeps `claude remote-control` running per folder in `~/repos` on a Linux PC, and
+serves the JSON API (`API.md`) the Benchyard app uses to manage it. Bash + Python standard library
 only; no pip packages, no new dependencies. Unrelated to the Gradle build.
 
 ## Layout
@@ -46,7 +46,7 @@ bash -n claude-rc.sh install.sh build-release.sh
   `dontAsk` (anything that skips permission checks), a model or an effort through the API. The only permission modes
   are an in-app chat's four (`chat.PERMISSION_MODES`: `default`, `acceptEdits`, `plan`, `auto`, the Claude app's
   mode sheet); Remote Control sessions keep what the Claude app sets.
-- Never log or print secrets, signatures or pairing codes (except `claude-rc pair` printing its code).
+- Never log or print secrets, signatures or pairing codes (except `benchyard-agent pair` printing its code).
 - `API.md` is the contract with the app (`android/.../core/claude/`). Change both sides and their tests together;
   bump `API_VERSION` only for breaking changes.
 - Updates read the releases *list* and pick the newest `linux-agent-v*` tag; never `releases/latest` (that is the

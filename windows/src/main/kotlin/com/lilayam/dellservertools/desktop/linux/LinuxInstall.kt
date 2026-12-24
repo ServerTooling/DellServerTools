@@ -6,16 +6,16 @@ import java.nio.file.Files
 import java.nio.file.attribute.PosixFilePermissions
 
 /**
- * The per-user Linux install (no root): every version unpacked under `~/.local/share/dellservertools/app/<version>`,
+ * The per-user Linux install (no root): every version unpacked under `~/.local/share/benchyard/app/<version>`,
  * `current` a symlink to the one in use (an update switches it, see [com.lilayam.dellservertools.desktop.update.LinuxUpdate]),
  * and the desktop's entries pointing at `current/bin/DellServerTools`, so they never change with a version. The
  * release's `install.sh` makes the first copy; the app keeps the entries in place from then on ([ensureIntegration]).
  */
 object LinuxInstall {
     const val LAUNCHER = "bin/DellServerTools"
-    const val DESKTOP_FILE = "dellservertools.desktop"
-    const val NAUTILUS_SCRIPT = "Claude memory (Dell Server Tools)"
-    const val THUNAR_SENDTO = "dellservertools-memory.desktop"
+    const val DESKTOP_FILE = "benchyard.desktop"
+    const val NAUTILUS_SCRIPT = "Claude memory (Benchyard)"
+    const val THUNAR_SENDTO = "benchyard-memory.desktop"
 
     val isLinux: Boolean get() = System.getProperty("os.name").orEmpty().startsWith("Linux", ignoreCase = true)
 
@@ -23,7 +23,7 @@ object LinuxInstall {
     fun dataHome(env: Map<String, String> = System.getenv(), home: String = System.getProperty("user.home")): File =
         File(env["XDG_DATA_HOME"]?.takeIf { it.isNotBlank() } ?: File(home, ".local/share").path)
 
-    fun root(dataHome: File = dataHome()): File = File(dataHome, "dellservertools")
+    fun root(dataHome: File = dataHome()): File = File(dataHome, "benchyard")
 
     fun launcher(root: File = root()): File = File(root, "current/$LAUNCHER")
 
@@ -53,7 +53,7 @@ object LinuxInstall {
     fun desktopEntry(launcher: String, icon: String?): String = buildString {
         append("[Desktop Entry]\n")
         append("Type=Application\n")
-        append("Name=Dell Server Tools\n")
+        append("Name=Benchyard\n")
         append("Comment=Manage a Dell iDRAC6, Proxmox VE and Claude on your Linux PCs\n")
         append("Exec=${execArg(launcher)}\n")
         icon?.let { append("Icon=$it\n") }
@@ -66,14 +66,14 @@ object LinuxInstall {
         append("[Desktop Entry]\n")
         append("Type=Application\n")
         append("Version=1.0\n")
-        append("Name=Claude memory (Dell Server Tools)\n")
+        append("Name=Claude memory (Benchyard)\n")
         append("Exec=${execArg(launcher)} --remember %F\n")
         icon?.let { append("Icon=$it\n") }
     }
 
     /** Nautilus' (GNOME Files) Scripts entry for the same; Nautilus passes the selected files as arguments. */
     fun nautilusScript(launcher: String): String =
-        "#!/bin/sh\n# Saves the text of the selected files as a Claude memory (Dell Server Tools).\n" +
+        "#!/bin/sh\n# Saves the text of the selected files as a Claude memory (Benchyard).\n" +
             "exec '${launcher.replace("'", "'\\''")}' --remember \"$@\"\n"
 
     /**

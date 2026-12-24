@@ -6,7 +6,7 @@ import javax.crypto.Mac
 import javax.crypto.spec.SecretKeySpec
 
 /**
- * Signs requests to the claude-rc agent as linux-agent/API.md ("Signing") specifies:
+ * Signs requests to the Benchyard Agent as linux-agent/API.md ("Signing") specifies:
  * HMAC-SHA256 with the paired secret over METHOD, PATH, TIMESTAMP, NONCE and the body's SHA-256.
  */
 object ClaudeSigner {

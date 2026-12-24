@@ -92,7 +92,7 @@ VOICE_LINE = ("[Voice mode: the user is driving and hears your reply through tex
               "(no flattery, no filler): no code, lists, file paths, URLs or markdown inside it. Put any details after </spoken>; they are shown on screen later, not read out. "
               "Ask before anything long or risky.]")
 TYPED_LINE = "[Typed mode: the user is reading on a phone screen. Answer normally; don't use <spoken> tags.]"
-SYSTEM_PROMPT = ("You are being used from the DellServerTools phone app. When you create or change a file the user "
+SYSTEM_PROMPT = ("You are being used from the Benchyard phone app. When you create or change a file the user "
                  "should open on the phone (a report, image, log, archive), call the share_file tool with its path. "
                  "Each user message starts with a [Voice mode …] or [Typed mode …] line: follow the latest one. "
                  # The user talks to this chat from a phone, often driving: a turn that codes for minutes leaves them

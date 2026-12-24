@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# claude-rc: keep Claude Code Remote Control running for a folder, in the background,
+# Benchyard Agent (benchyard-agent, also installed as claude-rc): keep Claude Code Remote Control running for a folder, in the background,
 # so you can use it from the Claude mobile app or claude.ai/code.
 #
 # It cds into the folder and runs `claude remote-control` inside a detached GNU screen
@@ -13,29 +13,31 @@
 #     so no new session appears in the app.
 #   - Never starts a second one for the same folder, even one started by hand.
 #
+# `claude-rc` is the same command under its earlier name and keeps working.
+#
 # Usage:
-#   claude-rc start  [DIR] [-- extra args for `claude remote-control`]
-#   claude-rc check  [DIR]     health only, changes nothing (exit 0 ok, 2 waiting, 3 down)
+#   benchyard-agent start  [DIR] [-- extra args for `claude remote-control`]
+#   benchyard-agent check  [DIR]     health only, changes nothing (exit 0 ok, 2 waiting, 3 down)
 #                              (start exits 4 for a folder the app put in in-app mode)
 #                              (check also says `apiKeyPresent: true` on stderr when an API key is set)
-#   claude-rc stop   [DIR]
-#   claude-rc attach [DIR]     see it live / answer a prompt (detach: Ctrl-A then D)
-#   claude-rc log    [DIR]     last lines of its output
-#   claude-rc status           list running claude-rc sessions
-#   claude-rc mode   [DIR]     permission mode it was last started with
-#   claude-rc autostart on|off|status [DIR]   start this folder at boot (or not)
-#   claude-rc autostart list   folders marked to start at boot
-#   claude-rc boot             start every autostart folder (run at boot by the
+#   benchyard-agent stop   [DIR]
+#   benchyard-agent attach [DIR]     see it live / answer a prompt (detach: Ctrl-A then D)
+#   benchyard-agent log    [DIR]     last lines of its output
+#   benchyard-agent status           list running sessions
+#   benchyard-agent mode   [DIR]     permission mode it was last started with
+#   benchyard-agent autostart on|off|status [DIR]   start this folder at boot (or not)
+#   benchyard-agent autostart list   folders marked to start at boot
+#   benchyard-agent boot             start every autostart folder (run at boot by the
 #                              claude-rc-autostart user service; waits for the network)
-#   claude-rc version          installed agent version
-#   claude-rc update           install the newest linux-agent release (verified), restart the page
-#   claude-rc rollback         go back to the previously installed version
-#   claude-rc pair             one-time code to pair the DellServerTools app (5 min, single use)
-#   claude-rc devices list | revoke NAME   paired phones; revoke a lost one
+#   benchyard-agent version          installed agent version
+#   benchyard-agent update           install the newest linux-agent release (verified), restart the page
+#   benchyard-agent rollback         go back to the previously installed version
+#   benchyard-agent pair             one-time code to pair the Benchyard app (5 min, single use)
+#   benchyard-agent devices list | revoke NAME   paired phones; revoke a lost one
 #
 # DIR defaults to the current folder. Examples:
-#   claude-rc start ~/repos/myproject
-#   CLAUDE_RC_MODE=auto claude-rc start ~/repos/myproject
+#   benchyard-agent start ~/repos/myproject
+#   CLAUDE_RC_MODE=auto benchyard-agent start ~/repos/myproject
 #
 # Env:
 #   CLAUDE_RC_MODE=auto  permission mode for its sessions: default | acceptEdits | auto | plan
@@ -49,7 +51,7 @@
 #                        before restarting.
 set -euo pipefail
 
-# Folder this script really lives in (~/.local/bin/claude-rc is a symlink into the install).
+# Folder this script really lives in (~/.local/bin/benchyard-agent and claude-rc are symlinks into the install).
 HERE="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
 
 CLAUDE="${CLAUDE_BIN:-$(command -v claude || echo "$HOME/.local/bin/claude")}"
@@ -59,11 +61,11 @@ IN_APP_FILE="${XDG_CONFIG_HOME:-$HOME/.config}/claude-rc/in-app"         # folde
 GRACE="${CLAUDE_RC_GRACE:-20}"
 MODE="${CLAUDE_RC_MODE:-}"
 case "$MODE" in ""|default|acceptEdits|auto|plan) ;; *)
-  echo "claude-rc: CLAUDE_RC_MODE must be default, acceptEdits, auto or plan (got '$MODE')" >&2; exit 1 ;;
+  echo "benchyard-agent: CLAUDE_RC_MODE must be default, acceptEdits, auto or plan (got '$MODE')" >&2; exit 1 ;;
 esac
 
-die()  { echo "claude-rc: $*" >&2; exit 1; }
-note() { echo "claude-rc: $*"; }
+die()  { echo "benchyard-agent: $*" >&2; exit 1; }
+note() { echo "benchyard-agent: $*"; }
 
 # Claude is started without ANTHROPIC_*, CLAUDE_CODE_* or CLAUDECODE: the CLI silently prefers an inherited API key
 # (or base URL, model, a parent session's settings) over the user's Claude login, which would move every session onto
@@ -198,17 +200,17 @@ launch() {
     claude="$1"; label="$2"; errf="$3"; fresh="$4"; resume="$5"; shift 5
     : > "$errf"
     if [ -n "$resume" ]; then
-      echo "[claude-rc] continuing conversation $resume with Remote Control"
+      echo "[benchyard-agent] continuing conversation $resume with Remote Control"
       exec "$claude" --resume "$resume" --remote-control "$label" "$@"
     fi
     if [ "$fresh" = 1 ]; then
-      echo "[claude-rc] starting a new Remote Control session"
+      echo "[benchyard-agent] starting a new Remote Control session"
       exec "$claude" remote-control --name "$label" "$@"
     fi
     "$claude" remote-control --continue "$@" 2> >(tee "$errf" >&2); rc=$?
     sleep 0.5
     if [ "$rc" -ne 0 ] && grep -qi "no recent session" "$errf"; then
-      echo "[claude-rc] nothing to continue here; starting a new Remote Control session"
+      echo "[benchyard-agent] nothing to continue here; starting a new Remote Control session"
       exec "$claude" remote-control --name "$label" "$@"
     fi
     exit "$rc"' claude-rc "$CLAUDE" "$(basename "$dir")" "$errf" "$fresh" "$resume" "${args[@]}" )
@@ -227,7 +229,7 @@ case "$cmd" in
   # Self-update lives in Python (stdlib only) so the page and the shell share one tested code path.
   update|rollback) exec python3 -I "$HERE/rc-web/agent_update.py" "$cmd" ;;
   pair) exec python3 -I "$HERE/rc-web/devices.py" pair ;;
-  devices)  # claude-rc devices list | revoke NAME (the parser above put list/revoke in $dir)
+  devices)  # benchyard-agent devices list | revoke NAME (the parser above put list/revoke in $dir)
     [[ "$dir" == "." ]] && dir=list
     exec python3 -I "$HERE/rc-web/devices.py" "$dir" "${extra[@]}" ;;
 esac
@@ -237,7 +239,7 @@ command -v screen >/dev/null || die "GNU screen is not installed (sudo apt insta
 autostart_list() { [[ -f "$AUTOSTART_FILE" ]] && grep -v '^[[:space:]]*$' "$AUTOSTART_FILE" || true; }
 
 if [[ "$cmd" == autostart ]]; then
-  sub="$dir"; dir="${extra[0]:-.}"          # claude-rc autostart <on|off|status|list> [DIR]
+  sub="$dir"; dir="${extra[0]:-.}"          # benchyard-agent autostart <on|off|status|list> [DIR]
   [[ "$sub" == "." ]] && sub=list
   if [[ "$sub" == list ]]; then autostart_list; exit 0; fi
   dir="$(cd "$dir" 2>/dev/null && pwd -P)" || die "No such folder: ${extra[0]:-.}"
@@ -253,7 +255,7 @@ if [[ "$cmd" == autostart ]]; then
       fi
       note "$dir won't start at boot." ;;
     status) autostart_list | grep -qxF "$dir" && echo on || echo off ;;
-    *) die "use: claude-rc autostart on|off|status|list [DIR]" ;;
+    *) die "use: benchyard-agent autostart on|off|status|list [DIR]" ;;
   esac
   exit 0
 fi
@@ -276,7 +278,7 @@ if [[ "$cmd" == boot ]]; then
 fi
 
 if [[ "$cmd" == status ]]; then
-  screen -ls 2>/dev/null | grep -E '\.claude-rc-' || echo "No claude-rc sessions running."
+  screen -ls 2>/dev/null | grep -E '\.claude-rc-' || echo "No sessions running."
   exit 0
 fi
 
@@ -287,7 +289,7 @@ log="$STATE_DIR/$name.log"
 
 case "$cmd" in
   start)
-    # A folder in in-app mode is driven by the DellServerTools app (rc-web/chat.py), not Remote Control:
+    # A folder in in-app mode is driven by the Benchyard app (rc-web/chat.py), not Remote Control:
     # one at a time, so the two never work on the same conversation together.
     if [[ -f "$IN_APP_FILE" ]] && grep -qxF "$dir" "$IN_APP_FILE"; then
       note "$dir is in in-app mode (the app chats with Claude there). Switch it to Remote Control in the app first."
@@ -295,7 +297,7 @@ case "$cmd" in
     fi
     # One run at a time per folder (safe from cron/timers firing together).
     exec 9>"$STATE_DIR/$name.lock"
-    flock -n 9 || { note "another claude-rc is already working on $dir; leaving it."; exit 0; }
+    flock -n 9 || { note "another benchyard-agent is already working on $dir; leaving it."; exit 0; }
 
     h="$(health "$dir" "$name" "$log")"
     if [[ "$h" == disconnected ]]; then
@@ -304,9 +306,9 @@ case "$cmd" in
     fi
     case "$h" in
       ok)          note "running and connected for $dir. Nothing to do."; exit 0 ;;
-      waiting)     note "running but waiting for an answer. Run: claude-rc attach $dir"; exit 2 ;;
-      foreign-ok)  note "Remote Control is already running in $dir (not started by claude-rc). Leaving it."; exit 0 ;;
-      foreign-bad) note "a Remote Control process started outside claude-rc is in $dir but not connected (PIDs: $(rc_pids "$dir" | tr '\n' ' ')). Not touching it; stop it, then rerun."; exit 3 ;;
+      waiting)     note "running but waiting for an answer. Run: benchyard-agent attach $dir"; exit 2 ;;
+      foreign-ok)  note "Remote Control is already running in $dir (not started by the agent). Leaving it."; exit 0 ;;
+      foreign-bad) note "a Remote Control process started outside the agent is in $dir but not connected (PIDs: $(rc_pids "$dir" | tr '\n' ' ')). Not touching it; stop it, then rerun."; exit 3 ;;
       down)        note "not running; starting it." ;;
       *)           note "unhealthy ($h); restarting."; stop_session "$name" "$dir" ;;
     esac
@@ -335,7 +337,7 @@ case "$cmd" in
     [[ -n "$(screen_pid "$name")" ]] || die "it exited straight away. Output:"$'\n'"$(tail -20 "$log")"
     note "started Remote Control for $dir in the background ($name)."
     if waiting_for_input "$name"; then
-      note "it's waiting for a one-time answer. Run: claude-rc attach $dir"; exit 2
+      note "it's waiting for a one-time answer. Run: benchyard-agent attach $dir"; exit 2
     fi
     note "open the Claude app or claude.ai/code to use it."
     ;;
@@ -343,7 +345,7 @@ case "$cmd" in
     h="$(health "$dir" "$name" "$log")"; echo "$h"
     # On stderr, so the health word stays alone on stdout.
     if api_key_present; then
-      echo "apiKeyPresent: true (an Anthropic API key is set here; claude-rc sessions ignore it and use your Claude login)" >&2
+      echo "apiKeyPresent: true (an Anthropic API key is set here; agent sessions ignore it and use your Claude login)" >&2
     fi
     case "$h" in ok|foreign-ok) exit 0 ;; waiting) exit 2 ;; *) exit 3 ;; esac
     ;;
@@ -353,7 +355,7 @@ case "$cmd" in
     note "stopped $name."
     ;;
   attach)
-    [[ -n "$(screen_pid "$name")" ]] || die "not running for $dir. Start it with: claude-rc start $dir"
+    [[ -n "$(screen_pid "$name")" ]] || die "not running for $dir. Start it with: benchyard-agent start $dir"
     exec screen -r "$name"
     ;;
   mode)

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Paired devices, one-time pairing codes and request signatures (standard library only).
 
-Only the DellServerTools app talks to the agent. It pairs once with a short-lived code that
-`claude-rc pair` prints on the PC, handing the agent a random 32-byte secret; from then on every
+Only the Benchyard app talks to the agent. It pairs once with a short-lived code that
+`benchyard-agent pair` prints on the PC, handing the agent a random 32-byte secret; from then on every
 request carries an HMAC-SHA256 signature made with that secret (see ../API.md, "Signing").
 
 Files (both chmod 600, in ~/.config/claude-control/):
@@ -176,7 +176,7 @@ class Verifier:
         device = headers.get("X-CC-Device")
         ts, nonce, sig = headers.get("X-CC-Timestamp"), headers.get("X-CC-Nonce"), headers.get("X-CC-Signature")
         if not (device and ts and nonce and sig):
-            raise AuthError("unsigned", "This needs a signed request from a paired DellServerTools app.")
+            raise AuthError("unsigned", "This needs a signed request from a paired Benchyard app.")
         secret_hex = self.store.secret(device)
         if not secret_hex:
             raise AuthError("unknown_device", "This device isn't paired (or was revoked). Pair it again.")
@@ -214,21 +214,21 @@ def main(argv):
     if cmd == "pair":
         code = PairingCodes().issue()
         print(f"Pairing code: {code}")
-        print(f"In the DellServerTools app: Add Linux PC (Claude), enter this PC's name and the code.")
+        print(f"In the Benchyard app: Add Linux PC (Claude), enter this PC's name and the code.")
         print(f"It works once, for {CODE_TTL // 60} minutes. Running pair again replaces it.")
     elif cmd == "list":
         devices = store.all()
         if not devices:
-            print("No paired devices. Pair one with: claude-rc pair")
+            print("No paired devices. Pair one with: benchyard-agent pair")
         for name, d in sorted(devices.items()):
             d = d if isinstance(d, dict) else {}
             print(f"{name}\tpaired {d.get('paired') or '?'}\tlast seen {d.get('lastSeen') or 'never'}")
     elif cmd == "revoke":
         if len(argv) < 3:
-            print("use: claude-rc devices revoke NAME", file=sys.stderr)
+            print("use: benchyard-agent devices revoke NAME", file=sys.stderr)
             return 1
         if not store.remove(argv[2]):
-            print(f"No paired device named {argv[2]!r} (see: claude-rc devices list).", file=sys.stderr)
+            print(f"No paired device named {argv[2]!r} (see: benchyard-agent devices list).", file=sys.stderr)
             return 1
         print(f"Revoked {argv[2]}; it can't reach this agent any more.")
     else:

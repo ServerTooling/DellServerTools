@@ -9,7 +9,10 @@ import java.util.concurrent.TimeUnit
  * library is needed. Only on Windows, only from an installed copy (a launcher .exe), and only when missing.
  */
 object SendToShortcut {
-    const val NAME = "Claude memory (Dell Server Tools).lnk"
+    const val NAME = "Claude memory (Benchyard).lnk"
+
+    /** The shortcut's name before the app was renamed; deleted when the new one is made. */
+    const val LEGACY_NAME = "Claude memory (Dell Server Tools).lnk"
 
     fun folder(env: Map<String, String> = System.getenv()): File? =
         env["APPDATA"]?.takeIf { it.isNotBlank() }?.let { File(it, "Microsoft\\Windows\\SendTo") }
@@ -31,13 +34,22 @@ object SendToShortcut {
         if (!System.getProperty("os.name").orEmpty().startsWith("Windows", ignoreCase = true)) return
         val target = launcher() ?: return
         val dir = folder() ?: return
-        val link = File(dir, NAME)
-        if (link.isFile) return
-        runCatching {
+        ensure(dir, target) { link ->
             val p = ProcessBuilder("powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script(link, target))
                 .redirectErrorStream(true).start()
             p.inputStream.readAllBytes()
             p.waitFor(20, TimeUnit.SECONDS)
-        }.onFailure { com.lilayam.dellservertools.core.logs.AppLog.warn("share", "Couldn't add the Send to shortcut", it) }
+        }
+    }
+
+    /**
+     * Makes the shortcut in [dir] with [create] when missing and removes the one of the earlier name, so an updated
+     * install ends up with one entry, not two.
+     */
+    fun ensure(dir: File, target: String, create: (File) -> Unit) {
+        runCatching { File(dir, LEGACY_NAME).delete() }
+        val link = File(dir, NAME)
+        if (link.isFile) return
+        runCatching { create(link) }.onFailure { com.lilayam.dellservertools.core.logs.AppLog.warn("share", "Couldn't add the Send to shortcut", it) }
     }
 }

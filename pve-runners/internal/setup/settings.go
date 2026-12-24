@@ -15,7 +15,7 @@ import (
 	"github.com/ServerTooling/DellServerTools/pve-runners/internal/pairing"
 )
 
-// In the service the server is the JSON API the DellServerTools app uses for status, settings and
+// In the service the server is the JSON API the Benchyard app uses for status, settings and
 // actions (api.go). A browser only gets a note at / pointing to the app, and the GitHub App pages for
 // adding an org or account, which start from a one-time link the app asks the API for: creating the App
 // happens on github.com, so it needs a browser where the user is logged in to GitHub.

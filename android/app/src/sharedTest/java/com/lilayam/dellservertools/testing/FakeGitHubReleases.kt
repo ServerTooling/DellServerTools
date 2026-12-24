@@ -24,6 +24,10 @@ class FakeGitHubReleases : AutoCloseable {
     @Volatile
     var apiRateLimited = false
 
+    /** The APK asset's name prefix: `Benchyard`, or `DellServerTools` as releases before the rename. */
+    @Volatile
+    var assetPrefix = "Benchyard"
+
     val apkBytes = ByteArray(200_000) { (it % 251).toByte() }
 
     init {
@@ -44,10 +48,10 @@ class FakeGitHubReleases : AutoCloseable {
                         MockResponse().setBody("<html>No releases</html>")
                     }
                     "$WEB_PATH/expanded_assets/build-$code" -> MockResponse().setBody(
-                        """<a href="$WEB_PATH/download/build-$code/DellServerTools-$code.apk">APK</a>""" +
+                        """<a href="$WEB_PATH/download/build-$code/$assetPrefix-$code.apk">APK</a>""" +
                             """<a href="$WEB_PATH/archive/refs/tags/build-$code.zip">Source</a>""",
                     )
-                    "$WEB_PATH/download/build-$code/DellServerTools-$code.apk" ->
+                    "$WEB_PATH/download/build-$code/$assetPrefix-$code.apk" ->
                         MockResponse().setResponseCode(302).setHeader("Location", url("/storage/apk"))
                     // Like GitHub, the asset link redirects to the storage host.
                     "/download/apk" -> MockResponse().setResponseCode(302).setHeader("Location", url("/storage/apk"))
@@ -70,7 +74,7 @@ class FakeGitHubReleases : AutoCloseable {
           "html_url": "https://github.com/ServerTooling/DellServerTools/releases/tag/build-$code",
           "assets": [
             {"name": "SHA256SUMS", "browser_download_url": "${url("/download/sums")}"},
-            {"name": "DellServerTools-$code.apk", "browser_download_url": "${url("/download/apk")}"}
+            {"name": "$assetPrefix-$code.apk", "browser_download_url": "${url("/download/apk")}"}
           ]
         }
     """.trimIndent()

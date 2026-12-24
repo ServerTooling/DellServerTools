@@ -14,7 +14,7 @@ import (
 	"time"
 )
 
-// The JSON API under /api/v1 serves the DellServerTools app the same status, settings and actions as
+// The JSON API under /api/v1 serves the Benchyard app the same status, settings and actions as
 // the page. It takes no cookies: every request carries the app's Proxmox credentials in the
 // Authorization header, which a browser never sends to another site on its own, so there is nothing
 // to forge cross-site and no session to steal.

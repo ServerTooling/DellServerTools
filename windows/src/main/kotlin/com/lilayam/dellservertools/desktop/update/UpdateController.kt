@@ -45,7 +45,7 @@ class UpdateController(
     },
     private val download: (WindowsRelease, File, (Float) -> Unit) -> Unit = { r, f, p -> WindowsUpdate.download(r, f, p) },
     private val launch: (File) -> Unit = { if (com.lilayam.dellservertools.desktop.linux.LinuxInstall.isLinux) LinuxUpdate.install(it) else WindowsUpdate.launchInstaller(it) },
-    private val downloadDir: File = File(System.getProperty("java.io.tmpdir"), "DellServerTools-update"),
+    private val downloadDir: File = File(System.getProperty("java.io.tmpdir"), "Benchyard-update"),
     private val now: () -> Long = System::currentTimeMillis,
     /** Tray notifications: a newly found version, and the answer to a check started from the tray. */
     private val announce: (String) -> Unit = {},
@@ -116,7 +116,7 @@ class UpdateController(
         if (_state.value.progress != null) return
         _state.update { it.copy(progress = -1f, error = null, message = null) }
         scope.launch(Dispatchers.IO) {
-            val file = File(downloadDir, if (linux) LinuxUpdate.fileName(release) else "DellServerTools-${release.displayName}.msi")
+            val file = File(downloadDir, if (linux) LinuxUpdate.fileName(release) else "Benchyard-${release.displayName}.msi")
             runCatching {
                 download(release, file) { p -> _state.update { it.copy(progress = p) } }
                 downloadDir.mkdirs()

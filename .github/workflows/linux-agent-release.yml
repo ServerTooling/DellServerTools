@@ -1,7 +1,8 @@
 name: Linux agent release
 
-# Every push to main that touches linux-agent/ publishes a new linux-agent-v<x.y.z> (claude-control-<x.y.z>.tar.gz
-# and SHA256SUMS), numbered automatically: one patch above the newest linux-agent-v* release, or linux-agent/VERSION
+# Every push to main that touches linux-agent/ publishes a new linux-agent-v<x.y.z> (benchyard-agent-<x.y.z>.tar.gz,
+# the same files as claude-control-<x.y.z>.tar.gz for agents installed before the rename, and SHA256SUMS), numbered
+# automatically: one patch above the newest linux-agent-v* release, or linux-agent/VERSION
 # when that is higher (raise it in a PR to bump the minor or major version; see .github/scripts/next-version.sh).
 # The workflow writes the number into VERSION in the release only and creates the tag itself, so nobody edits
 # VERSION or pushes a tag for a normal change.
@@ -63,6 +64,6 @@ jobs:
         working-directory: ${{ runner.temp }}/out
         run: |
           # --target creates the tag on this commit.
-          gh release create "$TAG" "claude-control-$VERSION.tar.gz" SHA256SUMS \
-            --target "$GITHUB_SHA" --latest=false --title "Linux agent $VERSION" \
-            --notes "claude-rc agent $VERSION for Linux PCs, built from main at ${GITHUB_SHA::7}. Installed agents update to it with \`claude-rc update\` or **Update** in the app. Manual install: see linux-agent/README.md. Verify with \`sha256sum -c SHA256SUMS\`."
+          gh release create "$TAG" "benchyard-agent-$VERSION.tar.gz" "claude-control-$VERSION.tar.gz" SHA256SUMS \
+            --target "$GITHUB_SHA" --latest=false --title "Benchyard Agent $VERSION" \
+            --notes "Benchyard Agent $VERSION for Linux PCs, built from main at ${GITHUB_SHA::7}. Installed agents update to it with \`benchyard-agent update\` or **Update** in the app. Manual install: see linux-agent/README.md. Verify with \`sha256sum -c SHA256SUMS\`."

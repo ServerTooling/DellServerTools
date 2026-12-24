@@ -71,7 +71,7 @@ interface Keyring {
  * is an error, never a new key, or every saved password would be lost the first time the keyring was locked.
  */
 class KeyringProtector(keyring: Keyring) : AesGcmProtector({
-    val stored = keyring.lookup() ?: throw IllegalStateException("The Dell Server Tools key is missing from the keyring")
+    val stored = keyring.lookup() ?: throw IllegalStateException("The Benchyard key is missing from the keyring")
     Base64.getDecoder().decode(stored)
 }) {
     companion object {

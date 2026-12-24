@@ -166,7 +166,7 @@ that user's namespace, so a job never gets root on the PC.
 
 **The app.** The manager listens on `127.0.0.1:8788` only; `tailscale serve` shares it on the tailnet.
 In the app, Devices > Add > **GitHub runner manager**, enter the host and the code from
-`gh-runner-manager pair`. The app then signs every request (the claude-rc agent's scheme), and only the
+`gh-runner-manager pair`. The app then signs every request (the Benchyard Agent's scheme), and only the
 machine's Tailscale owner gets through. The runners screens are the same as for Proxmox, with the PC's own
 settings: **max runners** (0 = automatic: half the cores and memory, one runner per 8 GB), the shares of
 cores and memory, and **availability**: always, idle (no new jobs while the PC is busy with other work),

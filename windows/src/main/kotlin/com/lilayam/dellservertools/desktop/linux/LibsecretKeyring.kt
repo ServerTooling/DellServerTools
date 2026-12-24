@@ -13,7 +13,7 @@ import com.sun.jna.ptr.PointerByReference
  * so a desktop without it fails the lookup (and gets the file key) instead of failing to start.
  */
 class LibsecretKeyring(
-    private val server: String = "dellservertools",
+    private val server: String = "benchyard",
     private val item: String = "secrets-key",
 ) : Keyring {
     @Suppress("FunctionName")
@@ -56,7 +56,7 @@ class LibsecretKeyring(
 
     override fun store(value: String) {
         val error = PointerByReference()
-        val ok = lib.secret_password_store_sync(schema, null, "Dell Server Tools ($item)", value, null, error,
+        val ok = lib.secret_password_store_sync(schema, null, "Benchyard ($item)", value, null, error,
             "server", server, "object", item, null)
         check(error)
         if (ok == 0) throw IllegalStateException("Keyring: the key was not stored")

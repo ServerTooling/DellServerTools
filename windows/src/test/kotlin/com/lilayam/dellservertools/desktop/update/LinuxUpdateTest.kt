@@ -16,23 +16,23 @@ class LinuxUpdateTest {
 
     private fun release(tag: String, version: String = tag.substringAfter("linux-v")) = """
         {"tag_name":"$tag","draft":false,"prerelease":false,"html_url":"https://example.invalid/$tag","assets":[
-          {"name":"DellServerTools-linux-$version.tar.gz","browser_download_url":"https://example.invalid/a.tar.gz"},
-          {"name":"DellServerTools-linux-$version.tar.gz.sha256","browser_download_url":"https://example.invalid/a.tar.gz.sha256"}]}"""
+          {"name":"Benchyard-linux-$version.tar.gz","browser_download_url":"https://example.invalid/a.tar.gz"},
+          {"name":"Benchyard-linux-$version.tar.gz.sha256","browser_download_url":"https://example.invalid/a.tar.gz.sha256"}]}"""
 
     @Test
     fun `only linux-v releases with a tarball count`() {
         val newest = LinuxUpdate.parseNewest("[${release("windows-v9.0.1", "9.0.1")},${release("linux-v1.2.3")},${release("linux-v1.10.0")}]")
         assertEquals("1.10.0", newest?.displayName)
-        assertEquals("DellServerTools-linux-1.10.0.tar.gz", LinuxUpdate.fileName(newest!!))
+        assertEquals("Benchyard-linux-1.10.0.tar.gz", LinuxUpdate.fileName(newest!!))
         assertNull(LinuxUpdate.parseNewest("[${release("windows-v9.0.1", "9.0.1")}]"))
     }
 
     /** A release tarball as the build makes it: one top folder holding the app image. */
     private fun tarball(version: String, launcher: Boolean = true): File {
-        val src = File(tmp, "src-$version/DellServerTools-linux-$version/bin").apply { mkdirs() }
+        val src = File(tmp, "src-$version/Benchyard-linux-$version/bin").apply { mkdirs() }
         if (launcher) File(src, "DellServerTools").writeText("#!/bin/sh\n")
-        val out = File(tmp, "dl/DellServerTools-linux-$version.tar.gz").apply { parentFile.mkdirs() }
-        val p = ProcessBuilder("tar", "-czf", out.path, "-C", File(tmp, "src-$version").path, "DellServerTools-linux-$version").start()
+        val out = File(tmp, "dl/Benchyard-linux-$version.tar.gz").apply { parentFile.mkdirs() }
+        val p = ProcessBuilder("tar", "-czf", out.path, "-C", File(tmp, "src-$version").path, "Benchyard-linux-$version").start()
         assertEquals(0, p.waitFor())
         return out
     }

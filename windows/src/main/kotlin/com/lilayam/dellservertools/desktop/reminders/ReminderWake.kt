@@ -26,25 +26,31 @@ class TaskSchedulerWake(
 
     fun scheduleScript(atMillis: Long): String {
         val local = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss").format(Instant.ofEpochMilli(atMillis).atZone(zone()))
-        return wrap("\$a = New-ScheduledTaskAction -Execute ${q(launcher)} -Argument '$WAKE_ARG'; " +
+        return wrap(removeTask(LEGACY_TASK) + "; " + "\$a = New-ScheduledTaskAction -Execute ${q(launcher)} -Argument '$WAKE_ARG'; " +
             // ParseExact with the invariant culture: the date means the same on every Windows language.
             "\$t = New-ScheduledTaskTrigger -Once -At ([datetime]::ParseExact('$local', 'yyyy-MM-ddTHH:mm:ss', " +
             "[Globalization.CultureInfo]::InvariantCulture)); " +
             "\$s = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries; " +
-            "Register-ScheduledTask -TaskName ${q(TASK)} -Description 'Shows a Dell Server Tools reminder' " +
+            "Register-ScheduledTask -TaskName ${q(TASK)} -Description 'Shows a Benchyard reminder' " +
             "-Action \$a -Trigger \$t -Settings \$s -Force | Out-Null")
     }
 
     // Only a task that exists is removed: Unregister-ScheduledTask on a missing one fails, and even with its error
     // silenced PowerShell then exits 1 with no output (what every start with no reminders logged).
-    fun removeScript(): String =
-        wrap("Get-ScheduledTask -TaskName ${q(TASK)} -ErrorAction SilentlyContinue | Unregister-ScheduledTask -Confirm:\$false")
+    // The task of the app's earlier name is removed with it, so a renamed app never leaves a stale entry behind.
+    fun removeScript(): String = wrap(removeTask(TASK) + "; " + removeTask(LEGACY_TASK))
 
     companion object {
-        const val TASK = "Dell Server Tools reminder"
+        const val TASK = "Benchyard reminder"
+
+        /** The task's name before the app was renamed; removed whenever the task is updated. */
+        const val LEGACY_TASK = "Dell Server Tools reminder"
         const val WAKE_ARG = "--reminder-wake"
 
         private fun q(s: String) = "'" + s.replace("'", "''") + "'"
+
+        private fun removeTask(name: String) =
+            "Get-ScheduledTask -TaskName ${q(name)} -ErrorAction SilentlyContinue | Unregister-ScheduledTask -Confirm:\$false"
 
         /**
          * The exit code says how [body] went, not how its last command did, and a failure prints its reason (powershell
@@ -95,12 +101,12 @@ class SystemdWake(
     fun scheduleCommand(atMillis: Long): List<String> {
         val local = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss").format(Instant.ofEpochMilli(atMillis).atZone(zone()))
         return listOf("systemd-run", "--user", "--unit=$UNIT-${atMillis / 1000}", "--collect", "--on-calendar=$local",
-            "--timer-property=Persistent=true", "--description=Shows a Dell Server Tools reminder",
+            "--timer-property=Persistent=true", "--description=Shows a Benchyard reminder",
             launcher, TaskSchedulerWake.WAKE_ARG)
     }
 
     companion object {
-        const val UNIT = "dellservertools-reminder"
+        const val UNIT = "benchyard-reminder"
 
         private fun exec(cmd: List<String>): Int {
             val p = ProcessBuilder(cmd).redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.DISCARD).start()

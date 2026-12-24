@@ -21,8 +21,8 @@ class StoresTest {
     @Test
     fun `app data folder follows APPDATA then XDG then home`() {
         assertEquals(File(dir, "a/DellServerTools"), AppDirs.default(mapOf("APPDATA" to File(dir, "a").path), "/nope"))
-        assertEquals(File(dir, "x/DellServerTools"), AppDirs.default(mapOf("XDG_CONFIG_HOME" to File(dir, "x").path), "/nope"))
-        assertEquals(File(dir, "h/.config/DellServerTools"), AppDirs.default(emptyMap(), File(dir, "h").path))
+        assertEquals(File(dir, "x/Benchyard"), AppDirs.default(mapOf("XDG_CONFIG_HOME" to File(dir, "x").path), "/nope"))
+        assertEquals(File(dir, "h/.config/Benchyard"), AppDirs.default(emptyMap(), File(dir, "h").path))
     }
 
     @Test

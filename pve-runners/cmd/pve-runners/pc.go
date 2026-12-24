@@ -74,7 +74,7 @@ const pcUsage = `gh-runner-manager: ephemeral GitHub Actions runners in rootless
 Usage:
   gh-runner-manager run                       the service (a user service of the runner user): autoscaling,
                                               cleanup, images, self-update, and the API the app uses
-  gh-runner-manager pair                      print a one-time code to pair the Dell Server Tools app
+  gh-runner-manager pair                      print a one-time code to pair the Benchyard app
   gh-runner-manager devices list|revoke NAME  paired app devices
   gh-runner-manager probe                     check runners can't reach the LAN or the tailnet
   gh-runner-manager spawn --pool NAME --owner ORG [--repo NAME]
@@ -316,7 +316,7 @@ func cmdPair(w io.Writer) error {
 		return err
 	}
 	fmt.Fprintf(w, "Pairing code: %s\n", code)
-	fmt.Fprintf(w, "In the Dell Server Tools app: Devices > Add > GitHub runner manager. It works once, for %d minutes.\n",
+	fmt.Fprintf(w, "In the Benchyard app: Devices > Add > GitHub runner manager. It works once, for %d minutes.\n",
 		int(pairing.CodeTTL.Minutes()))
 	return nil
 }

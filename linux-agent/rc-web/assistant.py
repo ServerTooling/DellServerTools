@@ -108,7 +108,7 @@ def home_prompt():
     return (" This is the user's Home assistant chat. Safety rule, always in force: " + SAFETY_RULE + " "
             + DESIGN_RULE.format(roots=roots))
 
-QUICK_PROMPT = """You answer one-off questions for the user of the DellServerTools app. Be brief and direct. You have
+QUICK_PROMPT = """You answer one-off questions for the user of the Benchyard app. Be brief and direct. You have
 no tools in this chat: answer from what you know and from the memory index below. If it takes looking something up or
 doing something, say so and point the user to the Home chat. Each user message starts with a [Voice mode …] or
 [Typed mode …] line: follow the latest one.

@@ -64,7 +64,7 @@ internal object ClaudeDeckNavs {
     fun of(profileId: String): DeckNavigator = byProfile.getOrPut(profileId) { DeckNavigator() }
 }
 
-/** A Linux PC's Claude folders through its claude-rc agent (the Android ClaudeHostScreen, the "Control Deck"). */
+/** A Linux PC's Claude folders through its Benchyard Agent (the Android ClaudeHostScreen, the "Control Deck"). */
 @Composable
 fun ClaudeHostScreen(
     services: Services,

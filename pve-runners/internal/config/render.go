@@ -304,7 +304,7 @@ logs:
   usage: {{.Logs.UsageWanted}}
 
 web:
-  # API for the Dell Server Tools app, served by the service at https://<this host>:<port> with the
+  # API for the Benchyard app, served by the service at https://<this host>:<port> with the
   # Proxmox UI's certificate. The app sends a Proxmox token or ticket with Sys.Modify; saving restarts
   # the service. With the Proxmox firewall on and input policy DROP, allow this port on the host.
   enabled: {{.Web.On}}

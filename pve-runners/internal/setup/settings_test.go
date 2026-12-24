@@ -92,7 +92,7 @@ func TestServiceServesNoSettingsPage(t *testing.T) {
 		t.Fatal(err)
 	}
 	b, _ := io.ReadAll(resp.Body)
-	if resp.StatusCode != 200 || !strings.Contains(string(b), "Dell Server Tools app") || strings.Contains(string(b), "<form") ||
+	if resp.StatusCode != 200 || !strings.Contains(string(b), "Benchyard app") || strings.Contains(string(b), "<form") ||
 		len(resp.Cookies()) != 0 || resp.Header.Get("X-Frame-Options") != "DENY" {
 		t.Fatalf("/: %d %v\n%s", resp.StatusCode, resp.Cookies(), b)
 	}

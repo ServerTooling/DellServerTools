@@ -48,7 +48,7 @@ import org.junit.runner.RunWith
 /**
  * Speak mode on a real device or emulator with real audio: the phone's own TTS synthesizes what the "user" says, the
  * app's [AndroidSpeechIn] feeds it to the device's speech recognizer (EXTRA_AUDIO_SOURCE, Android 13+), the words go
- * to a claude-rc agent running on the host (linux-agent/tests/contract_agent.py, scripted Claude), and the reply is
+ * to a Benchyard Agent running on the host (linux-agent/tests/contract_agent.py, scripted Claude), and the reply is
  * said by [AndroidSpeechOut]. Only runs when given an agent (instrumentation arguments `agentPort`, `agentSecret`,
  * optional `agentHost`, default the emulator's 10.0.2.2): `.claude/skills/e2e-local/voice_device.sh` does that.
  */

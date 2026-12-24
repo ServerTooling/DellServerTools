@@ -413,7 +413,7 @@ say "checks"
 as_user "$BIN_DIR/$NAME" probe || die "the firewall rule does not hold; runners would reach the LAN"
 host=$(tailscale status --json 2>/dev/null | grep -m1 -oE '"DNSName": *"[^".]+' | sed 's/.*"//' || hostname -s)
 echo
-echo "Done. In the Dell Server Tools app: Devices > Add > GitHub runner manager, host '$host', port $PORT."
+echo "Done. In the Benchyard app: Devices > Add > GitHub runner manager, host '$host', port $PORT."
 if [ "$PAIR" = 1 ]; then
   as_user "$BIN_DIR/$NAME" pair
 else
