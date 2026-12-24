@@ -1,19 +1,20 @@
 #!/usr/bin/env bash
-# Install the claude-rc agent for this user and share it on your tailnet only.
+# Install the Benchyard Agent (command: benchyard-agent; claude-rc keeps working) for this user and share it on your tailnet only.
 # Run as your normal user (not sudo), from a checkout or an unpacked release tarball.
 # It asks for sudo only where needed (linger, tailscale serve).
 #
 # Layout:
 #   ~/.local/share/claude-control/<version>/   this folder, copied
-#   ~/.local/share/claude-control/current      -> the active version (units and claude-rc use it)
-#   ~/.local/share/claude-control/previous     -> the one before, for `claude-rc rollback`
-#   ~/.local/bin/claude-rc                     -> current/claude-rc.sh
+#   ~/.local/share/claude-control/current      -> the active version (units and benchyard-agent use it)
+#   ~/.local/share/claude-control/previous     -> the one before, for `benchyard-agent rollback`
+#   ~/.local/bin/benchyard-agent               -> current/claude-rc.sh
+#   ~/.local/bin/claude-rc                     -> the same, the command's earlier name
 #
 # Result: the agent on http://<machine>:8787 for your Tailscale devices (e.g. http://mypc:8787),
-# answering only the DellServerTools app once paired (`claude-rc pair`).
+# answering only the Benchyard app once paired (`benchyard-agent pair`).
 #
 #   --no-serve   skip linger + tailscale serve (if something else sets those up as root)
-#   --activate   only (re)write the units and the claude-rc link for `current`, then restart
+#   --activate   only (re)write the units and the benchyard-agent and claude-rc links for `current`, then restart
 #                the agent; this is what an update runs after switching versions
 set -euo pipefail
 MODE=install
@@ -35,11 +36,12 @@ VERSION="$(cat "$HERE/VERSION")"
 write_units() {
   local cur="$BASE/current"
   mkdir -p "$HOME/.local/bin" "$UNIT_DIR"
+  ln -sfn "$cur/claude-rc.sh" "$HOME/.local/bin/benchyard-agent"
   ln -sfn "$cur/claude-rc.sh" "$HOME/.local/bin/claude-rc"
 
   cat > "$UNIT_DIR/claude-rc-web.service" <<EOF
 [Unit]
-Description=claude-rc agent: Claude Remote Control API for the DellServerTools app (Tailscale only)
+Description=Benchyard Agent: Claude Remote Control API for the Benchyard app (Tailscale only)
 After=network-online.target
 
 [Service]
@@ -56,7 +58,7 @@ EOF
 
   cat > "$UNIT_DIR/claude-rc-autostart.service" <<EOF
 [Unit]
-Description=claude-rc: start Remote Control for folders marked to start at boot
+Description=Benchyard Agent: start Remote Control for folders marked to start at boot
 Wants=network-online.target
 After=network-online.target
 
@@ -131,5 +133,5 @@ tailscale serve status
 
 name="$(tailscale status --json | python3 -c 'import json,sys;print(json.load(sys.stdin)["Self"]["DNSName"].split(".")[0])')"
 echo
-echo "Done. Pair the app: run 'claude-rc pair', then in DellServerTools tap"
+echo "Done. Pair the app: run 'benchyard-agent pair', then in Benchyard tap"
 echo "Add Linux PC (Claude) with host '$name', port $PORT and the code."

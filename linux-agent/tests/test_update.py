@@ -15,19 +15,19 @@ import agent_update as au
 
 def release(tag, draft=False, prerelease=False, assets=("tar", "sums")):
     v = tag.removeprefix("linux-agent-v")
-    names = {"tar": au.tarball_name(v), "sums": "SHA256SUMS"}
+    names = {"tar": au.tarball_name(v), "oldtar": au.tarball_name(v, "claude-control"), "sums": "SHA256SUMS"}
     return {"tag_name": tag, "draft": draft, "prerelease": prerelease,
             "assets": [{"name": names[a], "browser_download_url": f"https://dl.example/{tag}/{names[a]}"} for a in assets]}
 
 
-def build_tarball(version, extra=None, version_file=None):
+def build_tarball(version, extra=None, version_file=None, prefix="benchyard-agent"):
     buf = io.BytesIO()
     with tarfile.open(fileobj=buf, mode="w:gz") as tf:
         def add(name, data, kind=tarfile.REGTYPE, link=""):
             info = tarfile.TarInfo(name)
             info.type, info.linkname, info.size, info.mode = kind, link, len(data), 0o644
             tf.addfile(info, io.BytesIO(data))
-        top = f"claude-control-{version}"
+        top = f"{prefix}-{version}"
         add(f"{top}/VERSION", (version_file or version).encode() + b"\n")
         add(f"{top}/claude-rc.sh", b"#!/bin/bash\n")
         add(f"{top}/install.sh", b"#!/bin/bash\n")
@@ -113,7 +113,7 @@ class InstallTest(unittest.TestCase):
         self.assertFalse((self.base / "previous").exists())
 
     def test_hash_mismatch_is_refused(self):
-        rel, fetch = self.serve("1.1.0", build_tarball("1.1.0"), sums=f"{'0' * 64}  claude-control-1.1.0.tar.gz\n")
+        rel, fetch = self.serve("1.1.0", build_tarball("1.1.0"), sums=f"{'0' * 64}  benchyard-agent-1.1.0.tar.gz\n")
         self.assertRefused(rel, fetch)
         self.assertFalse((self.base / "1.1.0").exists())
 
@@ -124,7 +124,7 @@ class InstallTest(unittest.TestCase):
         self.assertRefused(bare, Fetch([], {}))
 
     def test_unsafe_tarball_entries_are_refused(self):
-        top = "claude-control-1.1.0"
+        top = "benchyard-agent-1.1.0"
         for extra in ([("../evil", b"x")], [(f"{top}/../../evil", b"x")], [("/etc/evil", b"x")],
                       [(f"{top}/link", b"", tarfile.SYMTYPE, "/etc/passwd")], [("other-top/x", b"x")]):
             rel, fetch = self.serve("1.1.0", build_tarball("1.1.0", extra=extra))
@@ -133,6 +133,50 @@ class InstallTest(unittest.TestCase):
     def test_version_file_must_match_the_tag(self):
         rel, fetch = self.serve("1.1.0", build_tarball("1.1.0", version_file="9.9.9"))
         self.assertRefused(rel, fetch)
+
+    def serve_both(self, version, new_sums=True, old_sums=True, new_asset=True):
+        """A release published under both names, as the workflow does; returns (rel, fetch, new_data, old_data)."""
+        new, old = build_tarball(version), build_tarball(version, prefix="claude-control")
+        assets = ("tar", "oldtar", "sums") if new_asset else ("oldtar", "sums")
+        rel = release(f"linux-agent-v{version}", assets=assets)
+        urls = {a["name"]: a["browser_download_url"] for a in rel["assets"]}
+        lines = ""
+        if new_sums:
+            lines += f"{hashlib.sha256(new).hexdigest()}  {au.tarball_name(version)}\n"
+        if old_sums:
+            lines += f"{hashlib.sha256(old).hexdigest()}  {au.tarball_name(version, 'claude-control')}\n"
+        files = {urls["SHA256SUMS"]: lines.encode(), urls.get(au.tarball_name(version), ""): new,
+                 urls[au.tarball_name(version, "claude-control")]: old}
+        return au.newest_release([rel]), Fetch([rel], files), urls
+
+    def test_release_with_only_the_old_name_still_installs(self):
+        data = build_tarball("1.1.0", prefix="claude-control")
+        rel = release("linux-agent-v1.1.0", assets=("oldtar", "sums"))
+        urls = {a["name"]: a["browser_download_url"] for a in rel["assets"]}
+        sums = f"{hashlib.sha256(data).hexdigest()}  claude-control-1.1.0.tar.gz\n"
+        fetch = Fetch([rel], {urls["claude-control-1.1.0.tar.gz"]: data, urls["SHA256SUMS"]: sums.encode()})
+        self.assertEqual("1.1.0", au.install(au.newest_release([rel]), self.base, fetch))
+        self.assertEqual("1.1.0", os.readlink(self.base / "current"))
+
+    def test_with_both_names_the_new_tarball_is_downloaded(self):
+        rel, fetch, urls = self.serve_both("1.1.0")
+        self.assertEqual("1.1.0", au.install(rel, self.base, fetch))
+        self.assertIn(urls["benchyard-agent-1.1.0.tar.gz"], fetch.urls)
+        self.assertNotIn(urls["claude-control-1.1.0.tar.gz"], fetch.urls)
+
+    def test_a_checksum_line_of_the_other_name_does_not_vouch_for_the_tarball(self):
+        # Only the old name's line exists: the new tarball is not trusted, the old one (complete) is used.
+        rel, fetch, urls = self.serve_both("1.1.0", new_sums=False)
+        self.assertEqual("1.1.0", au.install(rel, self.base, fetch))
+        self.assertNotIn(urls["benchyard-agent-1.1.0.tar.gz"], fetch.urls)
+        # Only the new tarball is published and only the old name has a line: refused.
+        rel, fetch, urls = self.serve_both("1.2.0", new_sums=False)
+        rel["assets"].pop("claude-control-1.2.0.tar.gz")
+        self.assertRefused2(rel, fetch)
+
+    def assertRefused2(self, rel, fetch):
+        with self.assertRaises(au.UpdateError):
+            au.install(rel, self.base, fetch)
 
     def test_rollback_without_previous_is_refused(self):
         with self.assertRaises(au.UpdateError):
@@ -147,6 +191,14 @@ class BuildReleaseTest(unittest.TestCase):
         data = (out / au.tarball_name(version)).read_bytes()
         sums = (out / "SHA256SUMS").read_text()
         self.assertEqual(hashlib.sha256(data).hexdigest(), au.expected_hash(sums, au.tarball_name(version)))
+        # Agents from before the rename look for claude-control-<version>/ with claude-rc.sh and install.sh in it.
+        old_name = au.tarball_name(version, "claude-control")
+        old = (out / old_name).read_bytes()
+        self.assertEqual(hashlib.sha256(old).hexdigest(), au.expected_hash(sums, old_name))
+        with tarfile.open(fileobj=io.BytesIO(old)) as tf:
+            old_names = set(tf.getnames())
+        for f in ("VERSION", "claude-rc.sh", "install.sh", "rc-web/server.py"):
+            self.assertIn(f"claude-control-{version}/{f}", old_names)
         with tarfile.open(fileobj=io.BytesIO(data)) as tf:
             names = tf.getnames()
         self.assertFalse(any("tests" in n or "__pycache__" in n for n in names), names)

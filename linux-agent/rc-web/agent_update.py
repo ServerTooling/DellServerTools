@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Self-update for the claude-rc agent (Python standard library only).
+"""Self-update for the Benchyard Agent (earlier called the claude-rc agent) (Python standard library only).
 
 Layout (see ../install.sh):
     ~/.local/share/claude-control/<version>/   one folder per installed version
@@ -11,6 +11,10 @@ picks the newest `linux-agent-v<x.y.z>` tag, downloads its tarball and SHA256SUM
 hash, unpacks it next to the others, switches `current`, and re-activates (units + restart of the
 page). Anything it can't verify is refused and the running version stays. Remote Control sessions
 run in their own systemd scopes (claude-rc.sh), so restarting the page doesn't touch them.
+
+Each release carries the same files twice: benchyard-agent-<version>.tar.gz and, for agents installed before the
+rename (whose updater only knows that name and folder), claude-control-<version>.tar.gz. Both are listed in
+SHA256SUMS; the checksum of the tarball that is downloaded is the one used.
 
 Usage: agent_update.py check | update | rollback
 """
@@ -77,13 +81,17 @@ def newest_release(releases):
     return {"version": ".".join(map(str, version)), "tag": r["tag_name"], "assets": assets}
 
 
-def tarball_name(version):
-    return f"claude-control-{version}.tar.gz"
+# Tarball name prefixes in order of preference: the product name, then the one before the rename.
+TARBALL_PREFIXES = ("benchyard-agent", "claude-control")
+
+
+def tarball_name(version, prefix=TARBALL_PREFIXES[0]):
+    return f"{prefix}-{version}.tar.gz"
 
 
 def _get(url, limit=MAX_DOWNLOAD, opener=None):
     req = urllib.request.Request(url, headers={"Accept": "application/vnd.github+json",
-                                               "User-Agent": "claude-control-agent"})
+                                               "User-Agent": "benchyard-agent"})
     try:
         with (opener or urllib.request.urlopen)(req, timeout=60) as r:
             data = r.read(limit + 1)
@@ -120,11 +128,13 @@ def expected_hash(sums_text, name):
 
 
 def unpack(tar_path, dest, version):
-    """Unpacks claude-control-<version>/ from the tarball into `dest` (which must not exist).
-    Refuses links, devices, absolute paths and anything outside that one top folder."""
-    top = f"claude-control-{version}"
+    """Unpacks benchyard-agent-<version>/ (or claude-control-<version>/) from the tarball into `dest` (which must
+    not exist). Refuses links, devices, absolute paths and anything outside that one top folder."""
     with tarfile.open(tar_path, "r:gz") as tf:
         members = tf.getmembers()
+        tops = {Path(m.name).parts[0] for m in members if Path(m.name).parts}
+        tops_ok = [f"{p}-{version}" for p in TARBALL_PREFIXES if f"{p}-{version}" in tops]
+        top = tops_ok[0] if len(tops) == 1 and tops_ok else f"{TARBALL_PREFIXES[0]}-{version}"
         for m in members:
             parts = Path(m.name).parts
             if (not parts or parts[0] != top or ".." in parts or Path(m.name).is_absolute()
@@ -170,14 +180,17 @@ def install(rel, base=None, fetch=_get):
     """Downloads, verifies and unpacks release `rel` and makes it current. Returns the version."""
     base = base or base_dir()
     version = rel["version"]
-    name = tarball_name(version)
-    url, sums_url = rel["assets"].get(name), rel["assets"].get("SHA256SUMS")
-    if not url or not sums_url:
-        raise UpdateError(f"release {rel['tag']} has no {name} and SHA256SUMS; not updating")
+    sums_url = rel["assets"].get("SHA256SUMS")
+    names = [n for n in (tarball_name(version, p) for p in TARBALL_PREFIXES) if rel["assets"].get(n)]
+    if not names or not sums_url:
+        raise UpdateError(f"release {rel['tag']} has no {tarball_name(version)} and SHA256SUMS; not updating")
     base.mkdir(parents=True, exist_ok=True)
-    want = expected_hash(fetch(sums_url, 64 * 1024).decode("utf-8", "replace"), name)
-    if not want:
-        raise UpdateError(f"SHA256SUMS of {rel['tag']} has no line for {name}; not updating")
+    sums = fetch(sums_url, 64 * 1024).decode("utf-8", "replace")
+    # The first tarball that has its own line in SHA256SUMS; a line for the other name never vouches for it.
+    name = next((n for n in names if expected_hash(sums, n)), None)
+    if not name:
+        raise UpdateError(f"SHA256SUMS of {rel['tag']} has no line for {names[0]}; not updating")
+    url, want = rel["assets"][name], expected_hash(sums, name)
     data = fetch(url)
     got = hashlib.sha256(data).hexdigest()
     if got != want:
@@ -205,7 +218,7 @@ def rollback(base=None):
 
 
 def activate(base=None, detached=False):
-    """Runs the now-current version's `install.sh --activate` (units, claude-rc symlink, restart).
+    """Runs the now-current version's `install.sh --activate` (units, the benchyard-agent and claude-rc links, restart).
     From the page it runs detached in its own unit a moment later, so the HTTP answer gets out and
     the page's restart doesn't cut it off."""
     script = (base or base_dir()) / "current" / "install.sh"
@@ -240,7 +253,7 @@ def main(argv):
         if cmd == "check":
             info = check()
             if info["available"]:
-                print(f"{info['current']} installed; {info['latest']} is available (claude-rc update).")
+                print(f"{info['current']} installed; {info['latest']} is available (benchyard-agent update).")
             else:
                 print(f"{info['current']} installed; up to date.")
         elif cmd == "update":
@@ -253,7 +266,7 @@ def main(argv):
             print("use: agent_update.py check | update | rollback", file=sys.stderr)
             return 1
     except UpdateError as e:
-        print(f"claude-rc update: {e}", file=sys.stderr)
+        print(f"benchyard-agent update: {e}", file=sys.stderr)
         return 1
     return 0
 

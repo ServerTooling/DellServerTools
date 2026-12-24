@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""claude-rc agent: the JSON API (no web page) the DellServerTools app uses to run claude-rc (Claude Code
+"""Benchyard Agent: the JSON API (no web page) the Benchyard app uses to run Remote Control (Claude Code
 Remote Control) for the folders in ~/repos. The contract is ../API.md.
 
 Security model (all of these, in this order)
@@ -9,7 +9,7 @@ Security model (all of these, in this order)
     owner are allowed (anyone else on the tailnet, or anything without that
     header, gets 403).
   * /api/v1 requests must be signed by a paired device (devices.py): HMAC-SHA256 with the
-    secret the app handed over when it paired with a one-time `claude-rc pair` code.
+    secret the app handed over when it paired with a one-time `benchyard-agent pair` code.
   * POSTs need a custom header (X-Requested-With: claude-rc-web).
   * Actions only take a folder name from the list (no paths, no commands), a key from a
     short allowlist, or a validated GitHub owner/repo. Permission modes are never offered.
@@ -83,7 +83,7 @@ def allowed_logins():
     if not allowed:
         owner = tailnet_owner()
         if not owner:
-            sys.exit("claude-rc agent: can't read this machine's Tailscale owner; set RC_WEB_ALLOW.")
+            sys.exit("Benchyard Agent: can't read this machine's Tailscale owner; set RC_WEB_ALLOW.")
         allowed = {owner.lower()}
     return allowed
 
@@ -1048,7 +1048,7 @@ class Handler(BaseHTTPRequestHandler):
         if not devices.valid_secret(secret_hex):
             return self._json(400, {"error": "secret must be 64 lowercase hex characters", "code": "bad_secret"})
         if not self.server.codes.redeem(code):
-            return self._json(403, {"error": "Wrong or expired code. Run `claude-rc pair` on the PC for a new one.",
+            return self._json(403, {"error": "Wrong or expired code. Run `benchyard-agent pair` on the PC for a new one.",
                                     "code": "bad_code"})
         self.server.store.add(name, secret_hex)
         self._note_app_version(name)
@@ -1094,19 +1094,19 @@ def parse_github(text):
 def main():
     allowed = allowed_logins()
     srv = Agent(("127.0.0.1", PORT), allowed)
-    print(f"claude-rc agent {agent_update.installed_version()} on http://127.0.0.1:{PORT} for "
+    print(f"Benchyard Agent {agent_update.installed_version()} on http://127.0.0.1:{PORT} for "
           f"{', '.join(sorted(allowed))}; folders under {', '.join(map(str, ROOTS))}", flush=True)
     # The Home assistant's folder is there from the start; nothing runs in it until the user writes.
     problem = assistant.setup(chat.trusted)
     if problem:
-        print(f"claude-rc agent: Home assistant: {problem}", file=sys.stderr, flush=True)
+        print(f"Benchyard Agent: Home assistant: {problem}", file=sys.stderr, flush=True)
     # Chats left on the previous version's code by an update move to this code now, or once Claude is done.
     threading.Thread(target=chat.refresh_all, args=(ENV,), daemon=True).start()
     threading.Thread(target=LOGS.run, daemon=True).start()  # does nothing until the app sets up Loki
     try:
         RUNS.recover()  # before any request, so it can't meet a build being started
     except Exception as e:  # a broken run history must not keep the agent down
-        print(f"claude-rc agent: builds: {type(e).__name__}", file=sys.stderr, flush=True)
+        print(f"Benchyard Agent: builds: {type(e).__name__}", file=sys.stderr, flush=True)
     srv.serve_forever()
 
 

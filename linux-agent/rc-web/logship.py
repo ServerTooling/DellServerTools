@@ -198,7 +198,7 @@ class Shipper:
 
     def _fail(self, sentence):
         if sentence != self.last_error:  # once per new problem, not every round
-            print(f"claude-rc agent: logs: {sentence}", file=sys.stderr, flush=True)
+            print(f"Benchyard Agent: logs: {sentence}", file=sys.stderr, flush=True)
         self.last_error = sentence
 
     @staticmethod
