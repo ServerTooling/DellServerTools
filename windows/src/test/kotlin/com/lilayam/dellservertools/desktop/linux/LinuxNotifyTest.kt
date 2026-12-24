@@ -8,7 +8,7 @@ import org.junit.jupiter.api.Test
 class LinuxNotifyTest {
     @Test
     fun `the notification has an Open button and the text after --`() {
-        assertEquals(listOf("notify-send", "--app-name=Dell Server Tools", "--urgency=critical", "--action=open=Open", "--wait",
+        assertEquals(listOf("notify-send", "--app-name=Benchyard", "--urgency=critical", "--action=open=Open", "--wait",
             "--", "-title", "text"), LinuxNotify.command("-title", "text", LinuxNotify.Urgency.CRITICAL))
     }
 

@@ -55,7 +55,7 @@ data class ClaudeHostUiState(
 )
 
 /**
- * A Linux PC's claude-rc agent: its folders and their Remote Control sessions (the Control Deck), host health, folder
+ * A Linux PC's Benchyard Agent: its folders and their Remote Control sessions (the Control Deck), host health, folder
  * disk use and worktrees, creating folders and the agent's own update. A port of the Android `ClaudeHostViewModel`.
  */
 class ClaudeHostController(

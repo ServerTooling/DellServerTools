@@ -73,9 +73,9 @@ object ClaudeAccess {
         return RunnersClient.signed(profile.host, profile.port, profile.deviceName, secret)
     }
 
-    fun pairCommand(type: ServerType) = if (type == ServerType.RUNNER_MANAGER) "gh-runner-manager pair" else "claude-rc pair"
+    fun pairCommand(type: ServerType) = if (type == ServerType.RUNNER_MANAGER) "gh-runner-manager pair" else "benchyard-agent pair"
 
-    /** E.g. `WORKSTATION-a1b2`: readable in `claude-rc devices list`, unique enough not to replace another device. */
+    /** E.g. `WORKSTATION-a1b2`: readable in `benchyard-agent devices list`, unique enough not to replace another device. */
     fun newDeviceName(computerName: String = localComputerName()): String {
         val base = computerName.replace(Regex("[^A-Za-z0-9._-]+"), "-").trim('-', '.', '_').take(50).ifBlank { "windows" }
         return "$base-${ClaudeSigner.newNonce().take(4)}"
@@ -88,7 +88,7 @@ object ClaudeAccess {
 data class PairingState(val busy: Boolean = false, val error: String? = null)
 
 /**
- * Saves a Linux PC or a GitHub runner manager, pairing it first when a `claude-rc pair` / `gh-runner-manager pair`
+ * Saves a Linux PC or a GitHub runner manager, pairing it first when a `benchyard-agent pair` / `gh-runner-manager pair`
  * code is given (ServersViewModel.saveLinuxPc).
  */
 class ClaudePairingController(
@@ -169,7 +169,7 @@ class ClaudePairingController(
 }
 
 /**
- * A Linux PC running the claude-rc agent: name, Tailscale host and port, and the one-time pairing code. No username or
+ * A Linux PC running the Benchyard Agent: name, Tailscale host and port, and the one-time pairing code. No username or
  * password: the agent trusts the PC owner's Tailscale identity plus the secret made when pairing.
  */
 @Composable
@@ -211,8 +211,8 @@ fun LinuxPcEditScreen(
                     "over Tailscale. Set the PC up once with gh-runner-manager-setup.sh (pve-runners/ in this app's " +
                     "repository), then run `gh-runner-manager pair` there and enter the code it prints."
             } else {
-                "Manages Claude Code Remote Control and in-app chats on a Linux PC running the claude-rc agent " +
-                    "(linux-agent/ in this app's repository), over Tailscale. On the PC, run `claude-rc pair` and enter " +
+                "Manages Claude Code Remote Control and in-app chats on a Linux PC running the Benchyard Agent " +
+                    "(linux-agent/ in this app's repository), over Tailscale. On the PC, run `benchyard-agent pair` and enter " +
                     "the code it prints."
             },
             style = MaterialTheme.typography.bodySmall,
@@ -252,7 +252,7 @@ fun LinuxPcEditScreen(
         if (profileId != null) {
             Text(
                 "Deleting the PC here removes this computer's pairing secret. To revoke it on the PC too, run " +
-                    "`${if (manager) "gh-runner-manager" else "claude-rc"} devices revoke ${original.deviceName.ifBlank { "NAME" }}` there.",
+                    "`${if (manager) "gh-runner-manager" else "benchyard-agent"} devices revoke ${original.deviceName.ifBlank { "NAME" }}` there.",
                 style = MaterialTheme.typography.bodySmall,
             )
         }

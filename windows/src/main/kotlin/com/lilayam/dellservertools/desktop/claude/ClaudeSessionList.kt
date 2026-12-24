@@ -15,7 +15,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
-/** What the user reads when a call to the claude-rc agent fails (the Android view models' `describe`). */
+/** What the user reads when a call to the Benchyard Agent fails (the Android view models' `describe`). */
 object ClaudeErrors {
     /** The agent no longer accepts this computer's signature: it must pair again. */
     fun needsPairing(e: Throwable) = e is ClaudeApiException && e.code in setOf("unknown_device", "bad_signature", "unsigned")
@@ -28,7 +28,7 @@ object ClaudeErrors {
         return when {
             e is ClaudeApiException -> when (e.code) {
                 "unknown_device", "bad_signature", "unsigned" ->
-                    "This PC doesn't know this computer any more. Edit the PC and pair again (claude-rc pair)."
+                    "This PC doesn't know this computer any more. Edit the PC and pair again (benchyard-agent pair)."
                 "skew" -> "This computer's clock is more than a minute off the PC's. Set both to automatic time."
                 "forbidden" -> "The PC refused this computer's Tailscale account. Sign in to Tailscale as the PC's owner."
                 "not_trusted" -> e.message ?: ("Claude hasn't been trusted in this folder yet. Start Remote Control once " +

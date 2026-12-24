@@ -71,6 +71,48 @@ class WindowsUpdateTest {
         assertTrue(paths.isNotEmpty() && paths.none { "latest" in it })
     }
 
+    private fun assets(vararg names: String) =
+        """{"tag_name":"windows-v1.0.0","html_url":"p","assets":[""" +
+            names.joinToString(",") { """{"name":"$it","browser_download_url":"https://example.invalid/$it"}""" } + "]}"
+
+    private fun newest(vararg names: String) = WindowsUpdate.parseNewest("[${assets(*names)}]")
+
+    @Test
+    fun `a release under the old name or the new name is found`() {
+        assertEquals("https://example.invalid/DellServerTools-1.0.0.msi", newest("DellServerTools-1.0.0.msi", "DellServerTools-1.0.0.msi.sha256")?.msiUrl)
+        assertEquals("https://example.invalid/Benchyard-1.0.0.msi", newest("Benchyard-1.0.0.msi", "Benchyard-1.0.0.msi.sha256")?.msiUrl)
+    }
+
+    @Test
+    fun `with both names published the new one and its own checksum are used, in any order`() {
+        val both = arrayOf("DellServerTools-1.0.0.msi", "DellServerTools-1.0.0.msi.sha256", "Benchyard-1.0.0.msi", "Benchyard-1.0.0.msi.sha256")
+        for (names in listOf(both.toList(), both.reversed())) {
+            val r = newest(*names.toTypedArray())!!
+            assertEquals("https://example.invalid/Benchyard-1.0.0.msi", r.msiUrl)
+            assertEquals("https://example.invalid/Benchyard-1.0.0.msi.sha256", r.sha256Url)
+        }
+    }
+
+    @Test
+    fun `a checksum of the other name never validates a package`() {
+        assertNull(newest("Benchyard-1.0.0.msi", "DellServerTools-1.0.0.msi.sha256"))
+        // The complete old pair is still usable when the new package lacks its checksum.
+        val r = newest("Benchyard-1.0.0.msi", "DellServerTools-1.0.0.msi", "DellServerTools-1.0.0.msi.sha256")!!
+        assertEquals("https://example.invalid/DellServerTools-1.0.0.msi", r.msiUrl)
+        assertEquals("https://example.invalid/DellServerTools-1.0.0.msi.sha256", r.sha256Url)
+    }
+
+    @Test
+    fun `the installer script reads the version from either file name`() {
+        for (prefix in listOf("Benchyard", "DellServerTools")) {
+            var script = ""
+            WindowsUpdate.launchInstaller(File("/tmp/$prefix-1.2.3.msi"), pid = 1, appExe = null) { cmd ->
+                script = String(java.util.Base64.getDecoder().decode(cmd.last()), Charsets.UTF_16LE)
+            }
+            assertTrue("install-1.2.3.log" in script, script)
+        }
+    }
+
     @Test
     fun `a release without an msi and checksum is ignored`() {
         serve("""{"tag_name":"windows-v1.0.0","assets":[{"name":"notes.txt","browser_download_url":"x"}]}""")

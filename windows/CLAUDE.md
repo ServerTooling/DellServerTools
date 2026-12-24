@@ -22,7 +22,7 @@ connections, tests for every behavior, no new dependencies without justification
 
 ## Ubuntu (`desktop/linux/`, `voice/LinuxSpeech.kt`, `update/LinuxUpdate.kt`)
 
-Per-user install, no root: `~/.local/share/dellservertools/app/<version>` with a `current` symlink and the launcher
+Per-user install, no root: `~/.local/share/benchyard/app/<version>` with a `current` symlink and the launcher
 `current/bin/DellServerTools` (`packaging/linux/install.sh`). An installed copy adds the menu entry and the Thunar
 "Send To" and Nautilus "Scripts" entries (`--remember <files>`, the stand-in for Explorer's Send to). Windows ->
 Linux: DPAPI -> libsecret keyring; MSI + msiexec -> verified tarball, unpacked beside the running version, `current`

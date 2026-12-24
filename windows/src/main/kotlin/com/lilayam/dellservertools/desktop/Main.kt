@@ -99,7 +99,7 @@ private fun runApp(services: Services, woken: Boolean) = application {
     }
     // App updates: checked at start and every few hours while the app sits in the tray; news goes to the tray.
     val updates = remember {
-        UpdateController(scope, announce = { notify("Dell Server Tools", it, Notification.Type.Info) })
+        UpdateController(scope, announce = { notify("Benchyard", it, Notification.Type.Info) })
     }
     LaunchedEffect(updates) { updates.startPeriodic() }
     var window by remember { mutableStateOf<ComposeWindow?>(null) }
@@ -116,12 +116,12 @@ private fun runApp(services: Services, woken: Boolean) = application {
         Tray(
             icon = TrayDot,
             state = tray,
-            tooltip = "Dell Server Tools",
+            tooltip = "Benchyard",
             // A click on a notification (or a double click on the icon): the last alert's session in the Claude app,
             // else its PC's Control Deck here.
             onAction = { if (!alerts.openLast()) showWindow() },
             menu = {
-                Item("Open Dell Server Tools", onClick = { showWindow() })
+                Item("Open Benchyard", onClick = { showWindow() })
                 // Windows' stand-in for sharing text to the app: what's on the clipboard, as a Claude memory.
                 Item("Remember clipboard text", onClick = {
                     clipboardText()?.let { services.share.offer(com.lilayam.dellservertools.desktop.share.SharedText(it)) }
@@ -132,7 +132,7 @@ private fun runApp(services: Services, woken: Boolean) = application {
             },
         )
     }
-    Window(onCloseRequest = ::exitApplication, state = windowState, title = "Dell Server Tools") {
+    Window(onCloseRequest = ::exitApplication, state = windowState, title = "Benchyard") {
         window = this.window
         // Minimized, or behind another app's window: the deck keeps refreshing, but the tray must still announce.
         val shown = !windowState.isMinimized && LocalWindowInfo.current.isWindowFocused

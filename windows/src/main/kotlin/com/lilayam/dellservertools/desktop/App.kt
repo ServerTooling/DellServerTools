@@ -26,7 +26,7 @@ sealed interface Screen {
     data class IdracPreview(val profileId: String) : Screen
     data class Proxmox(val profileId: String) : Screen
     data class Runners(val profileId: String) : Screen
-    /** Add (null) or edit a Linux PC running the claude-rc agent, pairing it. */
+    /** Add (null) or edit a Linux PC running the Benchyard Agent, pairing it. */
     data class LinuxPcEdit(val profileId: String?, val type: ServerType = ServerType.LINUX_CLAUDE) : Screen
     data class ClaudeHost(val profileId: String) : Screen
     data class Memory(val profileId: String, val open: String? = null) : Screen

@@ -10,7 +10,7 @@ import org.junit.jupiter.api.Test
 
 class LinuxInstallTest {
     private val tmp: File = Files.createTempDirectory("dst-linux").toFile().also { it.deleteOnExit() }
-    private val root = File(tmp, "data/dellservertools")
+    private val root = File(tmp, "data/benchyard")
 
     @Test
     fun `data home follows XDG_DATA_HOME then the home folder`() {

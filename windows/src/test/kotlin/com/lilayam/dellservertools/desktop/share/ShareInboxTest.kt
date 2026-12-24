@@ -50,9 +50,24 @@ class ShareInboxTest {
     @Test
     fun `the Send to shortcut script quotes paths for PowerShell`() {
         val s = SendToShortcut.script(File("C:\\Users\\o'brien\\SendTo\\${SendToShortcut.NAME}"), "C:\\Apps\\DellServerTools.exe")
-        assertTrue(s.contains("'C:\\Users\\o''brien\\SendTo\\Claude memory (Dell Server Tools).lnk'"), s)
+        assertTrue(s.contains("'C:\\Users\\o''brien\\SendTo\\Claude memory (Benchyard).lnk'"), s)
         assertTrue(s.contains("\$s.Arguments = '--remember'"), s)
         assertEquals(File("C:\\Roaming", "Microsoft\\Windows\\SendTo"), SendToShortcut.folder(mapOf("APPDATA" to "C:\\Roaming")))
         assertNull(SendToShortcut.folder(emptyMap()))
+    }
+
+    @Test
+    fun `the renamed Send to shortcut replaces the one of the earlier name`() {
+        val sendTo = File(dir, "SendTo").apply { mkdirs() }
+        val old = File(sendTo, SendToShortcut.LEGACY_NAME).apply { writeText("old") }
+        val created = mutableListOf<File>()
+        SendToShortcut.ensure(sendTo, "C:\\Apps\\DellServerTools.exe") { created += it; it.writeText("new") }
+        assertFalse(old.exists())
+        assertEquals(listOf(File(sendTo, "Claude memory (Benchyard).lnk")), created)
+        // Already there: nothing is made again, and a leftover old one is still removed.
+        old.writeText("old again")
+        SendToShortcut.ensure(sendTo, "C:\\Apps\\DellServerTools.exe") { created += it }
+        assertFalse(old.exists())
+        assertEquals(1, created.size)
     }
 }
