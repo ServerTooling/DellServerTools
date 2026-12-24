@@ -1,20 +1,35 @@
 # CLAUDE.md (windows/)
 
-Windows desktop app: Kotlin + Compose Desktop (JVM), packaged with `compose.desktop` nativeDistributions. Read the
+Desktop app for Windows and Ubuntu: Kotlin + Compose Desktop (JVM), packaged with `compose.desktop` nativeDistributions. Read the
 root `CLAUDE.md` first; its rules (no real IPs/secrets, `192.0.2.x`, legacy iDRAC algorithms only for iDRAC
 connections, tests for every behavior, no new dependencies without justification) apply here.
 
-- Build/test from `windows/`: `./gradlew test`, `./gradlew run`, `./gradlew packageMsi` (Windows only).
+- Build/test from `windows/`: `./gradlew test`, `./gradlew run`, `./gradlew packageMsi` (Windows only), `./gradlew linuxTarball` (Linux release, `build/linux/`).
 - `core/` is shared with Android by source directory, not copied: never edit core for desktop needs; work around it
   in `desktop/`. Do not add Android-only code to core. Exclude `core/update/` (see build file).
 - `desktop/` holds controllers (`TerminalController`, `ProxmoxController`, ... plain classes on a `CoroutineScope`,
   testable without UI) and Compose screens. Screens hold wiring only; give widgets a `testTag`.
 - Controllers' scopes must use real threads (`rememberControllerScope`), never `rememberCoroutineScope`, or Compose
   UI tests never go idle.
-- Secrets: `SecretStore` + `SecretProtector` (DPAPI on Windows). Never plaintext, never logged.
+- Secrets: `SecretStore` + `SecretProtector` (DPAPI on Windows; on an installed Linux copy an AES key kept in the
+  login keyring through libsecret, `KeyringProtector`/`LibsecretKeyring`, with a key file only when there is no
+  keyring; tests and `./gradlew run` never touch the keyring). Never plaintext, never logged.
 - Tests run headless on Linux: JUnit 5 with kotlin.test, Compose UI via `runComposeUiTest`, fakes from the Android
   tree (copied by `syncSharedTests`). Never hit a live server.
-- Release stream: tag prefix `windows-v*` with `--latest=false`; only the Android workflow may mark "latest".
+- Release streams: tag prefixes `windows-v*` and `linux-v*`, both `--latest=false`; only the Android workflow may
+  mark "latest". Pick behaviour by OS only at the edges (`Services`, `Main.kt`, controller defaults) with
+  `LinuxInstall.isLinux`/`installedLauncher()`, and keep each OS's code callable from tests on Linux.
+
+## Ubuntu (`desktop/linux/`, `voice/LinuxSpeech.kt`, `update/LinuxUpdate.kt`)
+
+Per-user install, no root: `~/.local/share/dellservertools/app/<version>` with a `current` symlink and the launcher
+`current/bin/DellServerTools` (`packaging/linux/install.sh`). An installed copy adds the menu entry and the Thunar
+"Send To" and Nautilus "Scripts" entries (`--remember <files>`, the stand-in for Explorer's Send to). Windows ->
+Linux: DPAPI -> libsecret keyring; MSI + msiexec -> verified tarball, unpacked beside the running version, `current`
+switched atomically, restart via `setsid`; System.Speech -> `arecord` + `Endpointer` + whisper.cpp's `whisper-cli`
+(apt package `whisper.cpp`, model `ggml-base.en` downloaded once and checked against a pinned SHA-256) and
+`spd-say`; Task Scheduler -> one systemd user timer (`SystemdWake`, `Persistent=true`); tray notifications ->
+`notify-send` with an Open action (GNOME shows no AWT tray notifications, and usually no tray icon either).
 
 ## Parity checklist (Android screen -> desktop)
 
@@ -22,7 +37,7 @@ connections, tests for every behavior, no new dependencies without justification
 |---|---|
 | HomeScreen (profiles list/add/edit/delete, Hide/Show into a collapsed Hidden section) | done (`ProfilesScreen`, `ProfileEditScreen`; `Services.setHidden`) |
 | TerminalScreen + quick commands | done (`TerminalScreen`, with Paste script (`PasteScriptDialog`, load from a file) and the key bar (`TerminalKeyBar`)) |
-| IdracScreenScreen (console preview) | done (`IdracPreviewScreen`); auto-refresh missing |
+| IdracScreenScreen (console preview) | done (`IdracPreviewScreen`, with Android's "Auto" refresh every 3 s, on by default, paused while a certificate question is open) |
 | JNLP import | done (`JnlpImport`, "Import .jnlp" on the profiles screen, `FilePicker`) |
 | ProxmoxScreens / ProxmoxViewModel | done: login, TLS pinning (and certificate reconnect), nodes, guest cards (power actions + Details), node tools bar (`NodeToolsBar`, incl. Add storage), storage rows (open the storage screen), New CT/New VM/Restore, Host shell, Runners |
 | Guest detail + GuestActions, Create CT/VM, Edit guest, VmHardwareSections, Clone, Restore | done in `desktop/guests/` (`GuestsHost` + `GuestsController`, reached from the Proxmox screen's Details/New CT/New VM/Restore buttons). The detail's Shell (`pct enter`) and the Unlock... confirmation run their command in the SSH terminal (`Screen.Terminal.initialCommand`, as Android's `openShell`); Console (termproxy shell for CTs, VNC for VMs), Firewall and Graphs open the node tools over the detail |

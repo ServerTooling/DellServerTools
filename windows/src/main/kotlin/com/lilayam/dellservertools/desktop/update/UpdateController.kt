@@ -31,21 +31,26 @@ data class UpdateState(
 )
 
 /**
- * Android's updater for Windows: checks this app's own `windows-v*` releases when the app starts and every few hours
- * while it sits in the tray (a desktop app can run for weeks), and on request downloads the MSI and installs it
- * quietly: the app exits, a small PowerShell waits for it, runs msiexec without UI (the MSI installs per user, so no
- * admin prompt) and starts the new version. The installer's result is read back at the next start.
+ * Android's updater for the desktop: checks this app's own releases (`windows-v*`, or `linux-v*` on Linux) when the app
+ * starts and every few hours while it sits in the tray (a desktop app can run for weeks), and on request downloads the
+ * package and installs it quietly. Windows: the app exits, a small PowerShell waits for it, runs msiexec without UI
+ * (the MSI installs per user, so no admin prompt) and starts the new version. Linux: [LinuxUpdate] unpacks it into the
+ * per-user install and restarts. The result is read back at the next start.
  */
 class UpdateController(
     private val scope: CoroutineScope,
     private val installed: String = BuildInfo.version,
-    private val check: (String) -> WindowsRelease? = { WindowsUpdate.checkForUpdate(it) },
+    private val check: (String) -> WindowsRelease? = {
+        if (com.lilayam.dellservertools.desktop.linux.LinuxInstall.isLinux) LinuxUpdate.checkForUpdate(it) else WindowsUpdate.checkForUpdate(it)
+    },
     private val download: (WindowsRelease, File, (Float) -> Unit) -> Unit = { r, f, p -> WindowsUpdate.download(r, f, p) },
-    private val launch: (File) -> Unit = { WindowsUpdate.launchInstaller(it) },
+    private val launch: (File) -> Unit = { if (com.lilayam.dellservertools.desktop.linux.LinuxInstall.isLinux) LinuxUpdate.install(it) else WindowsUpdate.launchInstaller(it) },
     private val downloadDir: File = File(System.getProperty("java.io.tmpdir"), "DellServerTools-update"),
     private val now: () -> Long = System::currentTimeMillis,
     /** Tray notifications: a newly found version, and the answer to a check started from the tray. */
     private val announce: (String) -> Unit = {},
+    /** The download's file name: Linux's tarball or Windows' MSI (the default [check] and [launch] follow the OS too). */
+    private val linux: Boolean = com.lilayam.dellservertools.desktop.linux.LinuxInstall.isLinux,
 ) {
     private val _state = MutableStateFlow(UpdateState(installedVersion = installed, message = lastInstallResult()))
     val state: StateFlow<UpdateState> = _state.asStateFlow()
@@ -111,7 +116,7 @@ class UpdateController(
         if (_state.value.progress != null) return
         _state.update { it.copy(progress = -1f, error = null, message = null) }
         scope.launch(Dispatchers.IO) {
-            val file = File(downloadDir, "DellServerTools-${release.displayName}.msi")
+            val file = File(downloadDir, if (linux) LinuxUpdate.fileName(release) else "DellServerTools-${release.displayName}.msi")
             runCatching {
                 download(release, file) { p -> _state.update { it.copy(progress = p) } }
                 downloadDir.mkdirs()

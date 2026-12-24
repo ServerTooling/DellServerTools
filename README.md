@@ -12,6 +12,7 @@ This repository holds every component, each in its own folder with its own relea
 | [`android/`](android) | the app | `v<x.y.z>` on every app change to `main` (numbered automatically); always the "latest" release |
 | [`linux-agent/`](linux-agent) | claude-rc agent for Linux PCs | `linux-agent-v<x.y.z>` on every change to `main` (numbered automatically) |
 | [`pve-runners/`](pve-runners) | ephemeral GitHub Actions runners on the Proxmox host (Go service) | `pve-runners-v<x.y.z>` on every runner change to `main`, `pve-runners-template-…` images |
+| [`windows/`](windows) | desktop app for Windows and Ubuntu (same features as the app) | `windows-v<x.y.z>` (MSI) and `linux-v<x.y.z>` (tarball) on every desktop change to `main` |
 | [`pc-console/`](pc-console) | Windows launcher for the iDRAC6 Java console | none (run from a checkout) |
 
 ## Features
@@ -92,6 +93,21 @@ installer and updates install without a prompt. Android only installs an update 
 as the installed app. A debug build from your own PC installs beside it as **DST Debug**
 (`com.lilayam.dellservertools.debug`) instead of replacing it. If you'd rather not have the app check, [Obtainium](https://github.com/ImranR98/Obtainium)
 can track this repository's releases instead.
+
+### Ubuntu desktop
+
+The desktop app (in [`windows/`](windows)) also runs on Ubuntu, for a PC that stays on Tailscale instead of your
+phone. Download `DellServerTools-linux-<version>.tar.gz` from the newest `linux-v*` release, then:
+
+```bash
+tar -xzf DellServerTools-linux-*.tar.gz
+DellServerTools-linux-*/install.sh
+```
+
+It installs for your user only (no sudo) into `~/.local/share/dellservertools`, adds **Dell Server Tools** to the
+app menu, and updates itself from later `linux-v*` releases (checksum checked). For dictation in speak mode, install
+whisper.cpp once: `sudo apt install whisper.cpp` (speech stays on the PC; the app downloads its English model, 148 MB,
+the first time). To uninstall, see the top of `install.sh`.
 
 ## Setup
 
@@ -226,6 +242,11 @@ reads `releases/latest`.
   needs no secret of its own; a leak of that key would let someone sign both app updates and pve-runners
   updates and images (see [its README](pve-runners/README.md#releases-maintainers)).
   Its tests run on changes to `pve-runners/` ([pve-runners.yml](.github/workflows/pve-runners.yml)).
+- **Desktop app** ([windows-release.yml](.github/workflows/windows-release.yml),
+  [linux-release.yml](.github/workflows/linux-release.yml)): every push to `main` that changes `windows/` or the
+  shared core publishes `windows-v<x.y.z>` (MSI) and `linux-v<x.y.z>` (`DellServerTools-linux-<x.y.z>.tar.gz`), each
+  with a `.sha256`; major.minor from `windows/VERSION`, patch from the run number. Each copy updates only from its own
+  prefix.
 - A new component follows the same pattern: its own tag prefix, path-filtered CI, `--latest=false`.
 
 App releases: the [Release workflow](.github/workflows/release.yml) publishes the APK. The APK asset is

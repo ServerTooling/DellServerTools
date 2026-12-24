@@ -7,7 +7,7 @@ import java.net.URL
 import java.security.MessageDigest
 import org.json.JSONArray
 
-/** A published Windows build: the release's MSI and its SHA-256 checksum asset. */
+/** A published desktop build: the release's package (the MSI, or the Linux `.tar.gz`) and its SHA-256 checksum asset. */
 data class WindowsRelease(val version: List<Int>, val tag: String, val msiUrl: String, val sha256Url: String, val pageUrl: String) {
     val displayName: String get() = version.joinToString(".")
 }
@@ -39,23 +39,31 @@ object WindowsUpdate {
         return false
     }
 
-    /** The newest non-draft, non-prerelease `windows-v*` release that has an MSI and a checksum, or null. */
-    fun parseNewest(json: String): WindowsRelease? {
+    /**
+     * The newest non-draft, non-prerelease release tagged [prefix] that has a package matching [asset] and a checksum
+     * ending in [sumSuffix], or null. The defaults are the Windows stream; [LinuxUpdate] passes its own.
+     */
+    fun parseNewest(
+        json: String,
+        prefix: String = TAG_PREFIX,
+        asset: Regex = msiName,
+        sumSuffix: String = ".msi.sha256",
+    ): WindowsRelease? {
         val releases = JSONArray(json)
         var best: WindowsRelease? = null
         for (i in 0 until releases.length()) {
             val r = releases.getJSONObject(i)
             val tag = r.optString("tag_name")
-            if (!tag.startsWith(TAG_PREFIX) || r.optBoolean("draft") || r.optBoolean("prerelease")) continue
-            val version = parseVersion(tag.removePrefix(TAG_PREFIX)) ?: continue
+            if (!tag.startsWith(prefix) || r.optBoolean("draft") || r.optBoolean("prerelease")) continue
+            val version = parseVersion(tag.removePrefix(prefix)) ?: continue
             val assets = r.optJSONArray("assets") ?: continue
             var msi: String? = null
             var sum: String? = null
             for (j in 0 until assets.length()) {
                 val a = assets.getJSONObject(j)
                 val name = a.optString("name")
-                if (msiName.matches(name)) msi = a.optString("browser_download_url")
-                if (name.endsWith(".msi.sha256")) sum = a.optString("browser_download_url")
+                if (asset.matches(name)) msi = a.optString("browser_download_url")
+                if (name.endsWith(sumSuffix)) sum = a.optString("browser_download_url")
             }
             if (msi == null || sum == null) continue
             if (best == null || isNewer(version, best.version)) {
@@ -65,8 +73,12 @@ object WindowsUpdate {
         return best
     }
 
-    /** The newest Windows release if it is newer than [installed], else null. */
-    fun checkForUpdate(installed: String, url: String = RELEASES_URL): WindowsRelease? {
+    /** The newest release ([parse] picks the stream, Windows by default) if it is newer than [installed], else null. */
+    fun checkForUpdate(
+        installed: String,
+        url: String = RELEASES_URL,
+        parse: (String) -> WindowsRelease? = { parseNewest(it) },
+    ): WindowsRelease? {
         val current = parseVersion(installed) ?: return null
         val conn = open(url)
         conn.setRequestProperty("Accept", "application/vnd.github+json")
@@ -76,10 +88,10 @@ object WindowsUpdate {
         } finally {
             conn.disconnect()
         }
-        return parseNewest(body)?.takeIf { isNewer(it.version, current) }
+        return parse(body)?.takeIf { isNewer(it.version, current) }
     }
 
-    /** Downloads the MSI to [dest] and verifies its SHA-256; deletes it and throws when it does not match. */
+    /** Downloads the package to [dest] and verifies its SHA-256; deletes it and throws when it does not match. */
     fun download(release: WindowsRelease, dest: File, onProgress: (Float) -> Unit = {}) {
         val expected = fetchText(release.sha256Url).trim().substringBefore(' ').lowercase()
         if (!Regex("[0-9a-f]{64}").matches(expected)) throw IOException("The checksum file is not a SHA-256")

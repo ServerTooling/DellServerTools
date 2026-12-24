@@ -145,6 +145,30 @@ class AppUiTest {
     }
 
     @Test
+    fun `iDRAC screen preview refreshes itself while Auto is on and stops when it is off`() = runComposeUiTest {
+        val web = FakeIdracWeb()
+        try {
+            val s = services()
+            val p = ServerProfile(type = ServerType.IDRAC6, name = "idrac", host = "127.0.0.1", username = "root", webPort = web.port, rememberPassword = true)
+            s.save(p, "calvin")
+            s.trust.save(IdracPreviewController.tlsId(p), PinnedTls.fingerprint(web.certificate.certificate))
+            setContent { App(s) }
+            onNodeWithTag("preview:idrac").performClick()
+            waitUntil(timeoutMillis = 10_000) { runCatching { onNodeWithTag("previewImage").assertIsDisplayed() }.isSuccess }
+            waitUntil(timeoutMillis = 20_000) { web.captures.get() >= 3 }
+
+            onNodeWithTag("autoRefresh").performClick()
+            waitForIdle()
+            Thread.sleep(500) // a refresh already started may still land
+            val count = web.captures.get()
+            Thread.sleep(PREVIEW_AUTO_REFRESH_MS + 1_000)
+            assertEquals(count, web.captures.get(), "no refresh with Auto off")
+        } finally {
+            web.close()
+        }
+    }
+
+    @Test
     fun `Proxmox screen lists guests and power buttons call the API`() = runComposeUiTest {
         val pve = FakeProxmox()
         try {
@@ -308,6 +332,7 @@ class UpdateUiTest {
         val controller = com.lilayam.dellservertools.desktop.update.UpdateController(
             scope, installed = "0.1.0", check = { release },
             download = { _, f, _ -> downloaded = f }, launch = { launched = it }, downloadDir = Files.createTempDirectory("dst-dl").toFile(),
+            linux = false,
         )
         setContent { App(s, controller) { exited = true } }
         waitUntil(timeoutMillis = 10_000) { runCatching { onNodeWithTag("updateBanner").assertIsDisplayed() }.isSuccess }

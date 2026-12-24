@@ -331,12 +331,22 @@ fun IdracPreviewScreen(services: Services, profile: ServerProfile, onBack: () ->
         val scope = rememberControllerScope()
         val controller = remember { IdracPreviewController(scope, services.trust) }
         val state by controller.state.collectAsState()
+        // "Auto" refreshes every few seconds, as on Android (IdracPreviewController.startAuto).
+        var auto by remember { mutableStateOf(true) }
         LaunchedEffect(Unit) { controller.refresh(profile, password) }
+        androidx.compose.runtime.DisposableEffect(auto) {
+            if (auto) controller.startAuto(profile, password)
+            onDispose { controller.stopAuto() }
+        }
         Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(onClick = onBack, modifier = Modifier.testTag("back")) { Text("Back") }
                 Button(onClick = { controller.refresh(profile, password) }, enabled = !state.loading, modifier = Modifier.testTag("refreshPreview")) {
                     Text(if (state.loading) "Loading..." else "Refresh")
+                }
+                Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                    Checkbox(auto, { auto = it }, Modifier.testTag("autoRefresh"))
+                    Text("Auto")
                 }
             }
             state.error?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.testTag("previewError")) }

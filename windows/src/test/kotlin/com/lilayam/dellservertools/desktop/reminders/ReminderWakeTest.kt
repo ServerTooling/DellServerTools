@@ -72,4 +72,21 @@ class ReminderWakeTest {
         assertEquals("PowerShell exited with 1: Access is denied.", TaskSchedulerWake.failure(1, "Access is denied.\r\n"))
         assertEquals("PowerShell exited with 1: (no output)", TaskSchedulerWake.failure(1, ""))
     }
+
+    @Test
+    fun `Linux sets one persistent systemd user timer and replaces it`() {
+        val runs = CopyOnWriteArrayList<List<String>>()
+        val w = SystemdWake("/home/u/.local/share/dellservertools/current/bin/DellServerTools", { utc }, run = { runs += it; 0 })
+        w.set(now + hour)
+        // Only timers: the service may be the app a reminder woke, and stopping it would kill that app.
+        assertEquals(listOf("systemctl", "--user", "stop", "dellservertools-reminder-*.timer"), runs[0])
+        val schedule = runs[1]
+        assertTrue("--unit=dellservertools-reminder-${(now + hour) / 1000}" in schedule)
+        assertTrue("--on-calendar=2026-12-07 13:00:00" in schedule)
+        assertTrue("--timer-property=Persistent=true" in schedule)
+        assertEquals(listOf("/home/u/.local/share/dellservertools/current/bin/DellServerTools", TaskSchedulerWake.WAKE_ARG), schedule.takeLast(2))
+        runs.clear()
+        w.set(null)
+        assertEquals(1, runs.size, "no reminder left: the timer is only stopped")
+    }
 }

@@ -99,7 +99,7 @@ class FileChatCache(private val dir: File) : ChatCache {
 
 /**
  * In-app chat with Claude Code in one folder of a Linux PC (linux-agent/API.md, "In-app chats"), typed. A port of the
- * Android `ClaudeChatViewModel`, with speak mode (Windows speech recognition and voice, [WindowsSpeech]) and its
+ * Android `ClaudeChatViewModel`, with speak mode (Windows speech, or whisper.cpp and Speech Dispatcher on Linux) and its
  * permission-mode picker (only the agent's four modes, never one that skips
  * permission checks; model and effort stay with the Claude app).
  */
@@ -107,9 +107,16 @@ class ClaudeChatController(
     private val scope: CoroutineScope,
     /** Where chat histories and downloaded files go (the app-data folder). */
     private val dataDir: File,
-    /** Speak mode's engines: Windows speech in the app, [com.lilayam.dellservertools.testing.ScriptedSpeech] in tests. */
+    /**
+     * Speak mode's engines: Windows speech or, on Linux, [com.lilayam.dellservertools.desktop.voice.LinuxSpeech] in
+     * the app, [com.lilayam.dellservertools.testing.ScriptedSpeech] in tests.
+     */
     private val speech: () -> Pair<com.lilayam.dellservertools.core.voice.SpeechIn, com.lilayam.dellservertools.core.voice.SpeechOut> = {
-        com.lilayam.dellservertools.desktop.voice.WindowsSpeech().let { it to it }
+        if (com.lilayam.dellservertools.desktop.linux.LinuxInstall.isLinux) {
+            com.lilayam.dellservertools.desktop.voice.LinuxSpeech(com.lilayam.dellservertools.desktop.voice.WhisperModel(dataDir)).let { it to it }
+        } else {
+            com.lilayam.dellservertools.desktop.voice.WindowsSpeech().let { it to it }
+        }
     },
 ) {
     private val _state = MutableStateFlow(ClaudeChatUiState())
