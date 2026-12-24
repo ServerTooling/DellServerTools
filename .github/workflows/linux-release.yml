@@ -71,13 +71,13 @@ jobs:
       - name: Publish
         run: |
           set -euo pipefail
-          name="DellServerTools-linux-${APP_VERSION_NAME}.tar.gz"
+          name="Benchyard-linux-${APP_VERSION_NAME}.tar.gz"
           cd build/linux
           test -f "$name"
           sha256sum "$name" > "$name.sha256"
           # --latest=false: only the Android release.yml may mark a release "latest".
           gh release create "linux-v${APP_VERSION_NAME}" "$name" "$name.sha256" \
-            --title "Linux ${APP_VERSION_NAME}" --notes "Dell Server Tools for Ubuntu ${APP_VERSION_NAME}" --latest=false
+            --title "Benchyard for Ubuntu ${APP_VERSION_NAME}" --notes "Benchyard for Ubuntu ${APP_VERSION_NAME}" --latest=false
 
   # PRs only: build the tarball as the release does and check its layout, without publishing anything.
   package-check:
@@ -97,6 +97,6 @@ jobs:
       - name: Layout
         run: |
           set -euo pipefail
-          tar -tzf build/linux/DellServerTools-linux-*.tar.gz > list.txt
-          grep -q '^DellServerTools-linux-[0-9.]*/bin/DellServerTools$' list.txt
-          grep -q '^DellServerTools-linux-[0-9.]*/install.sh$' list.txt
+          tar -tzf build/linux/Benchyard-linux-*.tar.gz > list.txt
+          grep -q '^Benchyard-linux-[0-9.]*/bin/DellServerTools$' list.txt
+          grep -q '^Benchyard-linux-[0-9.]*/install.sh$' list.txt

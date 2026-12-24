@@ -76,12 +76,19 @@ jobs:
         run: |
           set -euo pipefail
           msi=$(ls build/compose/binaries/main/msi/*.msi | head -1)
-          name="DellServerTools-${APP_VERSION_NAME}.msi"
-          mkdir -p out && cp "$msi" "out/$name"
-          (cd out && sha256sum "$name" > "$name.sha256")
+          # Published under both names: apps from before the rename only look for DellServerTools-<version>.msi,
+          # each with its own checksum file.
+          mkdir -p out
+          assets=()
+          for prefix in Benchyard DellServerTools; do
+            name="${prefix}-${APP_VERSION_NAME}.msi"
+            cp "$msi" "out/$name"
+            (cd out && sha256sum "$name" > "$name.sha256")
+            assets+=("out/$name" "out/$name.sha256")
+          done
           # --latest=false: only the Android release.yml may mark a release "latest".
-          gh release create "windows-v${APP_VERSION_NAME}" "out/$name" "out/$name.sha256" \
-            --title "Windows ${APP_VERSION_NAME}" --notes "Dell Server Tools for Windows ${APP_VERSION_NAME}" --latest=false
+          gh release create "windows-v${APP_VERSION_NAME}" "${assets[@]}" \
+            --title "Benchyard for Windows ${APP_VERSION_NAME}" --notes "Benchyard for Windows ${APP_VERSION_NAME}" --latest=false
 
   # PRs only: build the MSI on a Windows runner exactly as the release does, without publishing anything.
   package-check:

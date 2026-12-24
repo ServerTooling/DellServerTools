@@ -1,6 +1,6 @@
-# Dell Server Tools
+# Benchyard
 
-An Android app for managing a home-lab Dell PowerEdge server and the
+An Android app (also for Windows and Ubuntu) for managing a home-lab Dell PowerEdge server and the
 [Proxmox VE](https://www.proxmox.com/en/proxmox-virtual-environment) host running on it, from your phone.
 No Java and no PC required. It also manages [Claude Code Remote Control](https://claude.ai/code) sessions on your
 Linux PCs, through a small agent ([`linux-agent/`](linux-agent)).
@@ -10,7 +10,7 @@ This repository holds every component, each in its own folder with its own relea
 | Folder | What | Releases |
 | --- | --- | --- |
 | [`android/`](android) | the app | `v<x.y.z>` on every app change to `main` (numbered automatically); always the "latest" release |
-| [`linux-agent/`](linux-agent) | claude-rc agent for Linux PCs | `linux-agent-v<x.y.z>` on every change to `main` (numbered automatically) |
+| [`linux-agent/`](linux-agent) | Benchyard Agent for Linux PCs | `linux-agent-v<x.y.z>` on every change to `main` (numbered automatically) |
 | [`pve-runners/`](pve-runners) | ephemeral GitHub Actions runners on the Proxmox host (Go service) | `pve-runners-v<x.y.z>` on every runner change to `main`, `pve-runners-template-…` images |
 | [`windows/`](windows) | desktop app for Windows and Ubuntu (same features as the app) | `windows-v<x.y.z>` (MSI) and `linux-v<x.y.z>` (tarball) on every desktop change to `main` |
 | [`pc-console/`](pc-console) | Windows launcher for the iDRAC6 Java console | none (run from a checkout) |
@@ -68,7 +68,7 @@ This app talks to the iDRAC over **SSH** instead:
 
 ### Linux PC (Claude)
 
-For PCs running the [claude-rc agent](linux-agent) (no Proxmox needed), over [Tailscale](https://tailscale.com):
+For PCs running the [Benchyard Agent](linux-agent) (no Proxmox needed), over [Tailscale](https://tailscale.com):
 
 - **Folders** in `~/repos` with their Remote Control status: **Online**, **Input req** (waiting for an answer),
   **Offline**, and **Open session** to jump into the Claude app (**New session** once its conversations ended).
@@ -97,14 +97,14 @@ can track this repository's releases instead.
 ### Ubuntu desktop
 
 The desktop app (in [`windows/`](windows)) also runs on Ubuntu, for a PC that stays on Tailscale instead of your
-phone. Download `DellServerTools-linux-<version>.tar.gz` from the newest `linux-v*` release, then:
+phone. Download `Benchyard-linux-<version>.tar.gz` from the newest `linux-v*` release, then:
 
 ```bash
-tar -xzf DellServerTools-linux-*.tar.gz
-DellServerTools-linux-*/install.sh
+tar -xzf Benchyard-linux-*.tar.gz
+Benchyard-linux-*/install.sh
 ```
 
-It installs for your user only (no sudo) into `~/.local/share/dellservertools`, adds **Dell Server Tools** to the
+It installs for your user only (no sudo) into `~/.local/share/benchyard`, adds **Benchyard** to the
 app menu, and updates itself from later `linux-v*` releases (checksum checked). For dictation in speak mode, install
 whisper.cpp once: `sudo apt install whisper.cpp` (speech stays on the PC; the app downloads its English model, 148 MB,
 the first time). To uninstall, see the top of `install.sh`.
@@ -163,10 +163,10 @@ screen preview opens it inside the app (full keyboard and mouse, including the B
 
 1. On the PC, install the agent: `linux-agent/install.sh` (see [its README](linux-agent/README.md)). Tailscale must be
    on, on the PC and on the phone, signed in to the same account (the PC's owner).
-2. On the PC, run `claude-rc pair`: it prints a 6-digit code, valid once for 5 minutes.
+2. On the PC, run `benchyard-agent pair`: it prints a 6-digit code, valid once for 5 minutes.
 3. In the app: **Add Linux PC (Claude)**, enter the PC's Tailscale name (e.g. `mypc`), port `8787` and the code.
 
-A lost phone: `claude-rc devices revoke <name>` on the PC (`claude-rc devices list` shows the names).
+A lost phone: `benchyard-agent devices revoke <name>` on the PC (`benchyard-agent devices list` shows the names).
 
 ## Security
 
@@ -226,8 +226,8 @@ reads `releases/latest`.
   publish no APK.
 - **Linux agent** ([linux-agent-release.yml](.github/workflows/linux-agent-release.yml)): every push
   to `main` that changes `linux-agent/` publishes `linux-agent-v<x.y.z>`, creating the tag itself. It
-  publishes `claude-control-<x.y.z>.tar.gz` and `SHA256SUMS`, not marked latest. Agents update from it
-  (`claude-rc update` or **Update** in the app); they read the releases list and pick the newest
+  publishes `benchyard-agent-<x.y.z>.tar.gz` (and the same files as `claude-control-<x.y.z>.tar.gz`, which agents installed before the rename look for) and `SHA256SUMS`, not marked latest. Agents update from it
+  (`benchyard-agent update` or **Update** in the app); they read the releases list and pick the newest
   `linux-agent-v*` tag. Its tests run on changes to `linux-agent/` ([linux-agent.yml](.github/workflows/linux-agent.yml)).
 - **Version numbers** ([next-version.sh](.github/scripts/next-version.sh)): nobody edits a version for a normal
   change. Each app or agent release gets one patch more than that component's newest release (`v1.1.0` →
@@ -244,13 +244,13 @@ reads `releases/latest`.
   Its tests run on changes to `pve-runners/` ([pve-runners.yml](.github/workflows/pve-runners.yml)).
 - **Desktop app** ([windows-release.yml](.github/workflows/windows-release.yml),
   [linux-release.yml](.github/workflows/linux-release.yml)): every push to `main` that changes `windows/` or the
-  shared core publishes `windows-v<x.y.z>` (MSI) and `linux-v<x.y.z>` (`DellServerTools-linux-<x.y.z>.tar.gz`), each
+  shared core publishes `windows-v<x.y.z>` (MSI) and `linux-v<x.y.z>` (`Benchyard-linux-<x.y.z>.tar.gz`), each
   with a `.sha256`; major.minor from `windows/VERSION`, patch from the run number. Each copy updates only from its own
   prefix.
 - A new component follows the same pattern: its own tag prefix, path-filtered CI, `--latest=false`.
 
 App releases: the [Release workflow](.github/workflows/release.yml) publishes the APK. The APK asset is
-`DellServerTools-<versionCode>.apk`; the in-app updater reads the version code from that name. Nothing is
+`Benchyard-<versionCode>.apk` (and, for apps from before the rename, the same file as `DellServerTools-<versionCode>.apk`); the in-app updater reads the version code from that name. Nothing is
 published until these repository secrets hold the signing key, since every release must be signed with the
 same key for updates to install:
 
@@ -275,9 +275,9 @@ android/app/src/main/java/com/lilayam/dellservertools/
     QuickCommands.kt       racadm / Proxmox shell shortcuts and special keys
     ServerProfile.kt       saved server model
     proxmox/               Proxmox VE API client, models, TLS pinning
-    claude/                claude-rc agent client (Linux PCs), request signing
+    claude/                Benchyard Agent client (Linux PCs), request signing
   ui/              Jetpack Compose screens and view models
-linux-agent/       claude-rc agent for Linux PCs (bash + Python stdlib); API.md is the app's contract
+linux-agent/       Benchyard Agent for Linux PCs (bash + Python stdlib); API.md is the app's contract
 pve-runners/       GitHub Actions runners on Proxmox (Go module, its own CLAUDE.md and README)
 pc-console/        Windows launcher for the iDRAC6 Java console
 ```

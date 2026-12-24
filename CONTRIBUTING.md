@@ -1,8 +1,8 @@
-# Contributing to Dell Server Tools
+# Contributing to Benchyard
 
-Thanks for your interest in improving Dell Server Tools. This is a small,
+Thanks for your interest in improving Benchyard. This is a small,
 home-lab-focused project: an Android app for managing a Dell iDRAC6 and the
-Proxmox VE host on it, the claude-rc agent for Linux PCs, a Go service that
+Proxmox VE host on it, the Benchyard Agent for Linux PCs, a Go service that
 runs ephemeral GitHub Actions runners on Proxmox, and a PC helper for the
 legacy iDRAC6 console.
 
@@ -43,7 +43,7 @@ android/                      the Android app (Kotlin, Jetpack Compose)
   app/src/sharedTest/     fakes + end-to-end tests shared by JVM (Robolectric)
                           and on-device runs
   app/src/androidTest/    on-device entry point for the shared E2E tests
-linux-agent/                  claude-rc agent for Linux PCs (bash + Python stdlib);
+linux-agent/                  Benchyard Agent for Linux PCs (bash + Python stdlib);
                               API.md is its contract with the app
 pve-runners/                  ephemeral GitHub Actions runners on Proxmox (Go)
 pc-console/                   Windows launcher for the iDRAC6 graphical console

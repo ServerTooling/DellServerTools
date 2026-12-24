@@ -55,7 +55,7 @@ Usage:
                                               first-run setup page (GitHub Apps, orgs, template);
                                               --open-firewall allows the port until setup ends
   pve-runners run                             the service: autoscaling, reconcile, image and self-update loops,
-                                              and the API on https://<host>:8765 that the Dell Server Tools app uses
+                                              and the API on https://<host>:8765 that the Benchyard app uses
   pve-runners spawn --pool NAME --owner ORG [--repo NAME]
                                               create one ephemeral runner now
   pve-runners reconcile                       destroy finished or expired runners once
@@ -663,7 +663,7 @@ func cmdSetup(ctx context.Context, cfgPath, listen string, openFirewall bool) er
 	}
 	ln, err := net.Listen("tcp", listen)
 	if errors.Is(err, syscall.EADDRINUSE) && cfg.Web.On() {
-		return fmt.Errorf("%w: the service already listens there; add orgs and accounts in the Dell Server Tools app (GitHub runners), or run setup with another --listen", err)
+		return fmt.Errorf("%w: the service already listens there; add orgs and accounts in the Benchyard app (GitHub runners), or run setup with another --listen", err)
 	}
 	if err != nil {
 		return err

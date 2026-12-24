@@ -7,7 +7,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 A monorepo, one folder per component, each with its own release stream:
 
 - `android/`: an Android app (Kotlin, Jetpack Compose, package `com.lilayam.dellservertools`) for managing a Dell iDRAC6, the Proxmox VE host on it, and Claude Code Remote Control on Linux PCs. Everything runs on the phone; there is no backend.
-- `linux-agent/`: the claude-rc agent the app talks to on Linux PCs (bash + Python stdlib). It has its own `CLAUDE.md`; `linux-agent/API.md` is the contract with `core/claude/`.
+- `linux-agent/`: the Benchyard Agent (command `benchyard-agent`, still installed as `claude-rc` too) the app talks to on Linux PCs (bash + Python stdlib). It has its own `CLAUDE.md`; `linux-agent/API.md` is the contract with `core/claude/`.
 - `pve-runners/`: the Proxmox GitHub runners service (Go, its own module; run `go test ./...` from that folder). It has its own `CLAUDE.md` with its rules (public-repo privacy scan, private repos only, runners off the LAN). The app's GitHub runners screens talk to its web API.
 - `windows/`: a Windows desktop app (Kotlin, Compose Desktop; own `CLAUDE.md`) mirroring the Android app. It compiles `android/.../core/` as a shared source root, so core changes affect both builds; run `./gradlew test` from that folder. It also runs on Ubuntu (`desktop/linux/`, per-user install). Releases use tag prefixes `windows-v*` (MSI) and `linux-v*` (tarball), both with `--latest=false`.
 - `pc-console/`: a separate Windows PowerShell launcher for Dell's legacy Java iDRAC6 console, unrelated to the Gradle build.
@@ -37,6 +37,16 @@ hits in `android/` and `linux-agent/` today are known false positives such as `g
 `10.0.0.0/8`, so read each new hit). If you find personal data already in git history, don't rewrite history:
 tell the owner privately.
 
+## Names kept on purpose after the rename to Benchyard
+
+The product is Benchyard (apps) and Benchyard Agent (`linux-agent/`), but identifiers that installed copies depend on
+keep their old names: the Android applicationId/package `com.lilayam.dellservertools` and Keystore alias, the Windows
+MSI `packageName`/`upgradeUuid` and `%APPDATA%\DellServerTools`, tag prefixes, the agent's units (`claude-rc-web`,
+`claude-rc-autostart`), data and config folders (`claude-control`, `claude-rc`), the `X-Requested-With: claude-rc-web`
+header, the Loki label `dellservertools-app` and the `dellservertools://` scheme. Release assets are published under
+both names (`Benchyard-*` and `DellServerTools-*`, `benchyard-agent-*` and `claude-control-*`) so that updaters of the
+earlier name keep working; the Ubuntu desktop build, never released before the rename, is `Benchyard` only.
+
 ## Commands
 
 Run from `android/` (needs JDK 17 and Android SDK platform 35; `./gradlew` bootstraps Gradle 8.10.2):
@@ -56,13 +66,13 @@ There is no lint task configured. Every push to `main` that touches `android/` i
 - `core/` is platform-independent logic that must stay unit-testable without Android: `JnlpParser`, `TerminalEmulator` (VT100), `SshShellSession` (JSch, host-key pinning), `QuickCommands`, `ServerProfile`. UI holds only wiring, no business logic.
 - `core/proxmox/`: `ProxmoxClient` (REST API; login/CSRF/ticket renewal/API tokens), `PinnedTls` (trust-on-first-use pinning of self-signed certs), `ProxmoxModels`, and one request/param builder per operation (`LxcRequest`, `VmRequest`, `GuestEdit`, `CloneRequest`). New Proxmox calls get a builder plus tests asserting the exact API params sent.
 - `RunnersClient` (pve-runners' API) has two transports: Proxmox credentials on the host, or, for a GitHub runner manager on a
-  Linux PC (`ServerType.RUNNER_MANAGER`, its own device with its own pairing, port 8788), requests signed like the claude-rc
+  Linux PC (`ServerType.RUNNER_MANAGER`, its own device with its own pairing, port 8788), requests signed like the Benchyard
   agent's (`RunnersClient.pair`/`signed`, secret stored as `SecretKind.CLAUDE_DEVICE`). The runners screens serve both;
   `FakeRunnerManager` checks the signatures in tests.
 - `core/claude/`: memory (`ClaudeMemory`: validation, search, quick-capture drafts; agent feature `memory`) and the estimated
   5-hour/7-day usage gauges (`ClaudeUsage`, `GET /api/v1/usage`, hidden on a 404) sit here too, with their screens in
   `ui/MemoryScreen` and the Control Deck (pages Now, Folders, System: `DeckModel` sorts, groups and searches the folders; which are shown or pinned is saved on the PC through the agent's `folder_prefs`, `FolderPrefs.kt`); text shared to the app (ACTION_SEND, not a viewer.jnlp) is saved as a memory.
-  `ClaudeHostClient` (the claude-rc agent's v1 API on a Linux PC, over Tailscale) and `ClaudeSigner` (HMAC request signing per `linux-agent/API.md`). The pairing secret is a `SecretKind.CLAUDE_DEVICE` in `SecretStore`. "Needs you" alerts (agent feature
+  `ClaudeHostClient` (the Benchyard Agent's v1 API on a Linux PC, over Tailscale) and `ClaudeSigner` (HMAC request signing per `linux-agent/API.md`). The pairing secret is a `SecretKind.CLAUDE_DEVICE` in `SecretStore`. "Needs you" alerts (agent feature
   `session_state`): `SessionAlerts` decides what is new, what to alert and the batched "Finished" list for both apps;
   Android polls with WorkManager (`alerts/NeedsYouWorker`, `NeedsYouNotifier`), Windows with tray notifications. A folder has several in-app sessions next to Remote Control (agent feature `sessions`: `ChatTarget`, the sessions
   list of every conversation in the folder with archive, agent 1.5.0+ "Move to Remote Control" and 1.6.0+ rename
@@ -81,7 +91,7 @@ There is no lint task configured. Every push to `main` that touches `android/` i
 
 ## Testing layout (non-obvious)
 
-- `src/test` — JVM unit tests (`core/`) and integration tests (`integration/`) that run against in-repo fakes over real sockets: `FakeProxmox` (HTTPS via MockWebServer), `FakeIdracWeb`, `FakeClaudeHost` (the claude-rc agent, checking signatures itself), and an in-process Apache SSHD that speaks only iDRAC6-legacy algorithms. Never test against a live server.
+- `src/test` — JVM unit tests (`core/`) and integration tests (`integration/`) that run against in-repo fakes over real sockets: `FakeProxmox` (HTTPS via MockWebServer), `FakeIdracWeb`, `FakeClaudeHost` (the Benchyard Agent, checking signatures itself), and an in-process Apache SSHD that speaks only iDRAC6-legacy algorithms. Never test against a live server.
 - `src/sharedTest` — fakes (`testing/`) and Compose E2E tests (`e2e/`). This dir is added as a source root to **both** `test` (run under Robolectric, JUnit 4 via vintage engine) and `androidTest` (on device), so code there must work in both. `FakeAndroidKeyStore` stands in for the Keystore on the JVM.
 - Unit tests use JUnit 5 (`useJUnitPlatform`); `forkEvery = 1` gives each test class its own JVM because Robolectric UI tests leak state.
 - Give interactive widgets a `testTag` so E2E tests don't depend on layout.

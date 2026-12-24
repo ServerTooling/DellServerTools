@@ -1,4 +1,4 @@
-// Package pairing is how the DellServerTools app gets to talk to the GitHub runner manager: the same
+// Package pairing is how the Benchyard app gets to talk to the GitHub runner manager: the same
 // scheme as the claude-rc agent (linux-agent/API.md, "Pairing" and "Signing"). `gh-runner-manager pair`
 // prints a one-time 6-digit code; the app sends it with a random 32-byte secret, and from then on signs
 // every request with HMAC-SHA256 over method, path, time, nonce and body. Only the app holding the

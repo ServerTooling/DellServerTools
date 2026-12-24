@@ -99,6 +99,8 @@ jobs:
           ./gradlew --no-daemon assembleRelease
           rm -f "$RUNNER_TEMP/release.jks"
           # The app reads the version code from this name (core/update/AppUpdate.kt).
+          # Published under both names: apps from before the rename only look for DellServerTools-<code>.apk.
+          cp app/build/outputs/apk/release/app-release.apk "../Benchyard-$APP_VERSION_CODE.apk"
           cp app/build/outputs/apk/release/app-release.apk "../DellServerTools-$APP_VERSION_CODE.apk"
 
       - name: Publish release
@@ -107,8 +109,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "v$APP_VERSION_NAME" "DellServerTools-$APP_VERSION_CODE.apk" --target "$GITHUB_SHA" \
-            --latest --title "DellServerTools $APP_VERSION_NAME" \
+          gh release create "v$APP_VERSION_NAME" "Benchyard-$APP_VERSION_CODE.apk" "DellServerTools-$APP_VERSION_CODE.apk" \
+            --target "$GITHUB_SHA" --latest --title "Benchyard $APP_VERSION_NAME" \
             --notes "App $APP_VERSION_NAME (version code $APP_VERSION_CODE), built from $GITHUB_SHA on main."
 
       # Keep the ten newest app releases (v* and the older build-* ones); the newest v* release is
