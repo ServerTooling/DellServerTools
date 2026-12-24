@@ -68,6 +68,9 @@ class GuestsUiTest {
         until("$tag to be enabled") { onNodeWithTag(tag).assertIsEnabled(); true }
         runCatching { onNodeWithTag(tag).performScrollTo() }
         onNodeWithTag(tag).performClick()
+        // The click's handler runs when the UI next goes idle; a test that then reads a plain list (not a node)
+        // would otherwise see the list from before the click.
+        waitForIdle()
     }
 
     private fun ComposeUiTest.type(tag: String, text: String) {
