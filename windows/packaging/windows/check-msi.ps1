@@ -39,11 +39,16 @@ if ("$upgrade".Trim('{', '}') -ne '6f1c7a52-5b0e-4d6a-9a31-0d5f1f7c2b84') { $fai
 
 $shortcuts = @()
 try { $shortcuts = Query 'SELECT `Name` FROM `Shortcut`' } catch { }
-$names = @($shortcuts | ForEach-Object { LongName $_[0] })
+# Query returns its rows as one array (so that one row stays an array of rows): loop over it, don't pipe it.
+$names = @(foreach ($row in $shortcuts) { LongName $row[0] })
 if ($names -notcontains 'Benchyard') { $failures += "No Start menu shortcut named Benchyard (shortcuts: $($names -join ', '))" }
 
-$files = @(Query 'SELECT `FileName` FROM `File`' | ForEach-Object { LongName $_[0] })
-if ($files -notcontains 'Benchyard.exe') { $failures += 'No Benchyard.exe launcher in the MSI' }
+$fileRows = Query 'SELECT `FileName` FROM `File`'
+$files = @(foreach ($row in $fileRows) { LongName $row[0] })
+if ($files -notcontains 'Benchyard.exe') {
+    $exes = @($files | Where-Object { $_ -like '*.exe' })
+    $failures += "No Benchyard.exe launcher in the MSI ($($files.Count) files; .exe: $($exes -join ', '))"
+}
 
 Write-Output "ProductName: $product"
 Write-Output "UpgradeCode: $upgrade"
