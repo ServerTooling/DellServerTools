@@ -14,8 +14,9 @@ function Query([string]$sql) {
     while ($true) {
         $rec = $view.GetType().InvokeMember('Fetch', 'InvokeMethod', $null, $view, $null)
         if ($null -eq $rec) { break }
-        $count = $rec.GetType().InvokeMember('FieldCount', 'GetProperty', $null, $rec, $null)
-        $rows += , (1..$count | ForEach-Object { $rec.GetType().InvokeMember('StringData', 'GetProperty', $null, $rec, @($_)) })
+        # Every query here selects one column. The index must be a plain [int]: a pipeline's boxed number makes
+        # the COM call fail with DISP_E_TYPEMISMATCH.
+        $rows += , @($rec.GetType().InvokeMember('StringData', 'GetProperty', $null, $rec, @([int]1)))
     }
     $view.GetType().InvokeMember('Close', 'InvokeMethod', $null, $view, $null) | Out-Null
     return , $rows
