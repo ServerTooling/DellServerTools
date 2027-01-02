@@ -117,10 +117,34 @@ class AnswerTest(unittest.TestCase):
         self.assertEqual(2, code)
         self.assertIn("starting Remote Control again", out)
 
+    def test_any_choice_that_is_not_a_no_starts_it_again(self):
+        # Which number is yes depends on the question: here the second choice.
+        menu = "Remote Control\n  1. Cancel\n❯ 2. Yes, enable it\nEnter to confirm"
+        for key, wire in (("2", "2\r"), ("enter", "\r")):
+            self.screens = [menu, ""]
+            self.health = ["down"]
+            self.rc_calls.clear()
+            server.answer(self.path, key, wire)
+            self.assertIn("start", self.rc_calls, key)
+
+    def test_reading_no_from_the_question(self):
+        trust = "Do you trust the files in this folder?\n❯ 1. Yes, proceed\n  2. No, exit\nEnter to confirm"
+        self.assertFalse(server.declined(trust, "1"))
+        self.assertTrue(server.declined(trust, "2"))
+        self.assertFalse(server.declined(trust, "enter"))
+        self.assertTrue(server.declined(trust.replace("❯ 1", "  1").replace("  2. No", "❯ 2. No"), "enter"))
+        self.assertTrue(server.declined("Enable Remote Control? (y/n)", "n"))
+        self.assertFalse(server.declined("Enable Remote Control? (y/n)", "y"))
+        self.assertFalse(server.declined("Enable Remote Control? (y/n)", "enter"))
+        self.assertTrue(server.declined("Overwrite it? [y/N]", "enter"))
+        self.assertFalse(server.declined("1. Yes\n2. Yes, and don't ask again for this folder", "2"))
+        self.assertTrue(server.declined("1. Continue\n2. Don't continue", "2"))
+
     def test_a_no_leaves_it_stopped(self):
-        self.screens = ["Do you trust the files in this folder?", ""]
+        self.screens = ["Do you trust the files in this folder?\n❯ 1. Yes, proceed\n  2. No, exit", ""]
         self.health = ["down"]
         for key in ("n", "2"):
+            self.screens = ["Do you trust the files in this folder?\n❯ 1. Yes, proceed\n  2. No, exit", ""]
             self.rc_calls.clear()
             self.assertEqual(0, server.answer(self.path, key, key + "\r")[0])
             self.assertNotIn("start", self.rc_calls)

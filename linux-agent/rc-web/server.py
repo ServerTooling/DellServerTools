@@ -63,8 +63,9 @@ for k in list(ENV):  # don't leak a parent Claude session's settings into child 
         ENV.pop(k)
 
 KEYS = {"y": "y\r", "n": "n\r", "enter": "\r", "1": "1\r", "2": "2\r"}
-# Answers that say yes to a one-time question (the folder trust menu's first choice, "Enable Remote Control?").
-YES_KEYS = ("y", "1", "enter")
+# A menu line of Claude's terminal questions ("❯ 1. Yes, I trust this folder"), and labels that mean no.
+MENU_LINE = re.compile(r"^\s*(?P<mark>[❯›>]\s*)?(?P<n>[0-9])[.)]\s+(?P<label>\S.*?)\s*$", re.M)
+NO_LABEL = re.compile(r"^(no\b|don.?t\b|cancel\b|quit\b|exit\b)|\bexit\b", re.I)
 # How long an answer may take to show its effect (the next question, or Remote Control connecting).
 ANSWER_SETTLE_S = float(os.environ.get("RC_WEB_ANSWER_SETTLE", "12"))
 ANSWER_POLL_S = 1.0
@@ -309,12 +310,30 @@ def _health_word(path):
     return words[0] if words else "down"
 
 
+def declined(screen, name):
+    """Did the answer [name] say no to the question on [screen]? Read from the question itself, since which number is
+    yes differs between Claude's questions: n, a menu choice labelled No/Exit/Don't, or Enter on one, or on [y/N]."""
+    if name == "n":
+        return True
+    if name == "y":
+        return False
+    menu = list(MENU_LINE.finditer(screen))
+    if name in ("1", "2"):
+        chosen = next((m for m in reversed(menu) if m["n"] == name), None)
+    else:  # enter: the highlighted choice, or a y/n prompt's default
+        chosen = next((m for m in reversed(menu) if m["mark"]), None)
+        if chosen is None:
+            last = next((line for line in reversed(screen.splitlines()) if line.strip()), "")
+            return bool(re.search(r"\[y/N\]|\(y/N\)", last))
+    return bool(chosen and NO_LABEL.search(chosen["label"]))
+
+
 def answer(path, name, key):
     """Types an answer into the folder's terminal and waits until it has shown its effect, so the app's next look at
     the folder is the real one. Claude in a new folder asks two one-time questions before Remote Control runs (the
-    folder trust menu, then "Enable Remote Control?"), and a yes to the first can end that Claude process (Remote
-    Control then "did not start"). Starting it again was left to the user, who then had to find the second question
-    with another Start: a yes that leaves nothing running now starts Remote Control again at once."""
+    folder trust menu, then "Enable Remote Control?"), and an answer can end that Claude process (Remote Control then
+    "did not start"). Starting it again was left to the user, who had to press Start once per question: an answer that
+    wasn't a no and left nothing running now starts Remote Control again at once."""
     before = screen_text(path)
     r = subprocess.run(["screen", "-S", session_name(path), "-X", "stuff", key],
                        capture_output=True, text=True, env=ENV)
@@ -330,7 +349,7 @@ def answer(path, name, key):
         if word == "waiting" and screen_text(path) != before:
             break  # the next question is up
         if word == "down":
-            if name in YES_KEYS and not chat.in_app(path):
+            if not declined(before, name) and not chat.in_app(path):
                 code, started = rc("start", str(path))
                 return code, f"{out}\nClaude stopped after that answer; starting Remote Control again.\n{started}"
             break  # a no: Claude stopped as asked

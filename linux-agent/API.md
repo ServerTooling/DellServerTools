@@ -268,9 +268,10 @@ Response **200**: `{"code": <exit code of the agent command>, "output": "<its ou
 
 `key` (additive) answers only once the answer has shown its effect, up to about 12 seconds: the next question is on
 the screen, or Remote Control runs. In a new folder Claude asks two one-time questions (the folder trust menu, then
-"Enable Remote Control? (y/n)"), and a yes (`y`, `1` or `enter`) to one of them can end that Claude process; the
-agent then starts Remote Control again itself, so `status` already shows the next question (`code` 2) or Remote
-Control running. After a `n` or `2` it doesn't.
+"Enable Remote Control? (y/n)"), and an answer to one of them can end that Claude process; the agent then starts
+Remote Control again itself, so `status` already shows the next question (`code` 2) or Remote Control running. It
+doesn't after a no, read from the question on screen: `n`, a numbered choice labelled No, Exit, Cancel or Don't (or
+Enter on one), or Enter on a `[y/N]` prompt. Which number means yes differs between questions.
 
 | Status | `code` | When |
 | --- | --- | --- |
