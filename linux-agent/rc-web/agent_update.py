@@ -76,9 +76,12 @@ def newest_release(releases):
             best = (version, r)
     if best is None:
         return None
-    version, r = best
+    _, r = best
     assets = {a.get("name"): a.get("browser_download_url") for a in r.get("assets", []) if isinstance(a, dict)}
-    return {"version": ".".join(map(str, version)), "tag": r["tag_name"], "assets": assets}
+    # The version as the tag spells it: a date version keeps its zero-padded month (2027.01.1), which names the
+    # tarball and the VERSION inside it. Agents up to 1.6.x rebuilt it from the numbers (2027.1.1); the release
+    # ships copies under that spelling for them (build-release.sh).
+    return {"version": r["tag_name"].removeprefix("linux-agent-v"), "tag": r["tag_name"], "assets": assets}
 
 
 # Tarball name prefixes in order of preference: the product name, then the one before the rename.
