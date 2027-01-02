@@ -36,6 +36,8 @@ data class ClaudeChatInfo(
     val archived: Boolean = false,
     /** Moved to Remote Control and not opened in the app since (agent 1.5.0+). */
     val movedToRemoteControl: Boolean = false,
+    /** Helper agents Claude has running in it (agent feature `helpers`; 0 from an older agent). */
+    val helpers: Int = 0,
 )
 
 /** What [ClaudeHostClient.startChat] opens in a folder (`chat/start`, linux-agent/API.md). */
@@ -153,6 +155,9 @@ sealed interface ChatEvent {
     data class Reaction(override val seq: Long, override val time: Double, val target: Long, val emoji: String?,
                         val answer: Boolean) : ChatEvent
 
+    /** A helper Claude started changed (agent feature `helpers`): the newest event for an id is its state now. */
+    data class Helper(override val seq: Long, override val time: Double, val helper: ChatHelper) : ChatEvent
+
     /** A type this app doesn't know (a newer agent): kept for its seq, never shown. */
     data class Unknown(override val seq: Long, override val time: Double, val type: String) : ChatEvent
 }
@@ -184,6 +189,7 @@ object ClaudeChatJson {
         session = o.optString("session").takeIf { !o.isNull("session") && it.isNotBlank() },
         archived = o.optBoolean("archived"),
         movedToRemoteControl = o.optBoolean("movedToRemoteControl"),
+        helpers = o.optInt("helpers"),
     )
 
     fun chats(o: JSONObject): List<ClaudeChatInfo> = o.optJSONArray("chats").objects().map(::chat)
@@ -229,6 +235,7 @@ object ClaudeChatJson {
                 if (o.isNull("error")) null else o.optString("error").takeIf { it.isNotEmpty() }, o.optBoolean("woke"))
             "status" -> ChatEvent.Status(seq, t, o.optString("state"))
             "compact" -> ChatEvent.Compacted(seq, t, o.optString("state"), o.optLong("before"), o.optLong("after"))
+            "helper" -> ChatEvent.Helper(seq, t, ChatHelpers.fromJson(o))
             "mode" -> ChatEvent.ModeChanged(seq, t, o.optString("mode"),
                 if (o.isNull("requested")) null else o.optString("requested").takeIf { it.isNotEmpty() })
             else -> ChatEvent.Unknown(seq, t, type)
@@ -274,6 +281,11 @@ object ClaudeChatJson {
             is ChatEvent.Compacted -> o.put("type", "compact").put("state", e.state).put("before", e.before)
                 .put("after", e.after)
             is ChatEvent.ModeChanged -> o.put("type", "mode").put("mode", e.mode).put("requested", e.requested ?: JSONObject.NULL)
+            is ChatEvent.Helper -> {
+                val h = ChatHelpers.toJson(e.helper)
+                h.keys().forEach { o.put(it, h.get(it)) }
+                o.put("type", "helper")
+            }
             is ChatEvent.Unknown -> o.put("type", e.type)
         }
         return o

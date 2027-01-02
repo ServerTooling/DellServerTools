@@ -6,6 +6,7 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
@@ -173,5 +174,55 @@ class PortScreenshotTest {
         shows("update-progress")
         shot("u3-update-downloading")
         scope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
+    }
+    /** The live helpers: the rail beside a chat, a helper's log, the chat's agent line and the Now page count. */
+    @Test
+    fun `render the helpers screens`() = runComposeUiTest {
+        if (out == null) return@runComposeUiTest
+        FakeClaudeHost().use { a ->
+            a.hasChat = true
+            a.hasSessions = true
+            val s = Services.open(Files.createTempDirectory("dst-helper-shots").toFile())
+            setContent { App(s) }
+            pair(s, a)
+            with(DeckTest) { go("chat-myproject") }
+            onNodeWithTag("chat-myproject").performClick()
+            shows("start-chat-dialog")
+            onNodeWithTag("start-new").performClick()
+            shows("chat-input")
+            a.chat.eventTime = System.currentTimeMillis() / 1000.0 - 250
+            onNodeWithTag("chat-input").performTextInput("start helpers for the tests and the CI logs")
+            onNodeWithTag("chat-send").performClick()
+            shows("helpers-rail")
+            val chat = a.chat.ids().single()
+            a.chat.helperStep(chat, "htests", "Bash: go test ./...")
+            a.chat.helperSaid(chat, "htests", "Running the unit tests in pve-runners first.")
+            a.chat.helperStep(chat, "hlogs", "Read: ci/logs/build.txt")
+            pollUntil("the steps") { onNodeWithText("Bash: go test ./...", substring = true).assertExists(); true }
+            onNodeWithText("▸ Ran 2 agents").performClick()
+            Thread.sleep(500)
+            shot("h1-chat-helpers-rail")
+            onNodeWithTag("helper-htests").performClick()
+            shows("helper-log")
+            pollUntil("the log") { onNodeWithText("Running the unit tests in pve-runners first.").assertExists(); true }
+            shot("h2-helper-log-live")
+            a.chat.helperSaid(chat, "htests", "All 42 tests pass.")
+            a.chat.helperEnd(chat, "htests", "completed", "All 42 tests pass.")
+            shows("helper-log-summary")
+            shot("h3-helper-log-done")
+            onNodeWithTag("helper-log-close").performClick()
+            Thread.sleep(500)
+            shot("h4-chat-one-running")
+            onNodeWithTag("back").performClick()
+            shows("deck-menu")
+            // Now lists the folder while Remote Control runs there, with its chats' helpers under its name.
+            with(DeckTest) { go("start-myproject") }
+            onNodeWithTag("start-myproject").performClick()
+            pollUntil("the start") { a.actions.contains("myproject start") }
+            with(DeckTest) { tab("now") }
+            onNodeWithTag("claude-refresh").performClick()
+            pollUntil("the count") { onNodeWithTag("running-helpers", useUnmergedTree = true).assertExists(); true }
+            shot("h5-now-helpers-running")
+        }
     }
 }

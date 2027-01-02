@@ -248,6 +248,22 @@ class ClaudeControllersTest {
     }
 
     @Test
+    fun `the deck's refresh re-reads the chats, so Now's helper count stays current`() {
+        agent.hasChat = true
+        agent.hasSessions = true
+        val c = host()
+        waitFor("loaded") { c.state.value.info != null }
+        val chat = agent.chat.start("myproject", new = true).getString("id")
+        agent.chat.send(org.json.JSONObject().put("chat", chat).put("id", "msg-helpers-1").put("text", "start helpers"))
+        c.poll()
+        waitFor("two running") { c.state.value.chats["myproject"]?.singleOrNull()?.helpers == 2 }
+        agent.chat.helperEnd(chat, "htests", "completed", "All pass.")
+        agent.chat.helperEnd(chat, "hlogs", "completed", "Read them.")
+        c.poll()
+        waitFor("none running") { c.state.value.chats["myproject"]?.singleOrNull()?.helpers == 0 }
+    }
+
+    @Test
     fun `sessions list, rename, archive and move to Remote Control`() {
         agent.hasChat = true
         agent.hasSessions = true

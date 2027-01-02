@@ -5,6 +5,7 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -121,6 +122,53 @@ class ClaudeUiTest {
             onNodeWithTag("sessions-close").performClick()
             onNodeWithTag("back").performClick()
             shows("deck-menu")
+        }
+    }
+
+    /** Helpers Claude starts show in a rail beside the chat, each opening its own log, followed while it runs. */
+    @Test
+    fun `helpers show in a rail beside the chat and open their logs`() = runComposeUiTest {
+        FakeClaudeHost().use { agent ->
+            agent.hasChat = true
+            agent.hasSessions = true
+            val s = Services.open(Files.createTempDirectory("dst-ui").toFile())
+            pairThroughUi(s, agent)
+            scrollTo("chat-myproject")
+            onNodeWithTag("chat-myproject").performClick()
+            shows("start-chat-dialog")
+            onNodeWithTag("start-new").performClick()
+            shows("chat-input")
+            agent.chat.eventTime = System.currentTimeMillis() / 1000.0 - 250
+            onNodeWithTag("chat-input").performTextInput("start helpers for the tests and the CI logs")
+            onNodeWithTag("chat-send").performClick()
+            shows("helpers-rail")
+            val chat = agent.chat.ids().single()
+            pollUntil("the summary") { onNodeWithTag("helpers-summary").assertTextContains("2 helpers · Run the tests", substring = true); true }
+
+            agent.chat.helperStep(chat, "htests", "Bash: go test ./...")
+            agent.chat.helperSaid(chat, "htests", "42 of 42 tests pass so far.")
+            pollUntil("the step") { onNodeWithText("Bash: go test ./...", substring = true).assertExists(); true }
+            onNodeWithTag("helper-htests").performClick()
+            shows("helper-log")
+            pollUntil("the log lines") { onNodeWithText("42 of 42 tests pass so far.").assertExists(); true }
+            onNodeWithText("› Bash: go test ./...").assertExists()
+            onNodeWithTag("helper-log-facts").assertTextContains("following live", substring = true)
+            agent.chat.helperEnd(chat, "htests", "completed", "All 42 tests pass.")
+            shows("helper-log-summary")
+            val reads = agent.chat.helperReads
+            Thread.sleep(4000)
+            assertEquals(reads, agent.chat.helperReads, "an ended helper's log is read no more")
+            onNodeWithTag("helper-log-close").performClick()
+            pollUntil("the log to close") { onNodeWithTag("helper-log").assertDoesNotExist(); true }
+
+            // The chat's agent line opens the same log.
+            pollUntil("the summary") { onNodeWithTag("helpers-summary").assertTextContains("1 helper · Read the CI logs", substring = true); true }
+            onNodeWithText("▸ Ran 2 agents").performClick()
+            pollUntil("the log links") { onAllNodesWithTag("tool-open-log").fetchSemanticsNodes().size == 2 }
+            onAllNodesWithTag("tool-open-log")[0].performClick()
+            shows("helper-log-summary")
+            onNodeWithTag("helper-log-close").performClick()
+            assertTrue(onAllNodesWithText("42 of 42 tests pass so far.").fetchSemanticsNodes().isEmpty())
         }
     }
 

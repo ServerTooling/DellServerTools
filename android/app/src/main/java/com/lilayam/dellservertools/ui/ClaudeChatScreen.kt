@@ -37,6 +37,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.Groups
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AttachFile
@@ -210,13 +211,23 @@ fun ClaudeChatScreen(profile: ServerProfile, screen: Screen.ClaudeChat, vms: App
                 // Rename and Move to Remote Control share a menu, so the folder name keeps its room in the header.
                 val canRename = state.canRename && state.chat?.session != null
                 val canMove = state.canMoveToRemoteControl && state.chat?.session != null
-                if (canRename || canMove) {
+                val hasHelpers = state.sync.view.helpers.isNotEmpty()
+                if (canRename || canMove || hasHelpers) {
                     Box {
                         var menu by remember { mutableStateOf(false) }
                         IconButton(onClick = { menu = true }, modifier = Modifier.testTag("chat-more")) {
                             Icon(Icons.Filled.MoreVert, "More")
                         }
                         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                            if (hasHelpers) {
+                                val n = state.sync.view.helpers.count { it.running }
+                                DropdownMenuItem(
+                                    text = { Text(if (n > 0) "Helpers · $n running" else "Helpers") },
+                                    leadingIcon = { Icon(Icons.Outlined.Groups, null) },
+                                    onClick = { menu = false; vm.showHelpers() },
+                                    modifier = Modifier.testTag("chat-helpers"),
+                                )
+                            }
                             if (canRename) {
                                 DropdownMenuItem(
                                     text = { Text("Rename session") },
@@ -253,6 +264,11 @@ fun ClaudeChatScreen(profile: ServerProfile, screen: Screen.ClaudeChat, vms: App
             canMove = state.canMoveToRemoteControl, onMove = vm::moveToRemoteControl,
             canRename = state.canRename, onRename = vm::rename)
     }
+    if (state.helpersOpen) {
+        HelpersSheet(state.sync.view.helpers, onOpenLog = vm::openHelperLog, onDismiss = vm::hideHelpers)
+    }
+    val helperLog by vm.helperLog.state.collectAsStateWithLifecycle()
+    helperLog?.let { HelperLogSheet(it, onDismiss = vm::closeHelperLog) }
     if (state.confirmRename) {
         RenameSessionDialog(state.chat?.title.orEmpty(), onSave = vm::rename, onDismiss = vm::cancelRename)
     }
@@ -365,7 +381,7 @@ private fun ChatPanel(state: ClaudeChatUiState, vm: ClaudeChatViewModel, context
                         item.text, color = c.muted, fontSize = 12.sp, textAlign = TextAlign.End,
                         modifier = Modifier.fillMaxWidth().testTag("msg-reacted"),
                     )
-                    is ChatItem.Tools -> ToolsLine(item)
+                    is ChatItem.Tools -> ToolsLine(item, vm::openHelperLog)
                     is ChatItem.Permission -> PermissionCard(item, vm)
                     is ChatItem.SharedFile -> FileCard(item.file, item.caption, state.downloads[item.file.fileId]) {
                         vm.download(item.file) { f -> openFile(context, f, item.file.mime) }
@@ -393,6 +409,7 @@ private fun ChatPanel(state: ClaudeChatUiState, vm: ClaudeChatViewModel, context
                 }
             }
         }
+        HelperStrip(view.helpers, vm::showHelpers)
         Composer(state, vm, view.busy)
     }
 }
@@ -624,7 +641,7 @@ private fun MessageActionsPanel(actions: MessageActions, react: ((String) -> Uni
 }
 
 @Composable
-private fun ToolsLine(t: ChatItem.Tools) {
+private fun ToolsLine(t: ChatItem.Tools, onOpenHelper: (String) -> Unit) {
     val c = Blueprint.colors
     var open by rememberSaveable(t.key) { mutableStateOf(false) }
     Column(
@@ -647,6 +664,12 @@ private fun ToolsLine(t: ChatItem.Tools) {
                     color = if (tool.error) c.badText else c.text, fontFamily = BlueprintFonts.mono, fontSize = 11.sp,
                     maxLines = 3, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp),
                 )
+                // An agent Claude started: its own log, the same one the helpers sheet opens.
+                tool.helper?.let { id ->
+                    Text("Open its log ›", color = c.accentText, fontFamily = BlueprintFonts.mono, fontSize = 11.sp,
+                        modifier = Modifier.padding(start = 16.dp, top = 2.dp).clickable { onOpenHelper(id) }
+                            .padding(vertical = 4.dp).testTag("tool-open-log"))
+                }
             }
         }
     }

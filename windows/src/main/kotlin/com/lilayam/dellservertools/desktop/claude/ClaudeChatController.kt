@@ -30,6 +30,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.isActive
 
 /** A file being attached to the next message. */
 data class Attachment(val key: String, val name: String, val size: Long, val sent: Long = 0, val file: ChatFile? = null, val error: String? = null) {
@@ -74,6 +75,8 @@ data class ClaudeChatUiState(
     /** "What should Claude call you?" for speak mode's news lead-in; kept on this computer only. */
     val callName: String = "",
     val message: String? = null,
+    /** Now, for the helpers' clocks: moved every [ChatHelpers.TICK_SECONDS] while one runs (Unix seconds). */
+    val helperNow: Double = System.currentTimeMillis() / 1000.0,
 ) {
     /** The chat's permission mode as the screen shows it. */
     val mode: com.lilayam.dellservertools.core.claude.PermissionMode
@@ -130,6 +133,34 @@ class ClaudeChatController(
     private val uploads = java.util.concurrent.ConcurrentHashMap<String, Job>()
 
     val sessions = ClaudeSessionList(scope) { client }
+
+    /** The helper log open on screen, if any (agent feature `helpers`). */
+    val helperLog = com.lilayam.dellservertools.core.claude.HelperLogFollower(scope) { helper, after ->
+        val c = client ?: throw IllegalStateException("Not connected to the PC.")
+        val chat = _state.value.chat?.id ?: throw IllegalStateException("No chat open.")
+        c.helperLog(chat, helper, after)
+    }
+
+    /** Opens a helper's log (from the rail, or a chat's "Ran 1 agent" line). */
+    fun openHelperLog(id: String) = helperLog.open(id, _state.value.sync.view.helpers.firstOrNull { it.id == id })
+
+    fun closeHelperLog() = helperLog.close()
+
+    /** A test's clock for the helpers; null: the computer's. */
+    @Volatile
+    var nowForTests: (() -> Double)? = null
+
+    private fun now() = nowForTests?.invoke() ?: (System.currentTimeMillis() / 1000.0)
+
+    init {
+        // A running helper's clock moves on its own, in steps, on the controller's real-thread scope.
+        scope.launch {
+            while (isActive) {
+                _state.update { it.copy(helperNow = now()) }
+                delay(com.lilayam.dellservertools.core.claude.ChatHelpers.TICK_SECONDS * 1000)
+            }
+        }
+    }
 
     private var voice: com.lilayam.dellservertools.core.voice.VoiceController? = null
     private var speechOut: com.lilayam.dellservertools.core.voice.SpeechOut? = null
@@ -489,6 +520,7 @@ class ClaudeChatController(
 
     fun close() {
         stopSpeaking()
+        helperLog.close()
         sync?.stop()
         sync = null
         syncJob?.cancel()

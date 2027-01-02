@@ -10,6 +10,7 @@ import android.provider.OpenableColumns
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.lilayam.dellservertools.core.claude.HelperLogFollower
 import com.lilayam.dellservertools.core.claude.CachedChat
 import com.lilayam.dellservertools.core.claude.ChatEvent
 import com.lilayam.dellservertools.core.claude.ChatCache
@@ -99,6 +100,8 @@ data class ClaudeChatUiState(
     /** Opening this conversation failed because Remote Control uses it: offering to move it into the app. */
     val takeOverOffer: String? = null,
     val voice: VoiceState = VoiceState(),
+    /** The helpers sheet is open (the strip above the message box, the menu's Helpers). */
+    val helpersOpen: Boolean = false,
     /** "What should Claude call you?" for speak mode's news lead-in; kept on the phone only. */
     val callName: String = "",
     val message: String? = null,
@@ -155,6 +158,22 @@ class ClaudeChatViewModel(app: Application) : AndroidViewModel(app) {
 
     /** The sessions sheet of the open folder. */
     val sessions = SessionList(viewModelScope) { client }
+
+    /** The helper log open on screen, if any (agent feature `helpers`). */
+    val helperLog = HelperLogFollower(viewModelScope) { helper, after ->
+        val c = client ?: throw IllegalStateException("Not connected to the PC.")
+        val chat = _state.value.chat?.id ?: throw IllegalStateException("No chat open.")
+        c.helperLog(chat, helper, after)
+    }
+
+    fun showHelpers() = _state.update { it.copy(helpersOpen = true) }
+
+    fun hideHelpers() = _state.update { it.copy(helpersOpen = false) }
+
+    /** Opens a helper's log (from the sheet, or a chat's "Ran 1 agent" line), over the sheet. */
+    fun openHelperLog(id: String) = helperLog.open(id, _state.value.sync.view.helpers.firstOrNull { it.id == id })
+
+    fun closeHelperLog() = helperLog.close()
     private val uploads = HashMap<String, Job>()
 
     /** Opens [target] in the folder (by default the chat used last), in speak mode with [speak]. */
@@ -566,6 +585,7 @@ class ClaudeChatViewModel(app: Application) : AndroidViewModel(app) {
 
     fun close() {
         stopSpeaking()
+        helperLog.close()
         sync?.stop()
         sync = null
         syncJob?.cancel()

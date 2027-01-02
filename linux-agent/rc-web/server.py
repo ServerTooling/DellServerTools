@@ -238,7 +238,7 @@ def agent_info(user=None):
     return {"agentVersion": agent_update.installed_version(), "apiVersion": API_VERSION,
             "hostname": socket.gethostname(), "defaults": claude_defaults(), "user": user,
             "features": ["chat", "permission_mode", "sessions", "move_to_remote_control", "rename_session",
-                         "reactions", "auto_compact", "memory", "session_state", "assistant", "quick_question", "runs",
+                         "reactions", "helpers", "auto_compact", "memory", "session_state", "assistant", "quick_question", "runs",
                          "search", "folder_prefs", "logs"],
             "capabilities": chat_runner.capabilities(),
             # An API key in the agent's environment: Claude children never see it (claude_env.py), but the app warns.
@@ -906,6 +906,12 @@ class Handler(BaseHTTPRequestHandler):
                     return self._json(400, {"error": "after and wait are numbers", "code": "bad_request"})
                 seen = (pn, pl) if pn is not None and pl is not None else None
                 return self._json(200, chat.events((q.get("chat") or [None])[0], after, wait, seen))
+            if url.path == "/api/v1/chat/helper":
+                after = _int(q, "after", 0)
+                if after is None:
+                    return self._json(400, {"error": "after is a number", "code": "bad_request"})
+                return self._json(200, chat.helper_log((q.get("chat") or [None])[0], (q.get("helper") or [None])[0],
+                                                       after))
             if url.path == "/api/v1/file":
                 return self._file((q.get("chat") or [None])[0], (q.get("file") or [None])[0])
             if url.path == "/api/v1/memory":

@@ -67,6 +67,9 @@ class FakeClaudeChats {
         var mode = "default"
         var released = false
         val queue = ArrayDeque<Sent>()
+        /** Helper id -> its newest `helper` event fields, and its log lines (text kind to text). */
+        val helpers = linkedMapOf<String, JSONObject>()
+        val helperLines = mutableMapOf<String, MutableList<Pair<String, String>>>()
         val busy get() = permission != null || slow
     }
 
@@ -98,6 +101,7 @@ class FakeClaudeChats {
         .put("created", c.created).put("updated", c.events.lastOrNull()?.optLong("t") ?: c.created)
         .put("continued", false).put("running", c.running).put("busy", c.busy).put("permissionMode", c.mode)
         .put("session", c.session).put("archived", c.session in archived).put("movedToRemoteControl", c.released)
+        .put("helpers", c.helpers.values.count { it.optString("state") == "running" && it.optString("kind") == "agent" })
 
     @Synchronized
     fun start(folder: String, new: Boolean): JSONObject {
@@ -311,6 +315,16 @@ class FakeClaudeChats {
                 emit(c, "compact", JSONObject().put("state", "running").put("before", 182_000))
                 emit(c, "compact", JSONObject().put("state", "done").put("before", 182_000).put("after", 21_700))
             }
+            "helpers" in words -> {
+                // Two helper agents, as Claude hands work off: each an Agent call, then its helper running.
+                for ((n, what) in listOf("tests" to "Run the tests", "logs" to "Read the CI logs")) {
+                    val tool = "toolu_$n"
+                    emit(c, "tool", JSONObject().put("id", tool).put("name", "Agent").put("summary", "Agent: $what"))
+                    helper(c, "h$n", tool, what, "running", step = "", started = (eventTime ?: now().toDouble()))
+                    emit(c, "tool_done", JSONObject().put("id", tool).put("error", false))
+                }
+                finish(c, if (m.voice) "<spoken>Two helpers are on it.</spoken>" else "I started two helpers: one runs the tests, one reads the CI logs.")
+            }
             "slow" in words -> {
                 c.slow = true
                 setPartial(c, "Working on it")
@@ -348,6 +362,59 @@ class FakeClaudeChats {
         val c = chat(chatId)
         emit(c, "assistant", JSONObject().put("text", reply))
         emit(c, "turn_end", JSONObject().put("ok", true).put("interrupted", false).put("woke", true))
+    }
+
+    private fun helper(c: Chat, id: String, tool: String?, description: String, state: String, step: String,
+                       started: Double, summary: String = "", tools: Int = 0) {
+        val h = JSONObject().put("id", id).put("tool", tool ?: JSONObject.NULL).put("kind", "agent")
+            .put("description", description).put("state", state).put("step", step).put("tools", tools)
+            .put("started", started).put("ended", if (state == "running") JSONObject.NULL else maxOf(started, System.currentTimeMillis() / 1000.0))
+            .put("summary", summary)
+        c.helpers[id] = h
+        emit(c, "helper", h)
+    }
+
+    /** Helper [id] moves on to [step], with [line] added to its log (as the agent logs at most every few seconds). */
+    @Synchronized
+    fun helperStep(chatId: String, id: String, step: String, line: String = step) {
+        val c = chat(chatId)
+        val h = c.helpers[id] ?: error("no helper $id")
+        c.helperLines.getOrPut(id) { mutableListOf() } += "tool" to line
+        helper(c, id, h.optString("tool"), h.optString("description"), "running", step, h.optDouble("started"),
+            tools = h.optInt("tools") + 1)
+    }
+
+    /** Helper [id] wrote [text] (its log only, never the chat). */
+    @Synchronized
+    fun helperSaid(chatId: String, id: String, text: String, kind: String = "text") {
+        chat(chatId).helperLines.getOrPut(id) { mutableListOf() } += kind to text
+    }
+
+    /** Helper [id] ended ([state]: completed, failed or stopped) with [summary]. */
+    @Synchronized
+    fun helperEnd(chatId: String, id: String, state: String, summary: String) {
+        val c = chat(chatId)
+        val h = c.helpers[id] ?: error("no helper $id")
+        helper(c, id, h.optString("tool"), h.optString("description"), state, h.optString("step"), h.optDouble("started"),
+            summary = summary, tools = h.optInt("tools"))
+    }
+
+    @Volatile
+    var helperReads = 0
+
+    /** `GET chat/helper` like the agent: the helper's state and its log lines after [after]. */
+    @Synchronized
+    fun helperLog(chatId: String, id: String, after: Int): JSONObject {
+        helperReads++
+        val c = chat(chatId)
+        if (!Regex("[A-Za-z0-9_-]{1,80}").matches(id)) throw Refused(400, "bad_request", "helper is a task id")
+        val h = c.helpers[id] ?: throw Refused(404, "unknown_helper", "unknown helper")
+        val lines = c.helperLines[id].orEmpty().mapIndexed { i, (kind, text) ->
+            JSONObject().put("n", i + 1).put("t", h.optDouble("started") + i).put("kind", kind).put("text", text)
+        }
+        val page = lines.drop(after)
+        return JSONObject().put("helper", h).put("lines", JSONArray(page))
+            .put("last", if (page.isEmpty()) after else page.last().getInt("n")).put("more", false)
     }
 
     /** A slow turn finishes with [reply]. */

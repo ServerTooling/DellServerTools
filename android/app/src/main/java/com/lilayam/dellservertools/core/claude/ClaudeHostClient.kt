@@ -103,6 +103,9 @@ data class ClaudeHostInfo(
     /** Claude's messages take emoji reactions (agent 1.6.3+, `chat/react`). */
     val hasReactions: Boolean get() = "reactions" in features
 
+    /** Helpers Claude starts in a chat are followed and their logs served (`helper` events, `GET chat/helper`). */
+    val hasHelpers: Boolean get() = "helpers" in features
+
     /** `GET sessions/state`: which live sessions need you (feature `session_state`). */
     val hasSessionState: Boolean get() = "session_state" in features
 
@@ -365,6 +368,10 @@ class ClaudeHostClient(
         if (seen != null) path += "&pn=${seen.n}&pl=${seen.text.length}"
         return ClaudeChatJson.events(JSONObject(request("GET", path, readTimeoutMs = (waitSeconds + 30) * 1000)))
     }
+
+    /** One helper's state and its log lines after [after] (agent feature `helpers`, `GET chat/helper`). */
+    fun helperLog(chat: String, helper: String, after: Int = 0): HelperLog =
+        ChatHelpers.log(JSONObject(request("GET", "/api/v1/chat/helper?chat=${enc(chat)}&helper=${enc(helper)}&after=$after")))
 
     fun interrupt(chat: String) {
         request("POST", "/api/v1/chat/interrupt", JSONObject().put("chat", chat))

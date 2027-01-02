@@ -163,6 +163,8 @@ Claude's messages (`chat/react`); without it a client hides them. `auto_compact`
 themselves and log `compact` events (see the chat events). `session_state`: `GET sessions/state` (which live
 sessions need you); a client polls it only when the feature is listed.
 `runs`: specs and builds (see "Specs and runs"); without it a client hides them.
+`helpers`: in-app chats log `helper` events and serve each helper's log (see "`GET /api/v1/chat/helper`"); a chat's
+`helpers` counts its running helper agents. Without it a client shows no helpers.
 `folder_prefs`: which folders are shown and pinned (see "`GET /api/v1/folder_prefs`"); without it a client shows all.
 `logs`: the agent can send its log to Grafana Loki (see "`GET /api/v1/logs`"); without it a client offers no log settings.
 `capabilities`: what the PC adds to audio/video attachments (`ffmpeg`: frames and 16 kHz audio; `whisper`:
@@ -414,7 +416,7 @@ Response **200**: `{"code": <exit code of the agent command>, "output": "…", "
 ```json
 {"id": "0123456789abcdef", "folder": "myproject", "session": "<conversation uuid>", "title": "first words of the first message",
  "created": 1700000000, "updated": 1700000100, "lastUsed": 1700000100, "continued": true, "permissionMode": "default",
- "archived": false, "movedToRemoteControl": false, "running": true, "busy": false}
+ "archived": false, "movedToRemoteControl": false, "running": true, "busy": false, "helpers": 0}
 ```
 
 `continued`: it carries on a conversation that existed before (e.g. the Remote Control one). `lastUsed` (1.4.0+):
@@ -568,6 +570,7 @@ Every event has `seq`, `t` (Unix time, fractional) and `type`:
 | `file` | `fileId`, `name`, `size`, `mime`, `caption` | Claude shared a file; download with `GET /api/v1/file` |
 | `turn_end` | `ok`, `interrupted`, `error`?, `woke`?, `folded`? | Claude finished (or was stopped, or failed). There is one per `user` event, so counting them tells whether Claude is still working. `woke: true` (1.6.4+): a turn Claude started by itself (a background task finished, a helper agent handed back its report); it answers no `user` message. `folded: true` (agents after 1.6.8): this message was taken into the turn that just ended (a message sent while Claude works can be answered in the running turn) or dropped when that turn was stopped; it has no reply of its own, so show nothing for it (`ok: true`) |
 | `background` | `count`, `tasks` [description] | (1.6.4+) the background agents/commands Claude has running changed; `tasks` lists the top-level ones |
+| `helper` | `id`, `tool`, `kind`, `description`, `state`, `step`, `tools`, `started`, `ended`, `summary` | (feature `helpers`) a helper Claude started (an agent, or a background command) started, moved on to a new step or ended; the newest event for an `id` is its state now (see "Helpers") |
 | `status` | `state`: `ready`, `starting`, `idle`, `asleep`, `stopped`, `updated`; `version`?, `from`? | the runner or Claude started or stopped. `updated` (agents after 1.6.5): the agent restarted this chat's runner on its new code (`version`; `from`: the version it ran, when that runner said) |
 | `reaction` | `target`, `emoji`, `answer` | (1.6.3+) the user reacted to the assistant event `target` (its `seq`) with `emoji`, replacing any reaction before; `emoji: null` removed it. `answer`: it was handed to Claude as a turn (a `user` event with `reaction: true` follows) |
 | `compact` | `state`: `running`, `done`, `failed`; `before`, `after`?, `error`? | (feature `auto_compact`) the agent is compacting the conversation (Claude Code's `/compact`) to keep turns fast, see below. `before`: tokens of the conversation before; `after` (`done`): Claude Code's count of the summary that replaces it (Claude's system prompt and tools not counted); `error` (`failed`): why not. Show `done` as a small muted line, e.g. "Summarized to stay fast (180k → 22k)" |
@@ -591,6 +594,33 @@ question and no background agents or commands (those would die if Claude had to 
 summary isn't shown, and the chat is `busy` while it runs. Messages sent meanwhile wait in the agent and go to Claude
 as soon as it is done, each with its own `turn_end`. After a compaction, or a failed one, the conversation has to grow by half the threshold
 before the next.
+
+### Helpers (feature `helpers`)
+
+Claude can hand work to helpers: agents (the Agent tool, often in the background) and background commands. The
+runner follows each from Claude Code's task messages and logs a `helper` event when it starts, when it moves on to a
+new step (at most every 5 seconds per helper) and when it ends. Fields: `id` (Claude Code's task id, 1-80 of
+`A-Za-z0-9_-`), `tool` (the id of the `tool` event that started it, e.g. its Agent call, or `null`), `kind` (`agent`,
+`command` or `task`), `description` (one line), `state` (`running`, `completed`, `failed`, `stopped`), `step` (what it
+is doing now, one line such as `Bash: go test ./...`, or empty), `tools` (tool calls so far), `started` and `ended`
+(Unix seconds; `ended` is `null` while running) and `summary` (its final words, one line, at most 600 characters, or
+empty). Helpers run inside Claude's process: when Claude or the runner stops, running ones end as `stopped`. A
+helper's own messages never become chat events.
+
+#### `GET /api/v1/chat/helper?chat=<id>&helper=<id>[&after=<n>]`
+
+```json
+{"helper": {"id": "a1b2c3", "state": "running", "step": "Bash: go test ./...", …},
+ "lines": [{"n": 1, "t": 1700000100.2, "kind": "tool", "text": "Bash: go test ./..."},
+           {"n": 2, "t": 1700000160.0, "kind": "text", "text": "All 42 tests pass."}],
+ "last": 2, "more": false}
+```
+
+One helper's state (as its newest `helper` event) and its log lines after line `after` (at most 500; `more`: there are
+more). `kind`: `tool` (a tool it used, one line), `text` (what it wrote, at most 2000 characters) or `error` (a tool
+that failed and why). The log comes from Claude Code's own record of the helper when there is one, else from the
+helper's messages the runner kept. An app polls it while the log is open and the helper runs. Errors: 400
+`bad_request`, 404 `unknown_chat` or `unknown_helper` (the chat keeps its 50 newest finished helpers).
 
 ### `POST /api/v1/chat/interrupt`, `/stop`, `/delete`
 

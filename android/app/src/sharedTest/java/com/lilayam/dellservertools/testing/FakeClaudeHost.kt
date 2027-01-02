@@ -86,6 +86,10 @@ class FakeClaudeHost(listenPort: Int = 0) : Closeable {
     @Volatile
     var hasReactions = false
 
+    /** With [hasChat]: chats follow the helpers Claude starts (`helpers`: `helper` events, `GET chat/helper`). */
+    @Volatile
+    var hasHelpers = true
+
     /** `apiKeyPresent` in info: an Anthropic API key is set in the agent's environment. */
     @Volatile
     var apiKeyPresent = false
@@ -539,6 +543,8 @@ class FakeClaudeHost(listenPort: Int = 0) : Closeable {
                     chat.answer(req.optString("chat"), req.optString("id"), req.optBoolean("allow"))
                     ok()
                 }
+                route == "/api/v1/chat/helper" && method == "GET" && hasHelpers ->
+                    json(200, chat.helperLog(q["chat"].orEmpty(), q["helper"].orEmpty(), q["after"]?.toIntOrNull() ?: 0))
                 route == "/api/v1/upload" && method == "POST" -> json(200, chat.upload(q, body))
                 route == "/api/v1/file" && method == "GET" -> chat.download(q["chat"].orEmpty(), q["file"].orEmpty(), range)
                 else -> error(404, "not_found", "not found")
@@ -623,7 +629,8 @@ class FakeClaudeHost(listenPort: Int = 0) : Closeable {
                 put("features", JSONArray(listOfNotNull("chat", "permission_mode".takeIf { hasPermissionMode },
                     "sessions".takeIf { hasSessions }, "move_to_remote_control".takeIf { hasMoveToRemoteControl },
                     "rename_session".takeIf { hasRenameSession },
-                    "reactions".takeIf { hasReactions }, "session_state".takeIf { hasSessionState })))
+                    "reactions".takeIf { hasReactions }, "helpers".takeIf { hasHelpers },
+                    "session_state".takeIf { hasSessionState })))
                 put("capabilities", JSONObject().put("ffmpeg", false).put("whisper", false))
             }
             if (hasMemory) {

@@ -269,8 +269,13 @@ private fun RunningRow(r: RunningItem, actions: NowActions) {
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         StateDot(c.ok, "Running")
-        Text(r.name, color = c.text, fontSize = 16.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f), maxLines = 1,
-            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+        Column(Modifier.weight(1f)) {
+            Text(r.name, color = c.text, fontSize = 16.sp, fontWeight = FontWeight.Medium, maxLines = 1,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+            r.helpers?.let {
+                Text(it, color = c.dim, fontFamily = c.mono, fontSize = BodySp, modifier = Modifier.testTag("running-helpers"))
+            }
+        }
         Text(r.kind, color = c.dim, fontFamily = c.mono, fontSize = BodySp)
     }
 }

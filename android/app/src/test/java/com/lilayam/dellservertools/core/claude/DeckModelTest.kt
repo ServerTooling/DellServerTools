@@ -224,6 +224,19 @@ class DeckModelTest {
     }
 
     @Test
+    fun `a folder's running row says how many helpers its chats have running`() {
+        val base = chat("app", busy = true)
+        val i = inputs(
+            listOf(folder("app", mode = ClaudeMode.IN_APP), folder("quiet", mode = ClaudeMode.IN_APP)),
+            chats = listOf(base.copy(helpers = 2), base.copy(id = "other", busy = false, helpers = 1),
+                chat("quiet", busy = true)),
+        )
+        val m = now(i)
+        assertEquals("3 helpers running", m.running.first { it.name == "app" }.helpers)
+        assertNull(m.running.first { it.name == "quiet" }.helpers)
+    }
+
+    @Test
     fun `a build that needs you opens as a build, not a folder`() {
         val i = inputs(listOf(folder("proj")), live = listOf(live("r", "proj", LiveState.NEEDS_YOU, run = "run9", reason = NeedsYouReason.PERMISSION)))
         val item = now(i).needsYou.single()

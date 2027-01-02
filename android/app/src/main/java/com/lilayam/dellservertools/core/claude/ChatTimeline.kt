@@ -147,7 +147,9 @@ sealed interface ChatItem {
     }
 }
 
-data class ToolCall(val id: String, val name: String, val summary: String, val done: Boolean, val error: Boolean)
+/** [helper]: the helper this call started (an Agent call, agent feature `helpers`), whose log the row can open. */
+data class ToolCall(val id: String, val name: String, val summary: String, val done: Boolean, val error: Boolean,
+                    val helper: String? = null)
 
 /** How a group of tool calls reads collapsed: "Ran 2 commands · Read 3 files". */
 enum class ToolVerb(private val one: String, private val many: String) {
@@ -181,6 +183,8 @@ data class ChatView(
     val busy: Boolean,
     /** The permission question waiting for an answer, if any. */
     val openPermission: ChatItem.Permission?,
+    /** The helpers Claude started here (agent feature `helpers`), running ones first ([ChatHelpers.from]). */
+    val helpers: List<ChatHelper> = emptyList(),
 )
 
 object ChatTimeline {
@@ -192,6 +196,8 @@ object ChatTimeline {
         val items = mutableListOf<ChatItem>()
         val answers = events.filterIsInstance<ChatEvent.PermissionAnswer>().associateBy { it.id }
         val toolDone = events.filterIsInstance<ChatEvent.ToolDone>().associateBy { it.id }
+        val helpers = ChatHelpers.from(events)
+        val helperOf = helpers.filter { it.tool != null }.associate { it.tool to it.id }
         // Each Claude message's reaction now: the latest `reaction` event for it wins (null: removed).
         val reactions = HashMap<Long, String?>()
         events.filterIsInstance<ChatEvent.Reaction>().forEach { reactions[it.target] = it.emoji }
@@ -245,7 +251,7 @@ object ChatTimeline {
                     flushReply()
                     if (tools.isEmpty()) toolsKey = "t${e.seq}"
                     val done = toolDone[e.id]
-                    tools += ToolCall(e.id, e.name, e.summary, done != null, done?.error == true)
+                    tools += ToolCall(e.id, e.name, e.summary, done != null, done?.error == true, helperOf[e.id])
                 }
                 is ChatEvent.Permission -> {
                     flushTools(); flushReply()
@@ -271,7 +277,7 @@ object ChatTimeline {
                     items += ChatItem.ModeChange("m${e.seq}", m, PermissionMode.fromWire(e.requested))
                 }
                 is ChatEvent.ToolDone, is ChatEvent.PermissionAnswer, is ChatEvent.Status, is ChatEvent.Reaction,
-                is ChatEvent.Unknown -> Unit
+                is ChatEvent.Helper, is ChatEvent.Unknown -> Unit
             }
         }
         flushTools()
@@ -287,7 +293,8 @@ object ChatTimeline {
         val openPermission = items.lastOrNull { it is ChatItem.Permission && it.open } as ChatItem.Permission?
         val mode = events.lastOrNull { it is ChatEvent.ModeChanged && PermissionMode.fromWire(it.mode) != null }
             ?.let { PermissionMode.fromWire((it as ChatEvent.ModeChanged).mode) }
-        return ChatView(items, mode, open > 0 || outgoing.any { !it.failed && it.id !in confirmed }, openPermission)
+        return ChatView(items, mode, open > 0 || outgoing.any { !it.failed && it.id !in confirmed }, openPermission,
+            helpers)
     }
 }
 

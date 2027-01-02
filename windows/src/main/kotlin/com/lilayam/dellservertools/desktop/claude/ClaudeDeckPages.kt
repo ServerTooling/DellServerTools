@@ -289,7 +289,10 @@ private fun RunningRow(r: RunningItem, actions: NowActions) {
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             StateDot(DeckColors.ok, "Running")
-            Text(r.name, fontSize = 16.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Column(Modifier.weight(1f)) {
+                Text(r.name, fontSize = 16.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                r.helpers?.let { Text(it, color = dim(), fontFamily = FontFamily.Monospace, fontSize = Body, modifier = Modifier.testTag("running-helpers")) }
+            }
             Text(r.kind, color = dim(), fontFamily = FontFamily.Monospace, fontSize = Body)
         }
     }
