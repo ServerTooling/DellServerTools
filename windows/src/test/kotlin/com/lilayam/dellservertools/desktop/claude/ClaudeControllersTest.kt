@@ -265,7 +265,10 @@ class ClaudeControllersTest {
         c.sessions.moveToRemoteControl("myproject", s) { moved = true }
         waitFor("moved") { moved }
         assertTrue(agent.moves.single().contains(sid))
+        // Remote Control runs it now: archiving asks first, since it stops Remote Control for the folder.
         c.sessions.archive(s, true)
+        waitFor("asked") { c.sessions.state.value.askStopRemoteControl == s }
+        c.sessions.archive(s, true, stopRemoteControl = true)
         waitFor("archived") { c.sessions.state.value.sessions.isEmpty() && !c.sessions.state.value.loading }
         c.sessions.showArchived(true)
         waitFor("archived list") { c.sessions.state.value.sessions.any { it.session == sid } }
