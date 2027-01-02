@@ -192,6 +192,17 @@ class ChatTest(unittest.TestCase):
         self.assertIn("without opening with \"by the way\"", prompt)
         self.assertIn("queue", prompt)
 
+    def test_every_chat_is_told_to_keep_worktrees_inside_the_repository(self):
+        cid = self.start()
+        self.send(cid, "hello")
+        self.events_until(cid, self.ended())
+        argv = [e["data"] for e in fake_log() if e["kind"] == "argv"][-1]
+        prompt = argv[argv.index("--append-system-prompt") + 1]
+        self.assertIn("<repo>/.claude/worktrees/<short-name>", prompt)
+        self.assertIn("never anywhere else", prompt)
+        self.assertIn("Give every helper you start its worktree path", prompt)
+        self.assertIn("ln -s <repo>/graphify-out <worktree>/graphify-out", prompt)
+
     def test_a_background_task_wakes_claude_and_its_turn_is_marked_woke(self):
         cid = self.start()
         self.send(cid, "background: run the tests", voice=True)
