@@ -39,6 +39,10 @@ func Plan(cfg *config.Config, runners []pve.Guest, now time.Time) []Action {
 		switch {
 		case g.TagValue("mode") == "ephemeral" && g.Status == "stopped" && (created == 0 || age > Grace):
 			out = append(out, Action{g.VMID, "ephemeral runner finished"})
+		case g.HasTag(pve.NoStateTag) && g.Status == "stopped" && (created == 0 || age > Grace):
+			// A PC runner container whose state file is gone: without it nothing else here would
+			// ever pick it.
+			out = append(out, Action{g.VMID, "stopped runner without its state file"})
 		case pool != nil && pool.MaxLifetime > 0 && created > 0 && age > pool.MaxLifetime:
 			out = append(out, Action{g.VMID, fmt.Sprintf("older than max_lifetime %s", pool.MaxLifetime)})
 		}
