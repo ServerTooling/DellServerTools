@@ -1,5 +1,7 @@
 # pve-runners
 
+<img src="../design/icons/png/pve-runners.png" alt="pve-runners icon" width="96" align="right">
+
 Ephemeral GitHub Actions self-hosted runners on Proxmox VE.
 
 `pve-runners` is a single binary that runs as a root service on a Proxmox host. For the private

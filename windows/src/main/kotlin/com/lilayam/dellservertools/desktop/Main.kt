@@ -9,7 +9,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.painter.BitmapPainter
 import androidx.compose.ui.graphics.painter.Painter
+import androidx.compose.ui.res.loadImageBitmap
 import androidx.compose.ui.awt.ComposeWindow
 import androidx.compose.ui.window.Notification
 import androidx.compose.ui.window.Tray
@@ -24,10 +26,20 @@ import androidx.compose.ui.window.application
 import com.lilayam.dellservertools.desktop.storage.AppDirs
 import java.awt.SystemTray
 
-/** The tray icon: a plain dot in the app's accent, so no image resource is needed. */
-private object TrayDot : Painter() {
+/**
+ * The app icon for the window, taskbar and tray: the paper tile on Windows, the amber one on Ubuntu (design/icons).
+ * A missing resource falls back to a plain dot in the app's accent rather than failing the start.
+ */
+internal fun appIcon(linux: Boolean = com.lilayam.dellservertools.desktop.linux.LinuxInstall.isLinux): Painter {
+    val name = if (linux) "icons/benchyard-linux.png" else "icons/benchyard-windows.png"
+    return runCatching {
+        Thread.currentThread().contextClassLoader.getResourceAsStream(name)!!.use { BitmapPainter(loadImageBitmap(it)) }
+    }.getOrElse { FallbackDot }
+}
+
+private object FallbackDot : Painter() {
     override val intrinsicSize = Size(32f, 32f)
-    override fun DrawScope.onDraw() = drawCircle(Color(0xFFD97757))
+    override fun DrawScope.onDraw() = drawCircle(Color(0xFFF0C66E))
 }
 
 fun main(args: Array<String>) {
@@ -112,9 +124,10 @@ private fun runApp(services: Services, woken: Boolean) = application {
     openFromNotification.set { if (!alerts.openLast()) showWindow() }
     // Text a second copy handed over (Send to while the app runs): show the window with Remember this.
     LaunchedEffect(Unit) { services.share.watch(scope) { java.awt.EventQueue.invokeLater { showWindow() } } }
+    val icon = remember { appIcon() }
     if (SystemTray.isSupported()) {
         Tray(
-            icon = TrayDot,
+            icon = icon,
             state = tray,
             tooltip = "Benchyard",
             // A click on a notification (or a double click on the icon): the last alert's session in the Claude app,
@@ -132,7 +145,7 @@ private fun runApp(services: Services, woken: Boolean) = application {
             },
         )
     }
-    Window(onCloseRequest = ::exitApplication, state = windowState, title = "Benchyard") {
+    Window(onCloseRequest = ::exitApplication, state = windowState, title = "Benchyard", icon = icon) {
         window = this.window
         // Minimized, or behind another app's window: the deck keeps refreshing, but the tray must still announce.
         val shown = !windowState.isMinimized && LocalWindowInfo.current.isWindowFocused
