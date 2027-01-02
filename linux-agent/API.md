@@ -563,7 +563,7 @@ Every event has `seq`, `t` (Unix time, fractional) and `type`:
 | `assistant` | `text` | a finished block of Claude's reply (may hold `<spoken>…</spoken>`) |
 | `tool` | `id`, `name`, `summary` | Claude used a tool (`summary`: one line, e.g. `Bash: npm test`) |
 | `tool_done` | `id`, `error` | that tool finished |
-| `permission` | `id`, `tool`, `summary`, `detail` | Claude asks to use a tool; answer with `chat/permission` |
+| `permission` | `id`, `tool`, `summary`, `detail`, `reason`?, `after`? | Claude asks to use a tool; answer with `chat/permission`. `reason: "outside_text"` (Home only): asked because of Home's safety rule, whatever the permission mode, since Claude read outside text earlier in the turn; `after` names the tool that brought it in (e.g. `WebFetch`, `mcp__mail__read`) |
 | `permission_answer` | `id`, `allow`, `auto`? | answered (`auto`: denied because the turn was stopped) |
 | `file` | `fileId`, `name`, `size`, `mime`, `caption` | Claude shared a file; download with `GET /api/v1/file` |
 | `turn_end` | `ok`, `interrupted`, `error`?, `woke`?, `folded`? | Claude finished (or was stopped, or failed). There is one per `user` event, so counting them tells whether Claude is still working. `woke: true` (1.6.4+): a turn Claude started by itself (a background task finished, a helper agent handed back its report); it answers no `user` message. `folded: true` (agents after 1.6.8): this message was taken into the turn that just ended (a message sent while Claude works can be answered in the running turn) or dropped when that turn was stopped; it has no reply of its own, so show nothing for it (`ok: true`) |
@@ -747,6 +747,15 @@ only with `assistant` in `features`, and quick questions only with `quick_questi
 - **`.quick`** is the quick-question lane: every `chat/start` without `chat` is a new conversation given only the
   question and the memory index (names and descriptions), with no tools, MCP servers or project files. The newest 20
   are kept. `session` and `takeOver` are refused (**400**); **429** `too_many_chats` while 3 are being answered.
+
+Home's safety rule is enforced by the agent, not only asked of Claude: once a tool brings text into a turn that the
+user didn't write (web pages and searches, MCP results, command output, files outside `~/assistant` and the memory
+folder), every later tool call in that turn that could change or send something (commands, edits, any MCP tool,
+messages to agents, anything not known to only read) is a `permission` question with `reason: "outside_text"`, in
+every permission mode. Reading goes on freely. A helper agent started then, or one that read such text itself, stays
+that way until it ends, and its report brings the rule into the turn that receives it. It runs as a Claude Code hook
+(`taint.py`); if Claude's settings turn hooks off (`disableAllHooks`), Home refuses to start (the turn ends with an
+`error` saying so), and if a tool ever runs without the hook seeing it, the agent stops Claude.
 
 Home's MCP servers come only from `connections.json` (Claude Code's `mcpServers` format, `--strict-mcp-config`, kept at
 mode 0600). An entry Claude Code would refuse is left out and reported; a missing or malformed file loads none. An

@@ -54,7 +54,8 @@ def call_tool(sock_path, name, args):
     if name == "approve":
         inp = args.get("input") if isinstance(args.get("input"), dict) else {}
         try:
-            r = runner(sock_path, {"op": "ask", "tool": args.get("tool_name"), "input": inp})
+            r = runner(sock_path, {"op": "ask", "tool": args.get("tool_name"), "input": inp,
+                                   "toolUseId": args.get("tool_use_id")})
         except (OSError, ValueError):
             r = {"allow": False, "message": "The phone app couldn't be asked."}
         if r.get("allow"):

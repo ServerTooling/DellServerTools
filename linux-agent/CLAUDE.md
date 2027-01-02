@@ -17,7 +17,10 @@ only; no pip packages, no new dependencies. Unrelated to the Gradle build.
   Claude with scripted replies; tests and CI never need an Anthropic account.
 - `rc-web/assistant.py` — the Home assistant (`~/assistant`, its `connections.json`) and quick questions: in-app chats in
   the reserved folders `.assistant` and `.quick`. Nothing from `connections.json` but server names may be returned or
-  logged; errors are classified into fixed sentences, never quoted.
+  logged; errors are classified into fixed sentences, never quoted. `rc-web/taint.py` enforces Home's safety rule in
+  code: a Claude Code hook (PreToolUse, SubagentStart/Stop, `--settings`, `onFailure: block`) that marks a turn once
+  outside text comes in and then sends every tool not in `READ_ONLY` to the phone. It fails closed; keep it that way
+  (a new tool asks unless it is added to `READ_ONLY`, and counts as outside text unless added to `NO_OUTSIDE_TEXT`).
 - `rc-web/runs.py` — specs (`docs/specs/*-design.md`), approvals bound to a spec's SHA-256, and builds: one at a time, each a
   hidden chat (reserved folder `.runs`) in its own git worktree, followed into `~/.local/share/claude-control/runs/runs.db`.
   Only a paired device's signed request may approve or start one: never add a tool, socket op or CLI command for it.
