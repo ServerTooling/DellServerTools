@@ -312,6 +312,49 @@ class ScreenshotTest : ProxmoxE2ETestBase() {
         }
     }
 
+    /** Archive stops the session on the PC: asked first when that stops Remote Control; a terminal's is named. */
+    @Test
+    fun archiveStopsSessionScreens() {
+        agent.hasChat = true
+        agent.hasSessions = true
+        val terminal = agent.chat.addConversation("myproject", "Clean up old merged worktrees", 1_699_900_000L)
+        val rc = agent.chat.addConversation("myproject", "Fix the login bug on the sign-in page", 1_700_000_000L)
+        agent.openInTerminal += terminal
+        agent.startRemoteControl("myproject")
+        ClaudeChatViewModel.startService = false
+        try {
+            launch()
+            waitForText("Linux PC (Claude)")
+            tap("add-linux-claude")
+            waitForText("Pairing code")
+            type("field-name", "mypc")
+            type("field-host", "127.0.0.1")
+            type("field-port", agent.port.toString(), replace = true)
+            type("field-pair-code", "123456")
+            tap("save")
+            waitForText("Linux · Claude · 127.0.0.1:${agent.port}")
+            waitUntil(15_000) { compose.onAllNodesWithText("Paired with", substring = true).fetchSemanticsNodes().isEmpty() }
+            compose.onAllNodesWithText("mypc").onLast().performClick()
+            waitForText("Claude · Linux PC")
+            deckGo("sessions-myproject")
+            compose.onNodeWithTag("sessions-myproject").performSemanticsAction(SemanticsActions.OnClick)
+            waitForTag("session-$rc")
+            compose.onNodeWithTag("session-archive-$rc").performClick()
+            waitForTag("archive-rc-dialog")
+            shot("37-archive-stop-rc-dialog")
+            compose.onNodeWithTag("archive-rc-yes").performClick()
+            waitUntil { rc in agent.chat.archivedIds() }
+            waitForTag("sessions-notice")
+            shot("38-archive-rc-stopped")
+            compose.onNodeWithTag("session-archive-$terminal").performClick()
+            waitUntil { terminal in agent.chat.archivedIds() }
+            waitUntil { compose.onAllNodesWithText("still open in a terminal", substring = true).fetchSemanticsNodes().isNotEmpty() }
+            shot("39-archive-terminal-notice")
+        } finally {
+            ClaudeChatViewModel.startService = true
+        }
+    }
+
     /** No open session in the folder and no Remote Control: Chat asks first (new session, or Sessions). */
     @Test
     fun claudeNoOpenSessionScreens() {
