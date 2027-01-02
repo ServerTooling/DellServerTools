@@ -48,6 +48,7 @@ sys.path.insert(0, str(HERE))
 import assistant  # noqa: E402  (next to this file; -I keeps the script dir off sys.path)
 import claude_env  # noqa: E402
 import runs  # noqa: E402
+import taint  # noqa: E402
 
 
 def code_version(root=HERE.parent):
@@ -117,6 +118,16 @@ REACTIONS = ("👍", "❤️", "✅", "😂", "🙏", "🚀", "👎")
 ANSWER_REACTIONS = ("👍", "👎")
 REACTION_QUOTE = 200          # characters of the reacted message quoted in an answer reaction
 SILENT_QUOTE = 80             # ... and in the line of silent reactions
+
+
+HOOKS_OFF = ("Home didn't start: Claude's settings turn hooks off ({setting}), and Home's safety rule runs as a hook. "
+             "Remove that setting on the PC to use Home.")
+HOOKS_NOT_RUNNING = ("Home stopped Claude: a tool ran without Home's safety check seeing it, so hooks may be turned "
+                     "off in Claude's settings on the PC.")
+
+
+def taint_lock(path):
+    return path.with_name(path.name + ".lock")
 
 
 def quote(text, n):
@@ -344,6 +355,8 @@ class Ask:
 class Runner:
     home_mcp = None
     build = None
+    taint = None
+    safety_error = None
 
     def __init__(self, chat_dir):
         self.dir = Path(chat_dir)
@@ -385,6 +398,10 @@ class Runner:
         self.quick = self.meta.get("folder") == assistant.QUICK_FOLDER
         self.home_mcp = assistant.HomeConnections(self.dir) if self.meta.get("folder") == assistant.HOME_FOLDER else None
         self.mcp_requests = set()
+        # Home's safety rule, kept by a hook (taint.py) in this state file; see taint.py for what it tracks.
+        self.taint = self.dir / taint.STATE if self.home_mcp else None
+        self.claude_turn = False    # a turn of Claude's may be running (ours, or one it woke up for)
+        self.safety_error = None    # why the runner stopped Claude: its safety hook wasn't running
         # A build (runs.py): its own brief and rules, and a running token count.
         self.build = runs.TokenCount(self.dir) if self.meta.get("folder") == runs.chat.RUNS_FOLDER else None
 
@@ -438,6 +455,9 @@ class Runner:
             a += self.home_mcp.argv(self.mcp_config(), clean_env()) if self.home_mcp else \
                 ["--mcp-config", self.mcp_config(), "--disallowedTools"]
             a += runs.guard()  # more values for --disallowedTools, which Home's arguments end with too
+            if self.taint:
+                a += [f"{tool}(/{p})" for p in (self.taint, taint_lock(self.taint)) for tool in ("Edit", "Write")]
+                a += ["--settings", taint.settings(self.taint, self.trusted_dirs())]
             a += ["--permission-prompt-tool", "mcp__claude_rc__approve",
                   "--allowedTools", "mcp__claude_rc__share_file",
                   "--append-system-prompt", SYSTEM_PROMPT + (assistant.home_prompt() if self.home_mcp else "")]
@@ -445,10 +465,18 @@ class Runner:
         a += ["--resume", sid] if self.meta.get("started") else ["--session-id", sid]
         return a
 
+    def trusted_dirs(self):
+        """What Home reads without it counting as outside text: its own folder and the memory notes."""
+        return [str(assistant.folder()), str(assistant.memory.root())]
+
     def ensure_claude(self):
         with self.lock:
             if self.proc and self.proc.poll() is None:
                 return
+            if self.taint:
+                taint.reset(self.taint)  # a new Claude: nothing the last one started still runs
+                self.claude_turn = False
+                self.safety_error = None
             # Home: Claude's and its MCP servers' stderr can quote connections.json, so it isn't kept.
             err = open(os.devnull if self.home_mcp else self.dir / "claude.stderr", "wb")
             self.proc = subprocess.Popen(self.argv(), cwd=self.folder, env=clean_env(), stdin=subprocess.PIPE,
@@ -504,6 +532,8 @@ class Runner:
             tasks = [x for x in msg.get("tasks") or [] if isinstance(x, dict)]
             with self.lock:
                 changed = len(tasks) != self.background
+                if len(tasks) < self.background:
+                    self.claude_turn = True  # a finished task wakes Claude with its output: a turn is coming
                 self.background = len(tasks)
                 self.last_activity = time.time()
             if changed:
@@ -520,6 +550,8 @@ class Runner:
             return
         if msg.get("parent_tool_use_id"):
             return  # a subagent's own messages: its Task tool line already shows it
+        if t in ("stream_event", "assistant"):
+            self.claude_turn = True
         if t == "stream_event":
             ev = msg.get("event") or {}
             if ev.get("type") == "content_block_start" and (ev.get("content_block") or {}).get("type") == "text":
@@ -548,6 +580,8 @@ class Runner:
                 for block in content:
                     if block.get("type") == "tool_result":
                         self.log.append("tool_done", id=block.get("tool_use_id"), error=bool(block.get("is_error")))
+                        if not block.get("is_error"):  # a refused call may never reach the hooks
+                            self.check_safety_hook(block.get("tool_use_id"))
             return
         if t == "system" and msg.get("subtype") == "session_state_changed":
             if msg.get("state") == "idle":
@@ -579,6 +613,7 @@ class Runner:
         with self.lock:
             self.turn_context = 0
             self.last_result = time.time()
+            self.claude_turn = False
             if used:
                 self.context = used
                 if self.measure_floor:
@@ -604,12 +639,12 @@ class Runner:
             if self.pending == 0:
                 self.interrupted = False
             self.last_activity = time.time()
-        ok = not msg.get("is_error") and msg.get("subtype") == "success"
+        ok = not msg.get("is_error") and msg.get("subtype") == "success" and not self.safety_error
         fields = {"ok": ok and not interrupted, "interrupted": interrupted}
         if woke:
             fields["woke"] = True
         if not ok and not interrupted:
-            fields["error"] = str(msg.get("result") or msg.get("subtype") or "error")[:500]
+            fields["error"] = self.safety_error or str(msg.get("result") or msg.get("subtype") or "error")[:500]
         self.end_turns(max(1, answered), **fields)
         self.restart_if_idle()
         self.schedule_compact()
@@ -812,8 +847,8 @@ class Runner:
                     tail = "" if self.home_mcp else (self.dir / "claude.stderr").read_text(errors="replace").strip()[-400:]
                 except OSError:
                     tail = ""
-                self.end_turns(pending, ok=False, interrupted=False,
-                               error=f"Claude stopped unexpectedly (exit {proc.returncode}). {tail}".strip())
+                error = self.safety_error or f"Claude stopped unexpectedly (exit {proc.returncode}). {tail}".strip()
+                self.end_turns(pending, ok=False, interrupted=False, error=error)
         if not self.stopping:
             self.log.append("status", state="idle")
 
@@ -896,10 +931,19 @@ class Runner:
                     self.queue_cv.wait()
                 text, voice, files, note = self.queue.pop(0)
             content = self.build_content(text, voice, files, note)
+            off = taint.hooks_off() if self.taint else None
+            if off:
+                with self.lock:
+                    self.pending = max(0, self.pending - 1)
+                self.log.append("turn_end", ok=False, interrupted=False, error=HOOKS_OFF.format(setting=off))
+                continue
             self.refresh_connections()
             self.ensure_claude()
             mid = str(uuid.uuid4())  # Claude lists it in user_message_uuids of the result that answers it
             with self.lock:
+                if self.taint and not self.inflight and not self.claude_turn and not self.background:
+                    taint.new_turn(self.taint)  # nothing is running: this message starts a turn of its own
+                self.claude_turn = True
                 self.inflight.append([mid, time.time()])
             ok = self.write_claude({"type": "user", "uuid": mid, "session_id": "", "parent_tool_use_id": None,
                                     "message": {"role": "user", "content": content}})
@@ -989,13 +1033,31 @@ class Runner:
         with self.lock:
             self.asks[a.id] = a
         detail = json.dumps(inp, ensure_ascii=False)
+        why = {}
+        state = taint.read(self.taint) if self.taint else None
+        if state and req.get("toolUseId") in state["asked"]:
+            why = {"reason": "outside_text", "after": str(state["asked"][req["toolUseId"]])[:200]}
         self.log.append("permission", id=a.id, tool=tool, summary=tool_summary(tool, inp),
-                        detail=detail[:2000])
+                        detail=detail[:2000], **why)
         a.done.wait()
         with self.lock:
             self.asks.pop(a.id, None)
             self.last_activity = time.time()
         return {"ok": True, "allow": a.allow, "message": a.message}
+
+    def check_safety_hook(self, tool_use_id):
+        """Home only: a tool that ran without the safety hook having seen it means Claude Code runs no hooks of ours
+        (a setting turned them off): Claude is stopped rather than left without the rule."""
+        if not self.taint or not isinstance(tool_use_id, str):
+            return
+        state = taint.read(self.taint)
+        if state is not None and tool_use_id in state["seen"]:
+            return
+        with self.lock:
+            proc, self.safety_error = self.proc, HOOKS_NOT_RUNNING
+        self.deny_all("Home's safety check isn't running.")
+        if proc:
+            threading.Thread(target=terminate, args=(proc,), daemon=True).start()
 
     def answer(self, req):
         pid, allow = req.get("id"), req.get("allow")

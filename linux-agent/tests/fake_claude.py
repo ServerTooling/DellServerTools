@@ -14,6 +14,11 @@ What it does with a user message (the text after the agent's mode line):
   * "background"  starts a background task and ends the turn; ~1 s later (FAKE_CLAUDE_BG_SECONDS) the task finishes
                   and Claude starts a turn by itself to report it, as Claude Code does for a task notification;
   * "handback"    the same with a subagent that hands its report back: that turn's origin is {"kind": "peer", …};
+  * "tools <json>" calls each [name, input] of the JSON list in turn (an entry ["@agent", id, [...]] runs its calls as
+                  subagent `id`, with SubagentStart/SubagentStop), running the --settings hooks as Claude Code does:
+                  PreToolUse "deny" (or a failing hook with onFailure "block") refuses the call, "ask" sends it to
+                  approve, else it runs without asking (whatever the mode). FAKE_CLAUDE_NO_HOOKS: hooks don't run, as
+                  with disableAllHooks. Then it says which calls ran;
   * "fold"        works ~1.5 s (FAKE_CLAUDE_FOLD_SECONDS) and takes in every message that arrived meanwhile, answering
                   them all in one turn with one result, as Claude Code does with a message sent mid-turn;
   * otherwise: in voice mode "<spoken>Yes, I can hear you.</spoken> You said: …", typed "You said: …".
@@ -155,14 +160,79 @@ def reply_text(say, sid):
                       "usage": call_usage()}})
 
 
-def tool_use(name, inp, sid, result="ok", error=False):
-    tid = "toolu_" + uuid.uuid4().hex[:12]
+def tool_use(name, inp, sid, result="ok", error=False, tid=None):
+    tid = tid or "toolu_" + uuid.uuid4().hex[:12]
     emit({"type": "assistant", "session_id": sid, "parent_tool_use_id": None,
           "message": {"id": "msg_" + tid, "role": "assistant", "usage": call_usage(),
                       "content": [{"type": "tool_use", "id": tid, "name": name, "input": inp}]}})
     emit({"type": "user", "session_id": sid, "parent_tool_use_id": None,
           "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": tid, "content": result,
                                                     "is_error": error}]}})
+
+
+def hooks(event):
+    """Runs the --settings hooks for one event like Claude Code: (decision or None). A failing hook with onFailure
+    "block" is a deny; another failing one is ignored."""
+    if os.environ.get("FAKE_CLAUDE_NO_HOOKS") or not arg("--settings"):
+        return None
+    name = event["hook_event_name"]
+    decisions = []
+    for group in json.loads(arg("--settings")).get("hooks", {}).get(name, []):
+        m = group.get("matcher", "*")
+        if name == "PreToolUse" and m not in ("*", "", event.get("tool_name")):
+            continue
+        for h in group["hooks"]:
+            try:
+                p = subprocess.run(["sh", "-c", h["command"]], input=json.dumps(event), capture_output=True, text=True,
+                                   timeout=h.get("timeout", 600))
+                failed = p.returncode not in (0, 2)
+            except subprocess.TimeoutExpired:
+                failed, p = True, None
+            if failed:
+                if h.get("onFailure") == "block":
+                    decisions.append("deny")
+                continue
+            if p.returncode == 2:
+                decisions.append("deny")
+                continue
+            out = json.loads(p.stdout) if p.stdout.strip() else {}
+            d = (out.get("hookSpecificOutput") or {}).get("permissionDecision")
+            if d:
+                decisions.append(d)
+    for d in ("deny", "ask", "allow"):
+        if d in decisions:
+            return d
+    return None
+
+
+def run_tools(calls, sid, mcp_config, state, agent=None):
+    """The "tools" message: returns the names of the calls that ran."""
+    ran = []
+    base = {"session_id": sid, "cwd": os.getcwd(), "transcript_path": "/dev/null", "permission_mode": state["mode"]}
+    for call in calls:
+        if call[0] == "@agent":
+            hooks({**base, "hook_event_name": "SubagentStart", "agent_id": call[1], "agent_type": "general-purpose"})
+            ran += [f"{call[1]}:{n}" for n in run_tools(call[2], sid, mcp_config, state, agent=call[1])]
+            hooks({**base, "hook_event_name": "SubagentStop", "agent_id": call[1], "agent_type": "general-purpose",
+                   "stop_hook_active": False, "last_assistant_message": "done"})
+            continue
+        name, inp = call
+        tid = "toolu_" + uuid.uuid4().hex[:12]
+        ev = {**base, "hook_event_name": "PreToolUse", "tool_name": name, "tool_input": inp, "tool_use_id": tid,
+              **({"agent_id": agent, "agent_type": "general-purpose"} if agent else {})}
+        d = hooks(ev)
+        if d == "ask":
+            state["mcp"] = state["mcp"] or Mcp(mcp_config)
+            answer = json.loads(state["mcp"].tool("approve", {"tool_name": name, "input": inp, "tool_use_id": tid}))
+            d = "allow" if answer["behavior"] == "allow" else "deny"
+        if d == "deny":
+            if not agent:
+                tool_use(name, inp, sid, "refused", error=True, tid=tid)
+            continue
+        if not agent:
+            tool_use(name, inp, sid, "some text", tid=tid)
+        ran.append(name)
+    return ran
 
 
 NO_UUIDS = bool(os.environ.get("FAKE_CLAUDE_NO_UUIDS"))
@@ -425,6 +495,13 @@ def main():
             else:
                 say = "Okay, I did not run it."
             reply_text(("<spoken>%s</spoken> Details follow." % say) if voice else say, sid)
+            result(sid, True, say)
+        elif said_first.startswith("tools "):
+            state_ = {"mcp": mcp, "mode": mode}
+            ran = run_tools(json.loads(said_first[6:]), sid, mcp_config, state_)
+            mcp = state_["mcp"]
+            say = "Ran: " + (", ".join(ran) or "nothing")
+            reply_text(say, sid)
             result(sid, True, say)
         elif "share" in said_first.lower():
             mcp = mcp or Mcp(mcp_config)
