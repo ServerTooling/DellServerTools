@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+<defs><clipPath id="t"><rect x="16" y="16" width="480" height="480" rx="72"/></clipPath></defs>
+<g clip-path="url(#t)"><rect width="512" height="512" fill="#1F2125"/>
+<path d="M48 16 V496 M80 16 V496 M112 16 V496 M144 16 V496 M176 16 V496 M208 16 V496 M240 16 V496 M272 16 V496 M304 16 V496 M336 16 V496 M368 16 V496 M400 16 V496 M432 16 V496 M464 16 V496 M16 48 H496 M16 80 H496 M16 112 H496 M16 144 H496 M16 176 H496 M16 208 H496 M16 240 H496 M16 272 H496 M16 304 H496 M16 336 H496 M16 368 H496 M16 400 H496 M16 432 H496 M16 464 H496" stroke="#2A2C31" stroke-width="2"/></g>
+<path d="M56 82 V56 H82 M456 82 V56 H430 M56 430 V456 H82 M456 430 V456 H430" fill="none" stroke="#3A3C42" stroke-width="6" stroke-linecap="square"/>
+<path d="M104 128 H408 V340 H104 Z" fill="none" stroke="#E2E0DA" stroke-width="16" stroke-linecap="square"/>
+<path d="M236 340 H276 V376 H236 Z" fill="#E2E0DA"/>
+<path d="M168 376 H344 V394 H168 Z" fill="#E2E0DA"/>
+<path d="M160 170 H302 V210 H160 Z" fill="none" stroke="#E2E0DA" stroke-width="14" stroke-linecap="square"/>
+<path d="M140 236 H282 V276 H140 Z" fill="#7FA7CF"/>
+<path d="M312 226 L348 256 L312 286" fill="none" stroke="#7FA7CF" stroke-width="18" stroke-linecap="square"/>
+</svg>

@@ -226,6 +226,8 @@ func hostFields() []section {
 			duration("logs.interval", "Ship every", "", func(c *config.Config) *time.Duration { return &c.Logs.Interval }),
 			optBool("logs.usage", "Runner usage", "Send each runner's CPU, memory, disk and network use and TCP resets, labelled with its job.",
 				func(c *config.Config) **bool { return &c.Logs.Usage }),
+			optBool("logs.host", "Host health", "Send this machine's CPU, memory, disk and network use, the service's own health and the busiest processes (names only).",
+				func(c *config.Config) **bool { return &c.Logs.Host }),
 		}},
 		{"GitHub", []field{
 			text("github.api_url", "API URL", "", func(c *config.Config) *string { return &c.GitHub.APIURL }),

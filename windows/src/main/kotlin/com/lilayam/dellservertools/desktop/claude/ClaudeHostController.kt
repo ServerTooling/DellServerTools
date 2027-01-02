@@ -72,7 +72,7 @@ class ClaudeHostController(
     private var autoRefresh: Job? = null
 
     /** A folder's sessions list, opened from its card. */
-    val sessions = ClaudeSessionList(scope) { client }
+    val sessions = ClaudeSessionList(scope) { client }.also { it.onRemoteControlStopped = { reload() } }
 
     /** The "Needs you" panel: live sessions waiting for an answer (agents with `session_state`). */
     val live = LiveSessionsWatch(scope) { client }

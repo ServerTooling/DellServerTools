@@ -52,6 +52,8 @@ type Shipper struct {
 	ServiceJournal func(cursor string, n int) pve.Cmd
 	// NoKernel leaves out the host kernel's log: the GitHub runner manager's unprivileged user can't read it.
 	NoKernel bool
+	// Health, when set, also sends the machine's own health each round (see host.go).
+	Health *HostHealth
 
 	mu      sync.Mutex
 	cursors map[string]string // source ("service", "kernel" or a VMID) -> journal cursor of the last line read
@@ -179,6 +181,9 @@ func (s *Shipper) Once(ctx context.Context) error {
 			}
 		}
 		streams = append(streams, s.usage(runners, tcp)...)
+	}
+	if s.Health != nil {
+		streams = append(streams, s.Health.streams(s.Now(), s.HostID)...)
 	}
 	if len(streams) > 0 {
 		if err := s.push(ctx, streams); err != nil {

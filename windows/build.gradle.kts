@@ -155,6 +155,12 @@ compose.desktop {
                 upgradeUuid = "6f1c7a52-5b0e-4d6a-9a31-0d5f1f7c2b84"
                 perUserInstall = true
                 dirChooser = true
+                // The installer's, Start menu's and Benchyard.exe's icon (design/icons/build.sh makes it).
+                iconFile.set(project.file("packaging/icons/Benchyard.ico"))
+            }
+            linux {
+                // Copied into the app image as lib/DellServerTools.png, which the menu entry's Icon= points to.
+                iconFile.set(project.file("packaging/icons/Benchyard-linux.png"))
             }
         }
     }

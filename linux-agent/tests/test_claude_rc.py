@@ -131,6 +131,53 @@ class ShellTest(unittest.TestCase):
         (chat / "released").touch()  # moved to Remote Control: no longer the chat's
         self.assertFalse(self.held())
 
+    def test_remote_control_starts_fresh_when_the_newest_conversation_is_archived(self):
+        import re
+        proj = Path(self.env["HOME"], ".claude", "projects") / re.sub(r"[^A-Za-z0-9]", "-", str(self.project))
+        proj.mkdir(parents=True)
+        cfg = self.home / ".config" / "claude-rc"
+        cfg.mkdir(parents=True)
+        script = ('source <(sed -n "/^ARCHIVED_FILE=/p;/^newest_archived()/,/^}/p;/^archived()/p" "$1"); '
+                  'newest_archived "$2"')
+
+        def archived():
+            return subprocess.run(["bash", "-c", script, "x", str(AGENT / "claude-rc.sh"), str(self.project)],
+                                  env=self.env, capture_output=True, text=True).returncode == 0
+
+        self.assertFalse(archived())  # no conversation, no archive file
+        old, new = "11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222"
+        (proj / f"{old}.jsonl").write_text("{}\n")
+        os.utime(proj / f"{old}.jsonl", (1, 1))
+        (proj / f"{new}.jsonl").write_text("{}\n")
+        (cfg / "archived-sessions").write_text(f"{old}\n")
+        self.assertFalse(archived())  # an older one is archived: --continue picks the newest, which isn't
+        (cfg / "archived-sessions").write_text(f"{old}\n{new}\n")
+        self.assertTrue(archived())
+
+    def test_a_conversation_the_claude_app_ended_is_not_resumed(self):
+        import json
+        import re
+        proj = Path(self.env["HOME"], ".claude", "projects") / re.sub(r"[^A-Za-z0-9]", "-", str(self.project))
+        proj.mkdir(parents=True)
+        sid = "11111111-1111-4111-8111-111111111111"
+        script = 'source <(sed -n "/^ended_elsewhere()/,/^}/p" "$1"); ended_elsewhere "$2" "$3"'
+
+        def ended():
+            return subprocess.run(["bash", "-c", script, "x", str(AGENT / "claude-rc.sh"), str(self.project), sid],
+                                  env=self.env, capture_output=True, text=True).returncode == 0
+
+        self.assertFalse(ended())  # no transcript
+        user = json.dumps({"type": "user", "message": {"role": "user", "content": "hi"}}, separators=(",", ":"))
+        gone = json.dumps({"type": "system", "subtype": "informational", "isMeta": False, "content":
+                           "Remote Control disconnected — this session was ended or archived (code 4090)"},
+                          separators=(",", ":"))
+        (proj / f"{sid}.jsonl").write_text(user + "\n")
+        self.assertFalse(ended())
+        (proj / f"{sid}.jsonl").write_text(user + "\n" + gone + "\n")
+        self.assertTrue(ended())
+        (proj / f"{sid}.jsonl").write_text(user + "\n" + gone + "\n" + user + "\n")
+        self.assertFalse(ended())  # used again after it was unarchived
+
     def test_unknown_command(self):
         code, out = self.rc("frobnicate")
         self.assertNotEqual(0, code)
