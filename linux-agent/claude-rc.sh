@@ -104,6 +104,18 @@ newest_archived() {
 
 archived() { [[ -f "$ARCHIVED_FILE" ]] && grep -qxF "$1" "$ARCHIVED_FILE"; }
 
+# Did the Claude app end or archive conversation $2 of folder $1? Claude Code then writes "Remote Control
+# disconnected ... (code 4090)" into its transcript; continuing it with --remote-control would bring it back there.
+ended_elsewhere() {
+  local slug f
+  slug="$(printf '%s' "$1" | sed 's/[^A-Za-z0-9]/-/g')"
+  f="$HOME/.claude/projects/$slug/$2.jsonl"
+  [[ -f "$f" ]] || return 1
+  tail -c 65536 "$f" | awk '/"type":"system"/ && /\(code 4090\)/ { e = 1; next }
+    /"type":"(user|assistant)"/ && !/"isMeta":true/ && !/"isSidechain":true/ { e = 0 }
+    END { exit !e }'
+}
+
 # Does an in-app chat hold conversation $1? Not one the app moved to Remote Control (its `released` file).
 held_by_chat() {
   local m
@@ -333,7 +345,7 @@ case "$cmd" in
     resume="${CLAUDE_RC_RESUME:-$(cat "$STATE_DIR/$name.resume" 2>/dev/null || true)}"
     if [[ -n "$resume" ]] && { [[ ! "$resume" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]] \
         || [[ "${CLAUDE_RC_NEW:-0}" == 1 ]] || held_by_chat "$resume" \
-        || { [[ -z "${CLAUDE_RC_RESUME:-}" ]] && archived "$resume"; }; }; then
+        || { [[ -z "${CLAUDE_RC_RESUME:-}" ]] && { archived "$resume" || ended_elsewhere "$dir" "$resume"; }; }; }; then
       resume=""
     fi
     if [[ -n "$resume" ]]; then printf '%s\n' "$resume" > "$STATE_DIR/$name.resume"; else rm -f "$STATE_DIR/$name.resume"; fi

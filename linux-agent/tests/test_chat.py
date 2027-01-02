@@ -925,6 +925,52 @@ class ChatTest(unittest.TestCase):
         self.assertEqual(200, code, body)
         self.assertNotIn("openInTerminal", body)
 
+    ENDED = {"type": "system", "subtype": "informational", "uuid": "e1", "isMeta": False, "level": "warning",
+             "content": "Remote Control disconnected — this session was ended or archived from another device or app "
+                        "(code 4090)"}
+
+    def test_a_conversation_the_claude_app_archived_is_archived_here_once(self):
+        self.clean_folder()
+        chat.CLOUD_ENDED_FILE.unlink(missing_ok=True)
+        self.addCleanup(chat.CLOUD_ENDED_FILE.unlink, missing_ok=True)
+        sid = self.conversation([{"type": "user", "message": {"role": "user", "content": "from the phone"}},
+                                 {"type": "assistant", "message": {"role": "assistant", "content": [
+                                     {"type": "text", "text": "The word archived in a reply doesn't count."}]}}])
+        other = self.conversation([{"type": "user", "message": {"role": "user", "content": "still going"}}], age=50)
+        self.assertEqual({sid, other}, {s["session"] for s in self.sessions()})
+        with open(chat.project_dir(ROOT / "myproject") / f"{sid}.jsonl", "a") as f:
+            f.write(json.dumps(self.ENDED) + "\n")
+        self.assertEqual([other], [s["session"] for s in self.sessions()])
+        self.assertEqual([sid], [s["session"] for s in self.sessions(archived=True)])
+        # Opened again in Benchyard, it stays open: that archive in the Claude app was already taken in.
+        self.in_app()
+        code, body = self.post("/api/v1/chat/start", {"folder": "myproject", "session": sid})
+        self.assertEqual(200, code, body)
+        self.assertIn(sid, [s["session"] for s in self.sessions()])
+
+    def test_a_message_after_the_claude_apps_archive_means_it_goes_on(self):
+        self.clean_folder()
+        chat.CLOUD_ENDED_FILE.unlink(missing_ok=True)
+        self.addCleanup(chat.CLOUD_ENDED_FILE.unlink, missing_ok=True)
+        sid = self.conversation([{"type": "user", "message": {"role": "user", "content": "a"}}, self.ENDED,
+                                 {"type": "user", "message": {"role": "user", "content": "unarchived and used again"}}])
+        self.assertIn(sid, [s["session"] for s in self.sessions()])
+
+    def test_remote_control_lets_go_of_a_moved_conversation_the_claude_app_archived(self):
+        chat.CLOUD_ENDED_FILE.unlink(missing_ok=True)
+        self.addCleanup(chat.CLOUD_ENDED_FILE.unlink, missing_ok=True)
+        sid = self.remote_conversation()
+        self.post("/api/v1/sessions/remote_control", {"folder": "myproject", "session": sid})
+        self.assertEqual(sid, chat.rc_resume_session(ROOT / "myproject"))
+        with open(chat.project_dir(ROOT / "myproject") / f"{sid}.jsonl", "a") as f:
+            f.write(json.dumps(self.ENDED) + "\n")
+        before = len(calls())
+        code, body = self.get("/api/v1/folders")
+        self.assertEqual(200, code, body)
+        self.assertIn(f"stop {(ROOT / 'myproject').resolve()}", calls()[before:])
+        self.assertIsNone(chat.rc_resume_session(ROOT / "myproject"))
+        self.assertIn(sid, chat.archived_sessions())
+
     def test_unknown_or_foreign_conversations_are_refused(self):
         self.in_app()
         for bad in (str(uuid.uuid4()), "../../etc/passwd", 7):

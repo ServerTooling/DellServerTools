@@ -201,6 +201,10 @@ def last_used(path):
 
 
 def status(name, path):
+    rc_sid = chat.rc_resume_session(path)
+    if rc_sid and chat.sweep_cloud_ended(path, [rc_sid]):
+        # The Claude app ended or archived the conversation Remote Control was moved to: it is of no use here now.
+        rc("stop", str(path))
     if chat.in_app(path):
         code = 3
     else:
@@ -503,6 +507,7 @@ def sessions_list(q):
     if name not in fs:
         return 400, {"error": "unknown folder", "code": "unknown_folder"}
     archived = (q.get("archived") or ["0"])[0] == "1"
+    chat.sweep_cloud_ended(fs[name], chat.conversation_ids(fs[name]))
     rc_sid = chat.rc_resume_session(fs[name])
     if rc_sid and not _rc_running(fs[name]):
         rc_sid = None
