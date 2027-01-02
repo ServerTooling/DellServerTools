@@ -58,6 +58,7 @@ CLAUDE="${CLAUDE_BIN:-$(command -v claude || echo "$HOME/.local/bin/claude")}"
 STATE_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/claude-rc"
 AUTOSTART_FILE="${XDG_CONFIG_HOME:-$HOME/.config}/claude-rc/autostart"   # one folder path per line
 IN_APP_FILE="${XDG_CONFIG_HOME:-$HOME/.config}/claude-rc/in-app"         # folders the app chats with directly
+ARCHIVED_FILE="${XDG_CONFIG_HOME:-$HOME/.config}/claude-rc/archived-sessions"  # conversations archived in the app
 GRACE="${CLAUDE_RC_GRACE:-20}"
 MODE="${CLAUDE_RC_MODE:-}"
 case "$MODE" in ""|default|acceptEdits|auto|plan) ;; *)
@@ -91,6 +92,17 @@ newest_held_by_chat() {
   id="$(basename "$newest" .jsonl)"
   held_by_chat "$id"
 }
+
+# Is the folder's newest conversation one the user archived in the app? Remote Control then starts a new one:
+# continuing it would reopen it (and can unarchive it in the Claude app).
+newest_archived() {
+  local slug newest
+  slug="$(printf '%s' "$1" | sed 's/[^A-Za-z0-9]/-/g')"
+  newest="$(ls -t "$HOME/.claude/projects/$slug/"*.jsonl 2>/dev/null | head -1)"
+  [[ -n "$newest" ]] && archived "$(basename "$newest" .jsonl)"
+}
+
+archived() { [[ -f "$ARCHIVED_FILE" ]] && grep -qxF "$1" "$ARCHIVED_FILE"; }
 
 # Does an in-app chat hold conversation $1? Not one the app moved to Remote Control (its `released` file).
 held_by_chat() {
@@ -320,7 +332,8 @@ case "$cmd" in
     # in-app chat takes it back.
     resume="${CLAUDE_RC_RESUME:-$(cat "$STATE_DIR/$name.resume" 2>/dev/null || true)}"
     if [[ -n "$resume" ]] && { [[ ! "$resume" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]] \
-        || [[ "${CLAUDE_RC_NEW:-0}" == 1 ]] || held_by_chat "$resume"; }; then
+        || [[ "${CLAUDE_RC_NEW:-0}" == 1 ]] || held_by_chat "$resume" \
+        || { [[ -z "${CLAUDE_RC_RESUME:-}" ]] && archived "$resume"; }; }; then
       resume=""
     fi
     if [[ -n "$resume" ]]; then printf '%s\n' "$resume" > "$STATE_DIR/$name.resume"; else rm -f "$STATE_DIR/$name.resume"; fi
@@ -331,6 +344,8 @@ case "$cmd" in
       fresh=1; note "permission mode $last_mode -> $MODE: starting a new session."
     elif newest_held_by_chat "$dir"; then
       fresh=1; note "the newest conversation here belongs to an in-app chat: starting a new session."
+    elif newest_archived "$dir"; then
+      fresh=1; note "the newest conversation here is archived: starting a new session."
     fi
     launch "$dir" "$name" "$log" "$fresh" "$resume" "${extra[@]}"
     sleep 5

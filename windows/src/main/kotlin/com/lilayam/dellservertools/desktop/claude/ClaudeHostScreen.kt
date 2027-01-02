@@ -242,7 +242,9 @@ internal fun ClaudeHostContent(
             sessions, currentChat = null,
             onOpen = { s -> controller.sessions.hide(); onChat(sessions.folder, s.target()) },
             onNew = { controller.sessions.hide(); onChat(sessions.folder, ChatTarget.New) },
-            onArchive = controller.sessions::archive, onShowArchived = controller.sessions::showArchived,
+            onArchive = controller.sessions::archive,
+            onArchiveStoppingRemoteControl = { controller.sessions.archive(it, true, stopRemoteControl = true) },
+            onKeepRemoteControl = controller.sessions::keepRemoteControl, onShowArchived = controller.sessions::showArchived,
             // The folder rows count the active sessions: archiving or moving one changes that.
             onDismiss = { controller.sessions.hide(); controller.reload() },
             canMove = state.info?.hasMoveToRemoteControl == true,

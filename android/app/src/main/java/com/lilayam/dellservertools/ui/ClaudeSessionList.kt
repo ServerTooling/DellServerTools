@@ -3,6 +3,7 @@ package com.lilayam.dellservertools.ui
 import com.lilayam.dellservertools.core.claude.ClaudeActionResult
 import com.lilayam.dellservertools.core.claude.ClaudeHostClient
 import com.lilayam.dellservertools.core.claude.ClaudeSession
+import com.lilayam.dellservertools.core.claude.SessionArchive
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -22,6 +23,10 @@ data class SessionListState(
     val error: String? = null,
     /** The session being moved to Remote Control. */
     val moving: String? = null,
+    /** Remote Control runs this session: archiving it stops Remote Control, so the user is asked first. */
+    val askStopRemoteControl: ClaudeSession? = null,
+    /** What the last archive did on the PC beyond hiding the session (Remote Control stopped, a terminal still open). */
+    val notice: String? = null,
 )
 
 /** Loads and archives a folder's sessions (`GET sessions`, `sessions/archive`); shared by the PC and chat screens. */
@@ -41,17 +46,33 @@ class SessionList(private val scope: CoroutineScope, private val client: () -> C
         load()
     }
 
-    fun archive(s: ClaudeSession, on: Boolean) {
+    /**
+     * Archives [s] (or brings it back with [on] false), which also stops it on the PC. When Remote Control runs it the
+     * PC refuses until the user agrees to stop Remote Control ([askStopRemoteControl]); [stopRemoteControl] is that yes.
+     */
+    fun archive(s: ClaudeSession, on: Boolean, stopRemoteControl: Boolean = false) {
         val c = client() ?: return
         val folder = _state.value.folder
         // Shown at once; the PC's answer (or a reload after a refusal) settles it.
-        _state.update { st -> st.copy(sessions = st.sessions.filter { it.session != s.session }) }
+        _state.update { st ->
+            st.copy(sessions = st.sessions.filter { it.session != s.session }, askStopRemoteControl = null, notice = null)
+        }
         scope.launch {
-            val r = withContext(Dispatchers.IO) { runCatching { c.archiveSession(folder, s.session, on) } }
-            r.onFailure { e -> _state.update { it.copy(error = e.message ?: "Couldn't archive it.") } }
+            val r = withContext(Dispatchers.IO) { runCatching { c.archiveSession(folder, s.session, on, stopRemoteControl) } }
+            r.onSuccess { done -> _state.update { it.copy(notice = SessionArchive.notice(done)) } }
+                .onFailure { e ->
+                    if (on && !stopRemoteControl && SessionArchive.needsRemoteControlStop(e)) {
+                        _state.update { it.copy(askStopRemoteControl = s) }
+                    } else {
+                        _state.update { it.copy(error = e.message ?: "Couldn't archive it.") }
+                    }
+                }
             load()
         }
     }
+
+    /** The user kept Remote Control running: the session stays as it was. */
+    fun keepRemoteControl() = _state.update { it.copy(askStopRemoteControl = null) }
 
     /**
      * Remote Control continues [s] in [folder] (agent 1.5.0+); [onMoved] gets the folder's new status. A refusal shows
@@ -108,5 +129,5 @@ class SessionList(private val scope: CoroutineScope, private val client: () -> C
         }
     }
 
-    fun clearError() = _state.update { it.copy(error = null) }
+    fun clearError() = _state.update { it.copy(error = null, notice = null) }
 }

@@ -271,6 +271,28 @@ class ClaudeControllersTest {
         waitFor("archived list") { c.sessions.state.value.sessions.any { it.session == sid } }
     }
 
+    @Test
+    fun `archiving Remote Control's conversation asks first, then stops Remote Control`() {
+        agent.hasChat = true
+        agent.hasSessions = true
+        val sid = agent.chat.addConversation("myproject", "Fix the build")
+        agent.startRemoteControl("myproject")
+        val c = host()
+        c.sessions.show("myproject")
+        waitFor("sessions") { c.sessions.state.value.sessions.isNotEmpty() }
+        val s = c.sessions.state.value.sessions.single()
+        c.sessions.archive(s, true)
+        waitFor("asked") { c.sessions.state.value.askStopRemoteControl == s }
+        assertTrue(agent.chat.archivedIds().isEmpty())
+        waitFor("back in the list") { c.sessions.state.value.sessions.any { it.session == sid } }
+        c.sessions.keepRemoteControl()
+        assertEquals(null, c.sessions.state.value.askStopRemoteControl)
+        c.sessions.archive(s, true, stopRemoteControl = true)
+        waitFor("archived") { sid in agent.chat.archivedIds() }
+        waitFor("notice") { c.sessions.state.value.notice == "Archived, and Remote Control in this folder is stopped." }
+        assertTrue("myproject stop" in agent.actions)
+    }
+
     // ---- chat ----
 
     private fun chat(): Pair<ClaudeChatController, ServerProfile> {

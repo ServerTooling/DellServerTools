@@ -73,3 +73,22 @@ class SessionTextTest {
         assertTrue(info.copy(features = info.features + "rename_session").hasRenameSession)
     }
 }
+
+class SessionArchiveTest {
+    @Test
+    fun `the notice says what archiving left or stopped on the PC`() {
+        assertEquals(null, SessionArchive.notice(ArchiveResult()))
+        assertEquals("Archived, and Remote Control in this folder is stopped.",
+            SessionArchive.notice(ArchiveResult(stoppedRemoteControl = true)))
+        assertEquals("Archived. It's still open in a terminal on the PC: close it there to end it.",
+            SessionArchive.notice(ArchiveResult(openInTerminal = true)))
+    }
+
+    @Test
+    fun `only the agent's remote_control_session refusal asks to stop Remote Control`() {
+        assertEquals(true, SessionArchive.needsRemoteControlStop(ClaudeApiException(409, "remote_control_session", "x")))
+        assertEquals(false, SessionArchive.needsRemoteControlStop(ClaudeApiException(409, "busy", "x")))
+        assertEquals(false, SessionArchive.needsRemoteControlStop(java.io.IOException("x")))
+        assertEquals(true, SessionArchive.confirmText("Fix it").startsWith("\u201cFix it\u201d is running in Remote Control"))
+    }
+}

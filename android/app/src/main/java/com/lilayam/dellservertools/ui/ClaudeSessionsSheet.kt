@@ -47,6 +47,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lilayam.dellservertools.core.claude.ClaudeSession
+import com.lilayam.dellservertools.core.claude.SessionArchive
 import com.lilayam.dellservertools.core.claude.SessionText
 import com.lilayam.dellservertools.ui.theme.Blueprint
 import com.lilayam.dellservertools.ui.theme.BlueprintFonts
@@ -72,6 +73,9 @@ fun SessionsSheet(
     onMove: (ClaudeSession) -> Unit = {},
     canRename: Boolean = false,
     onRename: (ClaudeSession, String) -> Unit = { _, _ -> },
+    /** The user agreed that archiving may stop Remote Control ([SessionListState.askStopRemoteControl]). */
+    onArchiveStoppingRemoteControl: (ClaudeSession) -> Unit = {},
+    onKeepRemoteControl: () -> Unit = {},
 ) {
     val c = Blueprint.colors
     var askMove by remember { mutableStateOf<ClaudeSession?>(null) }
@@ -96,6 +100,7 @@ fun SessionsSheet(
                 color = c.muted, fontSize = 13.sp, modifier = Modifier.padding(bottom = 10.dp),
             )
             state.error?.let { Text(it, color = c.warnText, fontSize = 13.sp, modifier = Modifier.padding(bottom = 8.dp).testTag("sessions-error")) }
+            state.notice?.let { Text(it, color = c.text, fontSize = 13.sp, modifier = Modifier.padding(bottom = 8.dp).testTag("sessions-notice")) }
             when {
                 state.loading -> CircularProgressIndicator(Modifier.padding(16.dp).size(22.dp), color = c.muted, strokeWidth = 2.dp)
                 state.sessions.isEmpty() -> Text(if (state.archived) "Nothing archived." else "No conversations here yet.",
@@ -123,6 +128,24 @@ fun SessionsSheet(
     askRename?.let { s ->
         RenameSessionDialog(s.title, onSave = { askRename = null; onRename(s, it) }, onDismiss = { askRename = null })
     }
+    state.askStopRemoteControl?.let { s ->
+        StopRemoteControlDialog(SessionText.title(s), onConfirm = { onArchiveStoppingRemoteControl(s) }, onDismiss = onKeepRemoteControl)
+    }
+}
+
+/** Asks before archiving a session Remote Control runs: stopping it ends Remote Control for the whole folder. */
+@Composable
+fun StopRemoteControlDialog(title: String, onConfirm: () -> Unit, onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        modifier = Modifier.testTag("archive-rc-dialog"),
+        title = { Text(SessionArchive.CONFIRM_TITLE) },
+        text = { Text(SessionArchive.confirmText(title)) },
+        confirmButton = {
+            TextButton(onClick = onConfirm, modifier = Modifier.testTag("archive-rc-yes")) { Text(SessionArchive.CONFIRM_BUTTON) }
+        },
+        dismissButton = { TextButton(onClick = onDismiss, modifier = Modifier.testTag("archive-rc-no")) { Text("Cancel") } },
+    )
 }
 
 /** The longest name the agent takes (API.md, `sessions/rename`). */

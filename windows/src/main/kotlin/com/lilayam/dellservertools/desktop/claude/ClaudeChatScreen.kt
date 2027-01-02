@@ -189,7 +189,9 @@ internal fun ClaudeChatContent(
     }
     if (sessions.open) {
         SessionsDialog(sessions, state.chat?.id, onOpen = controller::openSession, onNew = controller::startNewChat,
-            onArchive = controller.sessions::archive, onShowArchived = controller.sessions::showArchived, onDismiss = controller.sessions::hide,
+            onArchive = controller.sessions::archive,
+            onArchiveStoppingRemoteControl = { controller.sessions.archive(it, true, stopRemoteControl = true) },
+            onKeepRemoteControl = controller.sessions::keepRemoteControl, onShowArchived = controller.sessions::showArchived, onDismiss = controller.sessions::hide,
             canMove = state.canMoveToRemoteControl, onMove = controller::moveToRemoteControl,
             canRename = state.canRename, onRename = controller::rename)
     }

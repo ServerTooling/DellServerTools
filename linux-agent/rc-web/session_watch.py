@@ -259,3 +259,47 @@ def watch(roots=None, alive=pid_alive):
         out.append(item)
     out.sort(key=lambda s: (s["state"] != NEEDS_YOU, s["waitingSince"] or 0))
     return out
+
+
+def _proc_cmdline(pid):
+    try:
+        with open(f"/proc/{pid}/cmdline", "rb") as fh:
+            return fh.read(64 * 1024).split(b"\0")
+    except OSError:
+        return []
+
+
+def _proc_ppid(pid):
+    try:
+        with open(f"/proc/{pid}/stat", "rb") as fh:
+            stat = fh.read(4096)
+        return int(stat[stat.rindex(b")") + 2:].split()[1])  # after "(comm)": state, then ppid
+    except (OSError, ValueError, IndexError):
+        return None
+
+
+def _is_remote_control(argv):
+    return b"remote-control" in argv or b"--remote-control" in argv
+
+
+def holders(session_id, roots=None, alive=pid_alive, cmdline=_proc_cmdline, ppid=_proc_ppid):
+    """How a conversation is open on this PC right now, from the live roster entries that name it: a set of
+    `remote_control` (a `claude remote-control` process or one of its children, or `--remote-control`), `print`
+    (`claude -p`: the app's own chats, scripts) and `terminal` (anything else: someone's interactive claude)."""
+    kinds = set()
+    for e in read_roster(roots if roots is not None else config_roots()):
+        if e["sessionId"] != session_id or not alive(e["pid"]):
+            continue
+        argv = cmdline(e["pid"])
+        if b"-p" in argv or b"--print" in argv:
+            kinds.add("print")
+            continue
+        kind, p, hops = "terminal", e["pid"], 0
+        while p and p > 1 and hops < 32:  # the process itself, or a Remote Control server that spawned it
+            if _is_remote_control(cmdline(p)):
+                kind = "remote_control"
+                break
+            p, hops = ppid(p), hops + 1
+        kinds.add(kind)
+    return kinds
+
