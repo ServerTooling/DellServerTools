@@ -1,7 +1,8 @@
 name: windows release
 
 # Every merge to main that touches windows/ or the shared core it compiles (android/.../core) builds the MSI on a Windows runner and publishes it as release
-# windows-v<major>.<minor>.<run number> (major.minor from windows/VERSION). It is never marked "latest": that is
+# windows-v<YYYY.MM.N> (year, month and N counting this month's windows-v releases; .github/scripts/next-version.sh).
+# The MSI's own ProductVersion can't have a major above 255, so it carries YY.M.N (27.1.5 for 2027.01.5). It is never marked "latest": that is
 # the Android app's release (release.yml), which its updater finds through releases/latest. The Windows app's own
 # updater lists releases and keeps only windows-v* tags. The MSI is not code-signed yet (needs a certificate);
 # the release carries a SHA-256 file the updater verifies.
@@ -13,6 +14,7 @@ on:
       # The app compiles the Android app's core as a shared source root: a core fix must reach Windows users too.
       - "android/app/src/main/java/com/lilayam/dellservertools/core/**"
       - ".github/workflows/windows-release.yml"
+      - ".github/scripts/next-version.sh"
   # A PR that changes how the MSI is built gets the Windows packaging run too (nothing is published), so a broken
   # packaging step shows up before the merge instead of as a missing release after it.
   pull_request:
@@ -69,9 +71,10 @@ jobs:
           distribution: temurin
           java-version: "17"
       - name: Version
-        run: |
-          base=$(tr -d ' \r\n' < VERSION | cut -d. -f1-2)
-          echo "APP_VERSION_NAME=${base}.${GITHUB_RUN_NUMBER}" >> "$GITHUB_ENV"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: echo "APP_VERSION_NAME=$(../.github/scripts/next-version.sh windows-v)" >> "$GITHUB_ENV"
       - run: ./gradlew packageMsi --no-daemon
       - name: Check the MSI's Start menu entry and names
         shell: pwsh

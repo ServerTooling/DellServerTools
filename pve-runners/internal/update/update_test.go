@@ -159,6 +159,18 @@ func TestLatestPicksNewestOnChannel(t *testing.T) {
 	}
 }
 
+func TestDateVersionsFollowTheOneDotVersions(t *testing.T) {
+	tags := []string{"pve-runners-v1.0.5", "pve-runners-v2027.01.9", "pve-runners-v2027.01.10", "pve-runners-build-8"}
+	for _, channel := range []string{"edge", "stable"} {
+		if got := newestTag(tags, channel, nil); got != "pve-runners-v2027.01.10" {
+			t.Fatalf("%s: got %q", channel, got)
+		}
+	}
+	if got := newestTag(append(tags, "pve-runners-v2027.02.1"), "stable", nil); got != "pve-runners-v2027.02.1" {
+		t.Fatalf("next month: got %q", got)
+	}
+}
+
 // advertise renders tags the way git's smart-HTTP info/refs lists them (pkt-lines, peeled tags).
 func advertise(tags ...string) string {
 	sha := strings.Repeat("a", 40)
