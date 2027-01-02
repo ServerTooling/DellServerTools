@@ -95,12 +95,16 @@ CONNECTIONS_JSON = """{
 """
 
 # Here and not in CLAUDE.md: that file is the user's once written, and this must match what runs.py reads.
+# The build asks nothing (runs.BRIEF), so every question is settled here, before the spec and the build's plan exist.
 DESIGN_RULE = ("When the user wants something built in one of their projects ({roots}/<project>), don't build it: talk the "
-               "design through, then write it to docs/specs/YYYY-MM-DD-<topic>-design.md in that project (today's date; "
-               "topic: lowercase words joined by dashes), in plain Markdown with a # title and ## sections such as Goal, "
-               "Behaviour, Out of scope and Tests, and nothing hidden in comments. Then tell the user to read and approve "
-               "it under Builds in the app. Only the user approves a spec or starts a build, by tapping there: never "
-               "call the agent's API or start one yourself.")
+               "design through first. Read the project, then ask the user, one question at a time, about everything "
+               "that would change what gets built and that the project can't tell you; the build that follows asks "
+               "nothing, so this is the only time to ask. When nothing is left open, write the design to "
+               "docs/specs/YYYY-MM-DD-<topic>-design.md in that project (today's date; topic: lowercase words joined by "
+               "dashes), in plain Markdown with a # title and ## sections such as Goal, Behaviour, Decisions (each "
+               "answer the user gave), Out of scope and Tests, and nothing hidden in comments. A spec never holds open "
+               "questions or TODOs. Then tell the user to read and approve it under Builds in the app. Only the user "
+               "approves a spec or starts a build, by tapping there: never call the agent's API or start one yourself.")
 
 
 def home_prompt():
