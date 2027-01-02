@@ -261,9 +261,12 @@ class RunsTest(unittest.TestCase):
         with server.RUNS.lock:  # its chat goes right after its status
             self.assertEqual([], [m for _, m in chat.all_chats() if m["folder"] == chat.RUNS_FOLDER])
         self.assertEqual("idle", self.alert(run_id)["state"])
-        self.assertEqual({"id": run_id, "status": "done"},
+        self.assertEqual({"id": run_id, "status": "done", "hash": self.spec()["hash"]},
                          next(s["lastRun"] for s in self.api("GET", "/api/v1/specs")[1]["specs"] if s["spec"] == SPEC))
-        self.assertEqual(201, self.start()[0], "an approved spec can be built again, next to the old worktree")
+        self.assertEqual("already_built", self.start()[1]["code"], "a built design isn't built again by a stray tap")
+        for again in ("yes", None):
+            self.assertEqual(400, self.start(again=again)[0])
+        self.assertEqual(201, self.start(again=True)[0], "an approved spec can be built again, next to the old worktree")
 
     def test_a_finished_build_is_pushed_after_claude_and_only_its_branch(self):
         calls = []
@@ -471,7 +474,16 @@ class RunsTest(unittest.TestCase):
             self.assertEqual(400, self.api("POST", f"/api/v1/runs/{run_id}/permission_mode", {"mode": mode})[0])
         self.assertEqual(200, self.api("POST", f"/api/v1/runs/{run_id}/permission_mode", {"mode": "auto"})[0])
         self.until(run_id, lambda r: r["permissionMode"] == "auto")
-        self.assertEqual("busy", self.start()[1]["code"], "one build at a time")
+        self.assertEqual("already_running", self.start()[1]["code"], "the same design isn't started twice")
+        self.assertEqual("already_running", self.start(again=True)[1]["code"], "not even on purpose")
+        with mock.patch.object(runs, "MAX_ACTIVE", 2):
+            self.assertEqual("already_running", self.start()[1]["code"], "also when another build could run")
+        other = "2026-02-01-light-mode-design.md"
+        self.write("# Light mode\n", other)
+        h = self.api("GET", f"/api/v1/specs?folder=buildme&spec={other}")[1]["spec"]["hash"]
+        self.assertEqual(200, self.api("POST", "/api/v1/specs/approve", {"folder": "buildme", "spec": other, "hash": h})[0])
+        self.assertEqual("busy", self.api("POST", "/api/v1/runs", {"folder": "buildme", "spec": other})[1]["code"],
+                         "one build at a time")
         code, r = self.api("POST", f"/api/v1/runs/{run_id}/permission", {"id": ask["id"], "allow": False})
         self.assertEqual((200, []), (code, r["run"]["asks"]))
         self.assertEqual("done", self.over(run_id)["status"])

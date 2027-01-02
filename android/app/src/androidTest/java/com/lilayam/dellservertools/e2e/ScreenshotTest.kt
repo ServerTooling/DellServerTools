@@ -23,6 +23,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextClearance
+import com.lilayam.dellservertools.testing.FakeAgentBuilds
 import com.lilayam.dellservertools.testing.FakeClaudeHost
 import com.lilayam.dellservertools.testing.ScriptedSpeech
 import com.lilayam.dellservertools.ui.ClaudeChatViewModel
@@ -353,6 +354,51 @@ class ScreenshotTest : ProxmoxE2ETestBase() {
         } finally {
             ClaudeChatViewModel.startService = true
         }
+    }
+
+    /** Builds: a design being built shows its build, a built one moves to Built and is built again only on purpose. */
+    @Test
+    fun buildsScreens() {
+        agent.builds.enabled = true
+        val copy = FakeAgentBuilds.Spec("myproject", "2026-12-14-copy-chat-messages-design.md", "Copy chat messages",
+            "# Copy chat messages\nLong-press a message to copy it.\n").apply { approvedHash = hash }
+        val push = FakeAgentBuilds.Spec("myproject", "2026-12-12-push-finished-builds-design.md", "Push finished builds",
+            "# Push finished builds\nThe agent pushes a cleanly finished build.\n").apply { approvedHash = hash }
+        val dark = FakeAgentBuilds.Spec("myproject", "2026-12-10-dark-mode-design.md", "Dark mode", "# Dark mode\nA dark look.\n")
+        agent.builds.specs += listOf(copy, push, dark)
+        agent.builds.runs += FakeAgentBuilds.Run("00000000000000a1", "myproject", "Push finished builds", push.name, push.hash)
+            .apply { done = 3; end("done") }
+        val running = FakeAgentBuilds.Run("00000000000000a2", "myproject", "Copy chat messages", copy.name, copy.hash).apply { done = 1 }
+        agent.builds.runs += running
+        launch()
+        waitForText("Linux PC (Claude)")
+        tap("add-linux-claude")
+        waitForText("Pairing code")
+        type("field-name", "mypc")
+        type("field-host", "127.0.0.1")
+        type("field-port", agent.port.toString(), replace = true)
+        type("field-pair-code", "123456")
+        tap("save")
+        waitForText("Linux · Claude · 127.0.0.1:${agent.port}")
+        waitUntil(15_000) { compose.onAllNodesWithText("Paired with", substring = true).fetchSemanticsNodes().isEmpty() }
+        compose.onAllNodesWithText("mypc").onLast().performClick()
+        waitForDeck()
+        deckGo("open-builds")
+        compose.onNodeWithTag("open-builds").performSemanticsAction(SemanticsActions.OnClick)
+        waitForTag("specs-built")
+        shot("40-builds-building-and-built")
+        compose.onNodeWithTag("spec-${copy.name}").performSemanticsAction(SemanticsActions.OnClick)
+        waitForTag("spec-building")
+        shot("41-spec-being-built")
+        back()
+        waitForTag("specs-built")
+        compose.onNodeWithTag("spec-${push.name}").performSemanticsAction(SemanticsActions.OnClick)
+        waitForTag("spec-built")
+        shot("42-spec-built")
+        compose.onNodeWithTag("spec-build-again").performSemanticsAction(SemanticsActions.OnClick)
+        waitForTag("spec-build-again-confirm")
+        shot("43-build-again-dialog")
+        compose.onNodeWithTag("spec-build-again-cancel").performClick()
     }
 
     /** No open session in the folder and no Remote Control: Chat asks first (new session, or Sessions). */

@@ -20,7 +20,8 @@ class FakeAgentBuilds {
         val state: String get() = when (approvedHash) { null -> "new"; hash -> "approved"; else -> "changed" }
     }
 
-    class Run(val id: String, val folder: String, val title: String) {
+    /** [spec] and [hash]: the spec it builds and the text's hash, for the spec's `lastRun`; null for a run of no listed spec. */
+    class Run(val id: String, val folder: String, val title: String, val spec: String? = null, val hash: String? = null) {
         @Volatile var status = "running"
         @Volatile var group = "active"
         @Volatile var error: String? = null
@@ -82,8 +83,14 @@ class FakeAgentBuilds {
             method == "POST" && route == "runs" -> {
                 val s = spec(req.optString("folder"), req.optString("spec")) ?: return fail(404, "unknown_spec")
                 if (s.state != "approved") return fail(409, "spec_changed", "The spec changed after you approved it. Read and approve it again.")
+                if (req.keys().asSequence().any { it !in setOf("folder", "spec", "again") }) return fail(400, "bad_request")
+                val last = lastRun(s)
+                if (last?.status == "running") return fail(409, "already_running", "This design is being built now. Open its build under Active.")
+                if (last?.status == "done" && last.hash == s.hash && !req.optBoolean("again")) {
+                    return fail(409, "already_built", "This design was built already. Use Build again to build it once more.")
+                }
                 if (runs.any { it.status == "running" }) return fail(409, "busy", "Another build is running. Wait for it, or stop it first.")
-                val new = Run("%016x".format(runs.size + 1), s.folder, s.title)
+                val new = Run("%016x".format(runs.size + 1), s.folder, s.title, s.name, s.hash)
                 runs += new
                 201 to JSONObject().put("run", json(new))
             }
@@ -114,7 +121,11 @@ class FakeAgentBuilds {
     private fun fail(status: Int, code: String, message: String = code) = status to JSONObject().put("error", message).put("code", code)
 
     private fun json(s: Spec) = JSONObject().put("folder", s.folder).put("spec", s.name).put("title", s.title).put("hash", s.hash)
-        .put("state", s.state).put("problem", s.problem ?: JSONObject.NULL).put("lastRun", JSONObject.NULL).put("push", s.push)
+        .put("state", s.state).put("problem", s.problem ?: JSONObject.NULL).put("push", s.push)
+        .put("lastRun", lastRun(s)?.let { JSONObject().put("id", it.id).put("status", it.status).put("hash", it.hash) } ?: JSONObject.NULL)
+
+    /** The newest run of this spec: [runs] holds them oldest first. */
+    private fun lastRun(s: Spec) = runs.lastOrNull { it.folder == s.folder && it.spec == s.name }
 
     private fun json(r: Run) = JSONObject().put("id", r.id).put("folder", r.folder).put("spec", "x").put("title", r.title)
         .put("status", r.status).put("group", r.group).put("error", r.error ?: JSONObject.NULL).put("summary", r.summary ?: JSONObject.NULL)

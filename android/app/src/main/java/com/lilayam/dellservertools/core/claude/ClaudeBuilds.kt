@@ -35,10 +35,32 @@ data class ClaudeSpec(
     val problem: String?,
     /** Only when the spec was read by itself. */
     val text: String = "",
+    /** The newest build of this spec: its id, status and the text's hash it built (null from an older agent). */
     val lastRun: String? = null,
+    val lastRunStatus: RunStatus? = null,
+    val lastRunHash: String? = null,
     /** The project's "Push finished builds" switch; null from an older agent, which never pushes. */
     val push: Boolean? = null,
-)
+) {
+    /** What its page offers instead of a plain "Build it": the agent refuses a second start anyway. */
+    val build: SpecBuild get() = when {
+        lastRun == null -> SpecBuild.NONE
+        lastRunStatus == RunStatus.RUNNING -> SpecBuild.BUILDING
+        // A changed text was never built; an older agent doesn't say, and its done build most likely was this text.
+        lastRunStatus == RunStatus.DONE && approval == SpecApproval.APPROVED && (lastRunHash == null || lastRunHash == hash) -> SpecBuild.BUILT
+        else -> SpecBuild.NONE
+    }
+
+    /** The state shown under its title, in the list and on its page. */
+    val stateLabel: String get() = when (build) {
+        SpecBuild.BUILDING -> "Building now"
+        SpecBuild.BUILT -> "Built"
+        SpecBuild.NONE -> approval.label
+    }
+}
+
+/** Whether a spec is being built or was built already (API.md `lastRun`). */
+enum class SpecBuild { NONE, BUILDING, BUILT }
 
 enum class RunStatus(val wire: String, val label: String) {
     RUNNING("running", "Running"),
@@ -158,8 +180,11 @@ object ClaudeBuildsJson {
 
     fun spec(o: JSONObject) = ClaudeSpec(
         o.optString("folder"), o.optString("spec"), o.text("title") ?: o.optString("spec"), o.optString("hash"),
-        SpecApproval.of(o.optString("state")), o.text("problem"), o.optString("text"), o.optJSONObject("lastRun")?.text("id"),
-        if (o.has("push") && !o.isNull("push")) o.optBoolean("push") else null,
+        SpecApproval.of(o.optString("state")), o.text("problem"), o.optString("text"),
+        lastRun = o.optJSONObject("lastRun")?.text("id"),
+        lastRunStatus = o.optJSONObject("lastRun")?.text("status")?.let(RunStatus::of),
+        lastRunHash = o.optJSONObject("lastRun")?.text("hash"),
+        push = if (o.has("push") && !o.isNull("push")) o.optBoolean("push") else null,
     )
 
     private fun push(o: JSONObject?): RunPush? {
@@ -271,6 +296,11 @@ data class BuildsState(
     val actionError: String? = null,
 ) {
     fun runs(group: RunGroup) = runs.filter { it.group == group }
+
+    /** Designs still to approve or build (one being built included); a built one moves to [built]. */
+    val designs: List<ClaudeSpec> get() = specs.filter { it.build != SpecBuild.BUILT }
+
+    val built: List<ClaudeSpec> get() = specs.filter { it.build == SpecBuild.BUILT }
 }
 
 /** The Builds screen (specs to approve, and the builds started from them), shared by the Android and Windows apps. */
@@ -326,22 +356,32 @@ class ClaudeBuilds(private val scope: CoroutineScope, private val pollMs: Long =
         val s = _state.value.reading?.takeIf { it.canApprove }?.spec ?: return
         act({ c ->
             val approved = c.approveSpec(s)
-            _state.update { st -> st.copy(reading = st.reading?.let { if (it.spec == s) it.copy(spec = s.copy(approval = approved.approval)) else it }) }
+            _state.update { st -> st.copy(reading = st.reading?.let { if (it.spec.hash == s.hash) it.copy(spec = it.spec.copy(approval = approved.approval)) else it }) }
         }, onError = { e ->
             // Changed meanwhile: show the new text, from its start.
             if (e.code == "spec_changed") _state.update { if (it.reading?.spec == s) it.copy(reading = null) else it }
         })
     }
 
-    /** The user's tap that starts a build of the approved spec on screen. */
-    fun build() {
+    /**
+     * The user's tap that starts a build of the approved spec on screen; [again] (the confirmed "Build again") builds
+     * a design that was built already. Never while it is being built.
+     */
+    fun build(again: Boolean = false) {
         val s = _state.value.reading?.spec?.takeIf { it.approval == SpecApproval.APPROVED } ?: return
+        if (s.build == SpecBuild.BUILDING || (s.build == SpecBuild.BUILT && !again)) return
         act({ c ->
-            val run = c.startRun(s.folder, s.spec)
+            val run = c.startRun(s.folder, s.spec, again)
             if (_state.value.pane == BuildsPane.Spec(s.folder, s.spec)) showRun(run.id)
         }, onError = { e ->
-            if (e.code == "spec_changed") _state.update { if (it.reading?.spec == s) it.copy(reading = null) else it }
+            // already_running / already_built: the next read shows that build instead.
+            if (e.code == "spec_changed") _state.update { if (it.reading?.spec?.hash == s.hash) it.copy(reading = null) else it }
         })
+    }
+
+    /** Opens the spec's newest build, the one running or the one that built it. */
+    fun openLastRun() {
+        _state.value.reading?.spec?.lastRun?.let(::showRun)
     }
 
     /** Goes out even while another action is on its way: a confirmed stop must never be dropped. */
@@ -410,10 +450,22 @@ class ClaudeBuilds(private val scope: CoroutineScope, private val pollMs: Long =
                     val runs = c.runs()
                     put { it.copy(loaded = true, specs = specs, runs = runs, error = null) }
                 }
-                // Read once: the text must not change under the reader. An approval checks it anyway.
+                // The text is read once: it must not change under the reader (an approval checks it anyway). Its build
+                // state is kept fresh, so a build started elsewhere, or one ending, shows.
                 is BuildsPane.Spec -> if (_state.value.reading == null) {
                     val spec = c.spec(pane.folder, pane.spec)
                     put { it.copy(reading = it.reading ?: SpecReading(spec), error = null) }
+                } else {
+                    // The list, without the texts: smaller than the spec itself.
+                    val spec = c.specs().firstOrNull { it.folder == pane.folder && it.spec == pane.spec } ?: return
+                    put { st ->
+                        val r = st.reading
+                        st.copy(error = null, reading = when {
+                            r == null || r.spec.hash != spec.hash -> r
+                            else -> r.copy(spec = r.spec.copy(lastRun = spec.lastRun, lastRunStatus = spec.lastRunStatus,
+                                lastRunHash = spec.lastRunHash))
+                        })
+                    }
                 }
                 is BuildsPane.Run -> if (!_state.value.complete) {
                     do {

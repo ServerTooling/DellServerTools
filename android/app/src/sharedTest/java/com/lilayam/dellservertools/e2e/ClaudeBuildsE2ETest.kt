@@ -106,6 +106,42 @@ class ClaudeBuildsE2ETest : E2ETest() {
     }
 
     @Test
+    fun aDesignBeingBuiltShowsItsBuildAndABuiltOneMovesToBuilt() {
+        agent.builds.enabled = true
+        val spec = FakeAgentBuilds.Spec("myproject", "2026-01-31-dark-mode-design.md", "Dark mode", "# Dark mode\nA dark look.\n")
+            .apply { approvedHash = hash }
+        agent.builds.specs += spec
+        val run = FakeAgentBuilds.Run("00000000000000ff", "myproject", "Dark mode", spec.name, spec.hash)
+        agent.builds.runs += run
+        pairAndOpen()
+        deckGo("open-builds")
+        press("open-builds")
+        scrollTo("builds-list", "spec-${spec.name}")
+        compose.onNodeWithTag("spec-state-${spec.name}", useUnmergedTree = true).assertTextContains("Building now", substring = true)
+        press("spec-${spec.name}")
+        waitUntil { shown("spec-building") }
+        assertTrue(!shown("spec-build"))
+        press("spec-open-build")
+        waitUntil { shown("run-status") }
+        compose.onNodeWithContentDescription("Back").performClick()
+
+        run.end("done")
+        scrollTo("builds-list", "specs-built")
+        scrollTo("builds-list", "spec-${spec.name}")
+        compose.onNodeWithTag("spec-state-${spec.name}", useUnmergedTree = true).assertTextContains("Built", substring = true)
+        press("spec-${spec.name}")
+        waitUntil { shown("spec-built") }
+        assertTrue(!shown("spec-build"))
+        press("spec-build-again")
+        press("spec-build-again-cancel")
+        assertEquals(1, agent.builds.runs.size)
+        press("spec-build-again")
+        press("spec-build-again-confirm")
+        waitUntil { agent.builds.runs.size == 2 }
+        assertTrue(agent.builds.posts.last().second.getBoolean("again"))
+    }
+
+    @Test
     fun aFailedBuildNeedsYouOnTheDeckUntilDismissed() {
         agent.builds.enabled = true
         agent.hasSessionState = true

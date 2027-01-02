@@ -12,6 +12,7 @@ import com.lilayam.dellservertools.core.claude.RunGroup
 import com.lilayam.dellservertools.core.claude.RunStatus
 import com.lilayam.dellservertools.core.claude.SessionAlerts
 import com.lilayam.dellservertools.core.claude.SpecApproval
+import com.lilayam.dellservertools.core.claude.SpecBuild
 import com.lilayam.dellservertools.testing.FakeAgentBuilds
 import com.lilayam.dellservertools.testing.FakeClaudeHost
 import kotlinx.coroutines.CoroutineScope
@@ -109,6 +110,47 @@ class ClaudeBuildsIntegrationTest {
         assertTrue(builds.back())
         waitFor("the list") { state.runs(RunGroup.HISTORY).size == 1 }
         assertFalse(builds.back())
+    }
+
+    @Test
+    fun `a design being built or built already is not built again by a plain tap`() {
+        spec.approvedHash = spec.hash
+        val running = FakeAgentBuilds.Run("00000000000000ff", spec.folder, spec.title, spec.name, spec.hash)
+        agent.builds.runs += running
+        read()
+        assertEquals(SpecBuild.BUILDING, state.reading?.spec?.build)
+        assertEquals("Building now", state.reading?.spec?.stateLabel)
+        builds.build()
+        builds.build(again = true)
+        assertEquals(emptyList<Any>(), agent.builds.posts, "nothing is started while it is being built")
+
+        running.end("done")
+        waitFor("the page to see it built") { state.reading?.spec?.build == SpecBuild.BUILT }
+        builds.build()
+        assertEquals(emptyList<Any>(), agent.builds.posts, "a built design needs Build again")
+        assertEquals("already_built", runCatching { client.startRun(spec.folder, spec.name) }
+            .exceptionOrNull().let { (it as com.lilayam.dellservertools.core.claude.ClaudeApiException).code })
+        assertTrue(builds.back())
+        waitFor("the list") { state.built.isNotEmpty() }
+        assertEquals(listOf(spec.name) to emptyList<String>(), state.built.map { it.spec } to state.designs.map { it.spec })
+
+        builds.showSpec(state.built.single())
+        waitFor("the text") { state.reading != null }
+        builds.openLastRun()
+        assertEquals(BuildsPane.Run(running.id), state.pane)
+        builds.back()
+        builds.showSpec(state.built.single())
+        waitFor("the text") { state.reading != null }
+        builds.build(again = true)
+        waitFor("the new build") { state.run != null && state.run?.id != running.id }
+        assertTrue(agent.builds.posts.last().second.getBoolean("again"))
+
+        // A changed text was never built: it is approved again and built with a plain tap.
+        agent.builds.runs.last().end("done")
+        spec.text += "More.\n"
+        spec.approvedHash = spec.hash
+        builds.back()
+        waitFor("the list") { state.designs.map { it.spec } == listOf(spec.name) }
     }
 
     @Test
