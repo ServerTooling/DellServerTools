@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -255,7 +256,8 @@ internal fun ChatPanel(state: ClaudeChatUiState, controller: ClaudeChatControlle
         // applied") when the effect runs before the frame's changes are all applied, as Compose Desktop's UI tests do.
         if (view.items.isNotEmpty()) list.requestScrollToItem(view.items.lastIndex)
     }
-    Column(Modifier.fillMaxSize()) {
+    Row(Modifier.fillMaxSize()) {
+    Column(Modifier.weight(1f).fillMaxHeight()) {
         if (state.sync.reconnecting) {
             Text("Reconnecting… messages you send are kept and delivered when the PC answers.", fontSize = 12.sp,
                 modifier = Modifier.fillMaxWidth().background(Color(0x33B26A00)).padding(horizontal = 16.dp, vertical = 6.dp).testTag("chat-offline"))
@@ -273,7 +275,7 @@ internal fun ChatPanel(state: ClaudeChatUiState, controller: ClaudeChatControlle
                     is ChatItem.Message -> UserBubble(item, controller)
                     is ChatItem.Reply -> ReplyBlock(item, if (state.canReact) controller::react else null)
                     is ChatItem.Reacted -> Text(item.text, fontSize = 12.sp, textAlign = TextAlign.End, modifier = Modifier.fillMaxWidth().testTag("msg-reacted"))
-                    is ChatItem.Tools -> ToolsLine(item)
+                    is ChatItem.Tools -> ToolsLine(item, controller::openHelperLog)
                     is ChatItem.Permission -> PermissionCard(item, controller)
                     is ChatItem.SharedFile -> FileCard(item.file, item.caption, state.downloads[item.file.fileId]) { controller.download(item.file, openFile) }
                     is ChatItem.ModeChange -> Text(item.text, fontSize = 12.sp, fontFamily = FontFamily.Monospace, textAlign = TextAlign.Center,
@@ -292,6 +294,10 @@ internal fun ChatPanel(state: ClaudeChatUiState, controller: ClaudeChatControlle
         }
         Composer(state, controller, view.busy, pickFiles)
     }
+        if (view.helpers.isNotEmpty()) HelpersRail(view.helpers, state.helperNow, controller::openHelperLog)
+    }
+    val helperLog by controller.helperLog.state.collectAsState()
+    helperLog?.let { HelperLogDialog(it, state.helperNow, controller::closeHelperLog) }
 }
 
 @Composable
@@ -413,7 +419,7 @@ private fun ReplyBlock(r: ChatItem.Reply, react: ((ChatItem.Reply, String) -> Un
 }
 
 @Composable
-private fun ToolsLine(t: ChatItem.Tools) {
+private fun ToolsLine(t: ChatItem.Tools, onOpenHelper: (String) -> Unit) {
     var open by remember(t.key) { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth().border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(3.dp))
         .clickable { open = !open }.padding(horizontal = 12.dp, vertical = 8.dp).testTag("msg-tools")) {
@@ -427,6 +433,11 @@ private fun ToolsLine(t: ChatItem.Tools) {
                 Text((if (tool.error) "✕ " else if (tool.done) "✓ " else "… ") + tool.summary,
                     color = if (tool.error) MaterialTheme.colorScheme.error else Color.Unspecified, fontFamily = FontFamily.Monospace,
                     fontSize = 11.sp, maxLines = 3, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp))
+                // An agent Claude started: its own log, the same one the helpers rail opens.
+                tool.helper?.let { id ->
+                    Text("Open its log ›", color = MaterialTheme.colorScheme.primary, fontFamily = FontFamily.Monospace, fontSize = 11.sp,
+                        modifier = Modifier.padding(start = 16.dp, top = 2.dp).clickable { onOpenHelper(id) }.testTag("tool-open-log"))
+                }
             }
         }
     }
