@@ -51,4 +51,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          echo "::notice::Merging publishes linux-agent-v$(../.github/scripts/next-version.sh VERSION linux-agent-v) (one patch more for each agent change merged before it)."
+          echo "::notice::Merging publishes linux-agent-v$(../.github/scripts/next-version.sh linux-agent-v) (one more for each agent change merged before it)."

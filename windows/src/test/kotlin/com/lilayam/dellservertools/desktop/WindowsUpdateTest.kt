@@ -71,6 +71,16 @@ class WindowsUpdateTest {
         assertTrue(paths.isNotEmpty() && paths.none { "latest" in it })
     }
 
+    @Test
+    fun `a date version is newer than the 1_x releases and keeps its zero-padded month`() {
+        serve(listOf(release("windows-v1.0.28"), release("windows-v2027.01.9"), release("windows-v2027.01.10")).joinToString(","))
+        val newest = WindowsUpdate.checkForUpdate("1.0.28", url)
+        assertEquals("windows-v2027.01.10", newest!!.tag)
+        assertEquals("2027.01.10", newest.displayName)
+        assertNull(WindowsUpdate.checkForUpdate("2027.01.10", url), "already current")
+        assertTrue(WindowsUpdate.isNewer(WindowsUpdate.parseVersion("2027.02.1")!!, WindowsUpdate.parseVersion("2027.01.10")!!))
+    }
+
     private fun assets(vararg names: String) =
         """{"tag_name":"windows-v1.0.0","html_url":"p","assets":[""" +
             names.joinToString(",") { """{"name":"$it","browser_download_url":"https://example.invalid/$it"}""" } + "]}"

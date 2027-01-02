@@ -1,18 +1,16 @@
 #!/usr/bin/env bash
-# Usage: next-version.sh <VERSION file> <tag prefix>
-# Prints the version the next release from main gets: one patch above the newest published <prefix><x.y.z>
-# release, or the version in the file when that is higher. Nobody edits the file for a normal change; raise it in a
-# PR (e.g. 1.6.3 -> 1.7.0) to bump the minor or major version. Release workflows run one at a time, so two merges
-# never get the same version.
+# Usage: next-version.sh <tag prefix>
+# Prints the version the next release from main gets: YYYY.MM.N, the year and month now (UTC) and N one above the
+# newest published <prefix>YYYY.MM.N release of this month, so N starts at 1 again each month (2027.01.1, 2027.01.2,
+# then 2027.02.1). Nobody edits a version by hand. Release workflows of one component run one at a time, so two merges
+# never get the same version. Every updater compares versions as numbers, so 2027.01.1 is newer than the 1.x.y
+# releases before it. RELEASE_MONTH=YYYY.MM overrides the month (tests).
 set -euo pipefail
-floor="$(tr -d '[:space:]' < "$1")"
-prefix="$2"
-[[ "$floor" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Bad version in $1: $floor" >&2; exit 1; }
-latest="$(gh api --paginate 'repos/{owner}/{repo}/releases?per_page=100' --jq '.[].tag_name' |
-  sed -n "s/^${prefix}\([0-9]\{1,\}\.[0-9]\{1,\}\.[0-9]\{1,\}\)\$/\1/p" | sort -V | tail -n 1)"
-if [ -z "$latest" ]; then
-  echo "$floor"
-  exit 0
-fi
-IFS=. read -r major minor patch <<< "$latest"
-printf '%s\n%s\n' "$floor" "$major.$minor.$((patch + 1))" | sort -V | tail -n 1
+prefix="$1"
+month="${RELEASE_MONTH:-$(date -u +%Y.%m)}"
+[[ "$month" =~ ^[0-9]{4}\.[0-9]{2}$ ]] || { echo "Bad month: $month" >&2; exit 1; }
+# Dots in the month are literal in the pattern below.
+pattern="${month//./\\.}"
+last="$(gh api --paginate 'repos/{owner}/{repo}/releases?per_page=100' --jq '.[].tag_name' |
+  sed -n "s/^${prefix}${pattern}\.\([0-9]\{1,\}\)\$/\1/p" | sort -n | tail -n 1)"
+echo "$month.$(( 10#${last:-0} + 1 ))"

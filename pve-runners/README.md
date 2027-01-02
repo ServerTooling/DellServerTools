@@ -306,8 +306,8 @@ pruned as before; the next weekly image build replaces them. A pool pinned to an
 
 The workflows live at the repository root: `.github/workflows/pve-runners.yml` (tests, on changes
 under `pve-runners/`), `pve-runners-release.yml` and `pve-runners-templates.yml`. Every push to `main`
-that touches `pve-runners/` publishes `pve-runners-v<x.y.z>`: one patch above the newest one, or
-`pve-runners/VERSION` when that is higher (raise it only for a minor or major bump). Releases up to
+that touches `pve-runners/` publishes `pve-runners-v<YYYY.MM.N>`: the year and month, and N one above this month's newest one (1 in a new
+month). Hosts compare versions as numbers, so they move on from the `1.0.x` releases before 2027. Releases up to
 `pve-runners-build-8` were numbered by run; hosts on them move to the versions. None is ever marked "latest" (that is the Android app's).
 
 Releases and images are signed with the **Android app's release key**: the `ANDROID_KEYSTORE_BASE64`,
