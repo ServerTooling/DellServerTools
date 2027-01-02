@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"net"
+	"os"
 	"slices"
 	"strings"
 	"syscall"
@@ -266,5 +267,53 @@ func TestStats(t *testing.T) {
 	g := gs[0]
 	if g.MaxCPU != 2 || g.CPU != 0.75 || g.Mem != 1<<30 || g.MaxMem != 8<<30 || g.NetIn != 2000 || g.DiskWrite != 3e6 {
 		t.Fatalf("%+v", g)
+	}
+}
+
+// An ID whose old runner is still being destroyed (container gone, volumes being removed, state file
+// still there) isn't handed out again: that destroy's last step would delete the new runner's state.
+func TestNextFreeIDWaitsForDestroyToFinish(t *testing.T) {
+	h, f := newHost(t)
+	f.out[ps] = `{"Names":"gh-runner-9001"}` + "\n"
+	_ = h.writeState(9000, state{Name: "old", Tags: []string{"gh-runner", "created-100"}})
+	if id, err := h.NextFreeID(context.Background()); id != 9002 || err != nil {
+		t.Fatalf("%d %v", id, err)
+	}
+	if err := h.Destroy(context.Background(), 9000); err != nil {
+		t.Fatal(err)
+	}
+	if id, err := h.NextFreeID(context.Background()); id != 9000 || err != nil {
+		t.Fatalf("after destroy: %d %v", id, err)
+	}
+}
+
+func TestRunnersMarksContainersWithoutState(t *testing.T) {
+	h, f := newHost(t)
+	f.out[ps] = `{"ID":"a","Names":"gh-runner-9002","State":"exited","Labels":"gh-runner=1,gh-runner.id=9002","CreatedAt":"2026-12-23 11:19:14 -0600 CST"}` + "\n" +
+		`{"ID":"b","Names":"gh-runner-9003","State":"exited","Labels":"gh-runner=1,gh-runner.id=9003","CreatedAt":"garbled"}` + "\n"
+	gs, err := h.Runners(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(gs) != 2 || !gs[0].HasTag(pve.NoStateTag) || gs[0].TagValue("created") != "1798046354" ||
+		gs[0].Status != "stopped" || !gs[1].HasTag(pve.NoStateTag) || gs[1].TagValue("created") != "" {
+		t.Fatalf("runners: %+v", gs)
+	}
+}
+
+func TestDestroyGuestWithoutState(t *testing.T) {
+	h, f := newHost(t)
+	ctx := context.Background()
+	f.out[ps] = `{"Names":"gh-runner-9000","State":"exited","Labels":"gh-runner=1,gh-runner.id=9000"}` + "\n"
+	g := pve.Guest{VMID: 9000, RawTags: "gh-runner;nostate;created-100"}
+	// A state file appeared since the list: something newer holds the ID now.
+	_ = h.writeState(9000, state{Name: "new", Tags: []string{"gh-runner", "created-200"}})
+	if err := h.DestroyGuest(ctx, g); err != nil || len(f.calls) != 0 {
+		t.Fatalf("%v %q", err, f.calls)
+	}
+	_ = os.Remove(h.statePath(9000))
+	if err := h.DestroyGuest(ctx, g); err != nil || !slices.Contains(f.calls,
+		"docker --host unix:///run/user/1001/docker.sock rm -f -v gh-runner-9000") {
+		t.Fatalf("%v %q", err, f.calls)
 	}
 }

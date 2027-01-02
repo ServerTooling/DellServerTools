@@ -1,8 +1,8 @@
 name: linux release
 
 # Every merge to main that touches windows/ (the desktop app, which also runs on Ubuntu) or the shared core it compiles
-# builds the Linux tarball on an Ubuntu runner and publishes it as release linux-v<major>.<minor>.<run number>
-# (major.minor from windows/VERSION). It is never marked "latest": that is the Android app's release (release.yml).
+# builds the Linux tarball on an Ubuntu runner and publishes it as release linux-v<YYYY.MM.N>
+# (year, month and N counting this month's linux-v releases; .github/scripts/next-version.sh). It is never marked "latest": that is the Android app's release (release.yml).
 # The Linux app's own updater lists releases and keeps only linux-v* tags; the release carries a SHA-256 file the
 # updater verifies before it unpacks anything.
 on:
@@ -12,6 +12,7 @@ on:
       - "windows/**"
       - "android/app/src/main/java/com/lilayam/dellservertools/core/**"
       - ".github/workflows/linux-release.yml"
+      - ".github/scripts/next-version.sh"
   # A PR that changes how the tarball is built gets the packaging run too (nothing is published).
   pull_request:
     paths:
@@ -64,9 +65,10 @@ jobs:
           distribution: temurin
           java-version: "17"
       - name: Version
-        run: |
-          base=$(tr -d ' \r\n' < VERSION | cut -d. -f1-2)
-          echo "APP_VERSION_NAME=${base}.${GITHUB_RUN_NUMBER}" >> "$GITHUB_ENV"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: echo "APP_VERSION_NAME=$(../.github/scripts/next-version.sh linux-v)" >> "$GITHUB_ENV"
       - run: ./gradlew linuxTarball --no-daemon
       - name: Publish
         run: |

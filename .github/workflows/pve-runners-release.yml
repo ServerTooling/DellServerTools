@@ -1,8 +1,8 @@
 name: pve-runners release
 
-# Every push to main that touches pve-runners/ publishes a pve-runners-v<x.y.z> release, numbered like
-# the app and agent: one patch above the newest pve-runners-v release, or pve-runners/VERSION when that is
-# higher (raise it in a PR to bump the minor or major version; see .github/scripts/next-version.sh).
+# Every push to main that touches pve-runners/ publishes a pve-runners-v<YYYY.MM.N> release, numbered like
+# the app and agent: the year and month, and N counting this month's pve-runners-v releases
+# (see .github/scripts/next-version.sh). Versions before 2027 were 1.0.x; hosts compare numbers, so they move on.
 # Installed hosts pick it up on either channel. Pushing a pve-runners-v<x.y.z> tag publishes that version.
 # Releases up to pve-runners-build-8 were numbered by run instead; hosts move from those to the versions.
 # None is ever marked "latest": that is the Android app's release (release.yml), which
@@ -62,7 +62,7 @@ jobs:
 
       - name: Release tag
         run: |
-          if [ "${GITHUB_REF_TYPE}" = tag ]; then TAG="${GITHUB_REF_NAME}"; else TAG="pve-runners-v$(../.github/scripts/next-version.sh VERSION pve-runners-v)"; fi
+          if [ "${GITHUB_REF_TYPE}" = tag ]; then TAG="${GITHUB_REF_NAME}"; else TAG="pve-runners-v$(../.github/scripts/next-version.sh pve-runners-v)"; fi
           echo "TAG=$TAG" >> "$GITHUB_ENV"
 
       - name: Pin and verify actions/runner

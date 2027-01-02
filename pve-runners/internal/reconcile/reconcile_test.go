@@ -123,3 +123,18 @@ func TestOnceLeavesKeptAndArmedRunnersAlone(t *testing.T) {
 		t.Fatalf("destroyed %v, want [9003]", got)
 	}
 }
+
+func TestPlanRemovesStoppedRunnersWithoutState(t *testing.T) {
+	now := time.Unix(1700010000, 0)
+	gs := []pve.Guest{
+		{VMID: 9000, Status: "stopped", RawTags: "gh-runner;nostate;created-1700000000"},
+		{VMID: 9001, Status: "stopped", RawTags: "gh-runner;nostate;created-1700009990"}, // just made
+		{VMID: 9002, Status: "running", RawTags: "gh-runner;nostate;created-1700000000"},
+		{VMID: 9003, Status: "stopped", RawTags: "gh-runner;nostate"}, // creation time unreadable
+	}
+	got := Plan(config.Default(), gs, now)
+	want := []Action{{9000, "stopped runner without its state file"}, {9003, "stopped runner without its state file"}}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %+v", got)
+	}
+}

@@ -247,7 +247,9 @@ fun ClaudeChatScreen(profile: ServerProfile, screen: Screen.ClaudeChat, vms: App
     }
     if (sessions.open) {
         SessionsSheet(sessions, state.chat?.id, onOpen = vm::openSession, onNew = vm::startNewChat,
-            onArchive = vm.sessions::archive, onShowArchived = vm.sessions::showArchived, onDismiss = vm.sessions::hide,
+            onArchive = vm.sessions::archive,
+            onArchiveStoppingRemoteControl = { vm.sessions.archive(it, true, stopRemoteControl = true) },
+            onKeepRemoteControl = vm.sessions::keepRemoteControl, onShowArchived = vm.sessions::showArchived, onDismiss = vm.sessions::hide,
             canMove = state.canMoveToRemoteControl, onMove = vm::moveToRemoteControl,
             canRename = state.canRename, onRename = vm::rename)
     }

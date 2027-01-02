@@ -1,5 +1,7 @@
 # pve-runners
 
+<img src="../design/icons/png/pve-runners.png" alt="pve-runners icon" width="96" align="right">
+
 Ephemeral GitHub Actions self-hosted runners on Proxmox VE.
 
 `pve-runners` is a single binary that runs as a root service on a Proxmox host. For the private
@@ -247,12 +249,33 @@ previous sample, read from the runner's own network namespace (Docker's pulls in
 token works. `logs.usage: false` turns it off.
 
 Import [docs/grafana/runner-usage.json](docs/grafana/runner-usage.json) (Dashboards > New > Import) for
-graphs per runner and a table per job of peak and average CPU, peak memory and peak disk. To query
-it yourself:
+a row per host of queued jobs, how long the oldest has waited, runners by state (busy, idle, starting)
+and runners that failed to start, read from each listener's `autoscale state` log line, so it shows a
+host is connected even while nothing builds; then graphs per runner (CPU, memory, disk, network, disk
+I/O, dropped connections and TCP retries) and a table per job of peak and average CPU, peak memory, peak
+disk and connection resets. PC runners don't report disk used yet. To query it yourself:
 
 ```
 max by (runner) (max_over_time({service="pve-runners-usage"} | json | unwrap mem_bytes [1m]))
 sum by (runner) (sum_over_time({service="pve-runners-usage"} | json | unwrap tcp_estab_resets [5m]))
+```
+
+### Host health
+
+With logs on, the machine the service runs on (the Proxmox host, or the PC of a GitHub runner manager)
+also reports its own health every `logs.interval` in the `service="pve-runners-host"` stream, read from
+`/proc` without extra privileges. Lines with `kind="host"` hold CPU busy and I/O wait shares, load,
+process counts, memory and swap, pressure (`psi_*`, the share of the last 10 s that tasks stalled), free
+and total space of each reported disk (`disks_root_*`, and `disks_data_*` for the runner user's data
+folder on a PC), uplink network rates, uptime, and the service's own process (`agent_*`: version, uptime,
+CPU, resident memory, threads, open files, goroutines, Go heap). Lines with `kind="process"` are the ten
+busiest process names by CPU and the ten largest by memory, with how many processes share the name; only
+names are sent, never command lines, which can hold tokens and personal paths. The dashboard above has a
+"Host health" row for them. `logs.host: false` turns it off.
+
+```
+max by (host) (max_over_time({service="pve-runners-host", kind="host"} | json | unwrap cpu_busy_pct [1m]))
+topk(10, max by (name) (max_over_time({service="pve-runners-host", kind="process"} | json | unwrap rss_bytes [1m])))
 ```
 
 ## Network troubleshooting
@@ -306,8 +329,8 @@ pruned as before; the next weekly image build replaces them. A pool pinned to an
 
 The workflows live at the repository root: `.github/workflows/pve-runners.yml` (tests, on changes
 under `pve-runners/`), `pve-runners-release.yml` and `pve-runners-templates.yml`. Every push to `main`
-that touches `pve-runners/` publishes `pve-runners-v<x.y.z>`: one patch above the newest one, or
-`pve-runners/VERSION` when that is higher (raise it only for a minor or major bump). Releases up to
+that touches `pve-runners/` publishes `pve-runners-v<YYYY.MM.N>`: the year and month, and N one above this month's newest one (1 in a new
+month). Hosts compare versions as numbers, so they move on from the `1.0.x` releases before 2027. Releases up to
 `pve-runners-build-8` were numbered by run; hosts on them move to the versions. None is ever marked "latest" (that is the Android app's).
 
 Releases and images are signed with the **Android app's release key**: the `ANDROID_KEYSTORE_BASE64`,

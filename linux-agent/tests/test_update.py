@@ -64,6 +64,13 @@ class NewestReleaseTest(unittest.TestCase):
         self.assertIsNone(au.newest_release([release("build-150")]))
         self.assertIsNone(au.newest_release({"message": "rate limited"}))
 
+    def test_date_versions_are_newer_than_the_1_x_releases_before_them(self):
+        rels = [release("linux-agent-v1.6.23"), release("linux-agent-v2027.01.9"), release("linux-agent-v2027.01.10")]
+        rel = au.newest_release(rels)
+        self.assertEqual("linux-agent-v2027.01.10", rel["tag"])
+        self.assertGreater(au.parse_version("2027.01.1"), au.parse_version("1.6.23"))
+        self.assertGreater(au.parse_version("2027.02.1"), au.parse_version("2027.01.10"))
+
     def test_never_asks_for_releases_latest(self):
         self.assertNotIn("/latest", au.RELEASES_URL)
         self.assertIn("ServerTooling/DellServerTools/releases", au.RELEASES_URL)
@@ -208,6 +215,36 @@ class BuildReleaseTest(unittest.TestCase):
                               rel["assets"][1]["browser_download_url"]: sums.encode()})
         au.install(au.newest_release([rel]), base, fetch)
         self.assertTrue((base / "current" / "rc-web" / "server.py").is_file())
+
+    def test_date_version_release_installs_for_new_and_1_6_agents(self):
+        # A copy of the agent whose VERSION is a date version, as the release workflow writes it.
+        src = Path(tempfile.mkdtemp()) / "agent"
+        subprocess.run(["cp", "-r", str(AGENT), str(src)], check=True)
+        (src / "VERSION").write_text("2027.01.1\n")
+        out = Path(tempfile.mkdtemp())
+        subprocess.run(["bash", str(src / "build-release.sh"), str(out)], check=True, capture_output=True)
+        sums = (out / "SHA256SUMS").read_text()
+        for v in ("2027.01.1", "2027.1.1"):
+            for prefix in au.TARBALL_PREFIXES:
+                name = au.tarball_name(v, prefix)
+                self.assertEqual(hashlib.sha256((out / name).read_bytes()).hexdigest(), au.expected_hash(sums, name))
+        tag = "linux-agent-v2027.01.1"
+        urls = {n: f"https://dl.example/{tag}/{n}" for n in [p.name for p in out.iterdir()]}
+        rel = {"tag_name": tag, "assets": [{"name": n, "browser_download_url": u} for n, u in urls.items()]}
+        fetch = Fetch([rel], {u: (out / n).read_bytes() for n, u in urls.items()})
+        # This updater keeps the tag's spelling.
+        newest = au.newest_release([rel])
+        self.assertEqual("2027.01.1", newest["version"])
+        base = Path(tempfile.mkdtemp())
+        self.assertEqual("2027.01.1", au.install(newest, base, fetch))
+        self.assertEqual("2027.01.1", (base / "current" / "VERSION").read_text().strip())
+        # Agents up to 1.6.x spelled it from the numbers; the legacy copy installs for them.
+        old_style = dict(newest, version="2027.1.1")
+        base = Path(tempfile.mkdtemp())
+        self.assertEqual("2027.1.1", au.install(old_style, base, fetch))
+        self.assertEqual("2027.1.1", (base / "current" / "VERSION").read_text().strip())
+        # Once on 2027.1.1, the same release is not offered again.
+        self.assertEqual(au.parse_version("2027.1.1"), au.parse_version("2027.01.1"))
 
 
 if __name__ == "__main__":

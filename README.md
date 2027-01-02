@@ -1,5 +1,7 @@
 # Benchyard
 
+<img src="design/icons/png/benchyard-android.png" alt="Benchyard icon" width="96" align="right">
+
 An Android app (also for Windows and Ubuntu) for managing a home-lab Dell PowerEdge server and the
 [Proxmox VE](https://www.proxmox.com/en/proxmox-virtual-environment) host running on it, from your phone.
 No Java and no PC required. It also manages [Claude Code Remote Control](https://claude.ai/code) sessions on your
@@ -225,18 +227,19 @@ reads `releases/latest`.
   workflow) is published as a release named `v<x.y.z>` (keeping the ten newest). Changes elsewhere (agent, docs)
   publish no APK.
 - **Linux agent** ([linux-agent-release.yml](.github/workflows/linux-agent-release.yml)): every push
-  to `main` that changes `linux-agent/` publishes `linux-agent-v<x.y.z>`, creating the tag itself. It
-  publishes `benchyard-agent-<x.y.z>.tar.gz` (and the same files as `claude-control-<x.y.z>.tar.gz`, which agents installed before the rename look for) and `SHA256SUMS`, not marked latest. Agents update from it
+  to `main` that changes `linux-agent/` publishes `linux-agent-v<YYYY.MM.N>`, creating the tag itself. It
+  publishes `benchyard-agent-<version>.tar.gz` (and the same files as `claude-control-<version>.tar.gz`, which agents installed before the rename look for) and `SHA256SUMS`, not marked latest. Agents update from it
   (`benchyard-agent update` or **Update** in the app); they read the releases list and pick the newest
   `linux-agent-v*` tag. Its tests run on changes to `linux-agent/` ([linux-agent.yml](.github/workflows/linux-agent.yml)).
-- **Version numbers** ([next-version.sh](.github/scripts/next-version.sh)): nobody edits a version for a normal
-  change. Each app or agent release gets one patch more than that component's newest release (`v1.1.0` →
-  `v1.1.1`). `android/VERSION` and `linux-agent/VERSION` hold the lowest version the next release may get: raise
-  one in a PR (e.g. to `1.2.0` or `2.0.0`) to bump the minor or major version. The app's Android version code still
-  comes from the workflow's run number, so it keeps growing and installed apps keep updating.
+- **Version numbers** ([next-version.sh](.github/scripts/next-version.sh)): every release of every component is
+  `YYYY.MM.N`, the year and month it was published (UTC) and N counting that component's releases this month, from 1
+  again each month (`v2027.01.1`, `v2027.01.2`, then `v2027.02.1`). Nobody edits a version. Every updater compares
+  versions as numbers, so these are newer than the `1.x.y` releases before them. The `VERSION` files only name what a
+  local build shows. The app's Android version code still comes from the workflow's run number, so it keeps growing;
+  the Windows MSI's internal version is `YY.M.N` (`27.1.5`), because an MSI's major version can't pass 255.
 - **pve-runners** ([pve-runners-release.yml](.github/workflows/pve-runners-release.yml)): every push to `main`
-  that changes `pve-runners/` publishes `pve-runners-v<x.y.z>`, numbered automatically like the app and agent
-  (raise `pve-runners/VERSION` only for a minor or major bump; releases up to `pve-runners-build-8` were numbered by run); [pve-runners-templates.yml](.github/workflows/pve-runners-templates.yml) publishes
+  that changes `pve-runners/` publishes `pve-runners-v<YYYY.MM.N>`, numbered automatically like the app and agent
+  (releases up to `pve-runners-build-8` were numbered by run, then `pve-runners-v1.0.x` until 2027); [pve-runners-templates.yml](.github/workflows/pve-runners-templates.yml) publishes
   runner images as `pve-runners-template-<name>-<date>-<run>`. None is marked latest. Hosts update themselves from
   the signed releases. They are signed with the app's release key (the keystore secrets below), so pve-runners
   needs no secret of its own; a leak of that key would let someone sign both app updates and pve-runners
@@ -244,8 +247,8 @@ reads `releases/latest`.
   Its tests run on changes to `pve-runners/` ([pve-runners.yml](.github/workflows/pve-runners.yml)).
 - **Desktop app** ([windows-release.yml](.github/workflows/windows-release.yml),
   [linux-release.yml](.github/workflows/linux-release.yml)): every push to `main` that changes `windows/` or the
-  shared core publishes `windows-v<x.y.z>` (MSI) and `linux-v<x.y.z>` (`Benchyard-linux-<x.y.z>.tar.gz`), each
-  with a `.sha256`; major.minor from `windows/VERSION`, patch from the run number. Each copy updates only from its own
+  shared core publishes `windows-v<YYYY.MM.N>` (MSI) and `linux-v<YYYY.MM.N>` (`Benchyard-linux-<version>.tar.gz`), each
+  with a `.sha256`, numbered like the others. Each copy updates only from its own
   prefix.
 - A new component follows the same pattern: its own tag prefix, path-filtered CI, `--latest=false`.
 

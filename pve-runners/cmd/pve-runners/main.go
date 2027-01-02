@@ -268,6 +268,9 @@ func updater(cfg *config.Config) *update.Updater {
 		}}
 }
 
+// processStart is when this process started, for the host health samples' service uptime.
+var processStart = time.Now()
+
 // logShipper returns nil when log shipping is not configured. jobs, when set, labels usage samples with
 // the job each runner is running.
 func logShipper(cfg *config.Config, jobs *autoscale.Jobs) (*logship.Shipper, error) {
@@ -294,7 +297,16 @@ func logShipper(cfg *config.Config, jobs *autoscale.Jobs) (*logship.Shipper, err
 			return pve.Cmd{Name: c.Name, Args: args}
 		}
 	}
-	return &logship.Shipper{Host: lh, Unit: unit, ServiceJournal: journal, NoKernel: pc, URL: cfg.Logs.URL, User: cfg.Logs.User, Token: strings.TrimSpace(string(b)),
+	var health *logship.HostHealth
+	if cfg.Logs.HostOn() {
+		disks := map[string]string{"root": "/"}
+		if pc {
+			// The runner user's data folder holds its Docker data root, with every runner's volumes.
+			disks["data"] = filepath.Dir(stateDir)
+		}
+		health = &logship.HostHealth{Disks: disks, Version: buildinfo.Version, Started: processStart}
+	}
+	return &logship.Shipper{Host: lh, Unit: unit, Health: health, ServiceJournal: journal, NoKernel: pc, URL: cfg.Logs.URL, User: cfg.Logs.User, Token: strings.TrimSpace(string(b)),
 		HostID: cfg.HostID, HTTP: &http.Client{Timeout: 30 * time.Second}, Now: time.Now, Usage: cfg.Logs.UsageOn(),
 		Jobs: func(runner string) (logship.Job, bool) {
 			j, ok := jobs.Of(runner)

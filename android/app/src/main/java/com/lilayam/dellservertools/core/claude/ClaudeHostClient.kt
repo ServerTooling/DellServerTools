@@ -344,9 +344,16 @@ class ClaudeHostClient(
         JSONObject(request("POST", "/api/v1/sessions/rename",
             JSONObject().put("folder", folder).put("session", session).put("title", title))).optString("title", title)
 
-    fun archiveSession(folder: String, session: String, archived: Boolean) {
-        request("POST", "/api/v1/sessions/archive",
-            JSONObject().put("folder", folder).put("session", session).put("archived", archived))
+    /**
+     * Archives (or unarchives) a conversation, which also stops what runs it on the PC. Remote Control running it is
+     * stopped only with [stopRemoteControl] (it ends Remote Control for the folder): without it the agent answers 409
+     * `remote_control_session` ([SessionArchive.needsRemoteControlStop]) so the app can ask first.
+     */
+    fun archiveSession(folder: String, session: String, archived: Boolean, stopRemoteControl: Boolean = false): ArchiveResult {
+        val body = JSONObject().put("folder", folder).put("session", session).put("archived", archived)
+        if (stopRemoteControl) body.put("stopRemoteControl", true)
+        val o = JSONObject(request("POST", "/api/v1/sessions/archive", body))
+        return ArchiveResult(o.optBoolean("stoppedRemoteControl"), o.optBoolean("openInTerminal"))
     }
 
     /** Sends a message; [id] is made once per message, so a retry after a lost answer never doubles it. */

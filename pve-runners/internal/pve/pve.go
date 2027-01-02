@@ -23,6 +23,10 @@ import (
 // Tag marks every guest this tool owns. Guests without it are never modified.
 const Tag = "gh-runner"
 
+// NoStateTag marks a runner container (PC) whose state file is missing or unreadable, so its own tags
+// are lost; reconcile removes it once it has stopped.
+const NoStateTag = "nostate"
+
 // Runner executes one host command and returns its stdout.
 type Runner interface {
 	Run(ctx context.Context, name string, args ...string) ([]byte, error)

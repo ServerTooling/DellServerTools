@@ -35,6 +35,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lilayam.dellservertools.core.claude.ClaudeSession
+import com.lilayam.dellservertools.core.claude.SessionArchive
 import com.lilayam.dellservertools.core.claude.SessionText
 import java.text.DateFormat
 import java.util.Date
@@ -56,6 +57,9 @@ fun SessionsDialog(
     onMove: (ClaudeSession) -> Unit = {},
     canRename: Boolean = false,
     onRename: (ClaudeSession, String) -> Unit = { _, _ -> },
+    /** The user agreed that archiving may stop Remote Control ([SessionListState.askStopRemoteControl]). */
+    onArchiveStoppingRemoteControl: (ClaudeSession) -> Unit = {},
+    onKeepRemoteControl: () -> Unit = {},
 ) {
     var askMove by remember { mutableStateOf<ClaudeSession?>(null) }
     var askRename by remember { mutableStateOf<ClaudeSession?>(null) }
@@ -73,6 +77,7 @@ fun SessionsDialog(
                     fontSize = 13.sp, modifier = Modifier.padding(bottom = 10.dp),
                 )
                 state.error?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 13.sp, modifier = Modifier.padding(bottom = 8.dp).testTag("sessions-error")) }
+                state.notice?.let { Text(it, fontSize = 13.sp, modifier = Modifier.padding(bottom = 8.dp).testTag("sessions-notice")) }
                 when {
                     state.loading -> CircularProgressIndicator(Modifier.padding(16.dp).size(22.dp), strokeWidth = 2.dp)
                     state.sessions.isEmpty() -> Text(if (state.archived) "Nothing archived." else "No conversations here yet.",
@@ -104,6 +109,20 @@ fun SessionsDialog(
     )
     askMove?.let { s -> MoveToRemoteControlDialog(SessionText.title(s), onConfirm = { askMove = null; onMove(s) }, onDismiss = { askMove = null }) }
     askRename?.let { s -> RenameSessionDialog(s.title, onSave = { askRename = null; onRename(s, it) }, onDismiss = { askRename = null }) }
+    state.askStopRemoteControl?.let { s ->
+        AlertDialog(
+            onDismissRequest = onKeepRemoteControl,
+            modifier = Modifier.testTag("archive-rc-dialog"),
+            title = { Text(SessionArchive.CONFIRM_TITLE) },
+            text = { Text(SessionArchive.confirmText(SessionText.title(s))) },
+            confirmButton = {
+                TextButton(onClick = { onArchiveStoppingRemoteControl(s) }, modifier = Modifier.testTag("archive-rc-yes")) {
+                    Text(SessionArchive.CONFIRM_BUTTON)
+                }
+            },
+            dismissButton = { TextButton(onClick = onKeepRemoteControl, modifier = Modifier.testTag("archive-rc-no")) { Text("Cancel") } },
+        )
+    }
 }
 
 @Composable

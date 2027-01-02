@@ -909,6 +909,52 @@ class ClaudeChatE2ETest : E2ETest() {
         waitUntil { agent.chat.archivedIds().isEmpty() }
     }
 
+    /**
+     * Archiving the conversation Remote Control runs asks first, because it stops Remote Control for the folder:
+     * Cancel leaves both alone, "Archive and stop" archives it and stops Remote Control on the PC.
+     */
+    @Test
+    fun archivingRemoteControlsConversationAsksThenStopsIt() {
+        agent.hasSessions = true
+        val conv = agent.chat.addConversation("myproject", "Fix the login bug")
+        agent.startRemoteControl("myproject")
+        pairAndOpen()
+        tapInDeck("sessions-myproject")
+        waitForTag("sessions-sheet")
+        waitForText("Fix the login bug")
+        tapTag("session-archive-$conv")
+        waitForTag("archive-rc-dialog")
+        compose.onNodeWithText("stops Remote Control in this folder", substring = true).assertExists()
+        tapTag("archive-rc-no")
+        waitForText("Fix the login bug")
+        assertTrue(agent.chat.archivedIds().isEmpty())
+        assertTrue("myproject stop" !in agent.actions)
+
+        tapTag("session-archive-$conv")
+        tapTag("archive-rc-yes")
+        waitUntil { conv in agent.chat.archivedIds() }
+        waitForTag("sessions-notice")
+        compose.onNodeWithText("Remote Control in this folder is stopped", substring = true).assertExists()
+        assertTrue("myproject stop" in agent.actions)
+        assertTrue(org.json.JSONObject(agent.archives.last()).optBoolean("stopRemoteControl"))
+    }
+
+    /** A conversation open in a terminal on the PC is archived, and the sheet says it is still open there. */
+    @Test
+    fun archivingATerminalsConversationSaysItIsStillOpenThere() {
+        agent.hasSessions = true
+        val conv = agent.chat.addConversation("myproject", "Terminal work")
+        agent.openInTerminal += conv
+        pairAndOpen()
+        tapInDeck("sessions-myproject")
+        waitForText("Terminal work")
+        tapTag("session-archive-$conv")
+        waitUntil { conv in agent.chat.archivedIds() }
+        waitForTag("sessions-notice")
+        compose.onNodeWithText("still open in a terminal on the PC", substring = true).assertExists()
+        assertTrue(compose.onAllNodes(hasTestTag("archive-rc-dialog")).fetchSemanticsNodes().isEmpty())
+    }
+
     /** Move to Remote Control from the chat: asked first, then the PC carries on there and the app goes back to it. */
     @Test
     fun moveAChatToRemoteControlAndBack() {

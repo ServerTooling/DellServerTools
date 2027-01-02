@@ -22,6 +22,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/ServerTooling/DellServerTools/pve-runners/internal/config"
 	"github.com/ServerTooling/DellServerTools/pve-runners/internal/guest"
@@ -120,11 +121,15 @@ func (h *Host) inRange(id int) bool { return id >= h.IDRange[0] && id <= h.IDRan
 
 // psEntry is one line of `docker ps --format '{{json .}}'`.
 type psEntry struct {
-	ID     string `json:"ID"`
-	Names  string `json:"Names"`
-	State  string `json:"State"`
-	Labels string `json:"Labels"`
+	ID        string `json:"ID"`
+	Names     string `json:"Names"`
+	State     string `json:"State"`
+	Labels    string `json:"Labels"`
+	CreatedAt string `json:"CreatedAt"`
 }
+
+// createdAtLayout is how `docker ps` prints CreatedAt, e.g. "2026-12-23 11:19:14 -0600 CST".
+const createdAtLayout = "2006-01-02 15:04:05 -0700 MST"
 
 func (e psEntry) label(key string) (string, bool) {
 	for _, kv := range strings.Split(e.Labels, ",") {
@@ -188,19 +193,34 @@ func (h *Host) Runners(ctx context.Context) ([]guest.Guest, error) {
 		if !ok {
 			continue
 		}
-		st, _ := h.readState(id)
 		status := "stopped"
 		if e.State == "running" {
 			status = "running"
 		}
-		out = append(out, guest.Guest{VMID: id, Name: st.Name, Type: "docker", Status: status,
-			RawTags: strings.Join(st.Tags, ";")})
+		tags := ""
+		st, err := h.readState(id)
+		if err != nil {
+			// Its tags are lost, so nothing would ever pick it (it was skipped silently and stayed
+			// stopped for good). Configure writes the state before it makes the container, so a
+			// container without one is never a spawn in progress: mark it, with Docker's creation
+			// time, for reconcile to remove once it has stopped.
+			tags = pve.Tag + ";" + pve.NoStateTag
+			if t, perr := time.Parse(createdAtLayout, e.CreatedAt); perr == nil {
+				tags += ";created-" + strconv.FormatInt(t.Unix(), 10)
+			}
+		} else {
+			tags = strings.Join(st.Tags, ";")
+		}
+		out = append(out, guest.Guest{VMID: id, Name: st.Name, Type: "docker", Status: status, RawTags: tags})
 	}
 	slices.SortFunc(out, func(a, b guest.Guest) int { return a.VMID - b.VMID })
 	return out, nil
 }
 
-// NextFreeID picks the lowest ID in the range that no container's name uses, ours or not.
+// NextFreeID picks the lowest ID in the range that no container's name uses, ours or not, and that has
+// no state file. Destroy removes the state file last, after the container and its volumes, so an ID
+// stays taken until its destroy has finished: a new runner under an ID whose old volumes were still
+// being removed had its fresh state file deleted by the end of that destroy, and was never cleaned up.
 func (h *Host) NextFreeID(ctx context.Context) (int, error) {
 	es, err := h.containers(ctx)
 	if err != nil {
@@ -211,9 +231,13 @@ func (h *Host) NextFreeID(ctx context.Context) (int, error) {
 		used[strings.TrimPrefix(e.Names, "/")] = true
 	}
 	for id := h.IDRange[0]; id <= h.IDRange[1]; id++ {
-		if !used[Name(id)] {
-			return id, nil
+		if used[Name(id)] {
+			continue
 		}
+		if _, err := os.Stat(h.statePath(id)); err == nil || !errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		return id, nil
 	}
 	return 0, fmt.Errorf("no free runner ID left in %d-%d", h.IDRange[0], h.IDRange[1])
 }
@@ -256,6 +280,13 @@ func (h *Host) DestroyGuest(ctx context.Context, g pve.Guest) error {
 	mu, _ := destroyLocks.LoadOrStore(g.VMID, &sync.Mutex{})
 	mu.(*sync.Mutex).Lock()
 	defer mu.(*sync.Mutex).Unlock()
+	if g.HasTag(pve.NoStateTag) {
+		// It had no state when listed; one there now belongs to something newer, so leave it.
+		if _, err := os.Stat(h.statePath(g.VMID)); err == nil {
+			return nil
+		}
+		return h.Destroy(ctx, g.VMID)
+	}
 	if want := g.TagValue("created"); want != "" {
 		st, err := h.readState(g.VMID)
 		if errors.Is(err, os.ErrNotExist) {

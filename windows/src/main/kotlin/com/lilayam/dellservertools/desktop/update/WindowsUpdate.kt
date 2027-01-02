@@ -9,7 +9,9 @@ import org.json.JSONArray
 
 /** A published desktop build: the release's package (the MSI, or the Linux `.tar.gz`) and its SHA-256 checksum asset. */
 data class WindowsRelease(val version: List<Int>, val tag: String, val msiUrl: String, val sha256Url: String, val pageUrl: String) {
-    val displayName: String get() = version.joinToString(".")
+    /** The version as the tag spells it, so a date version keeps its zero-padded month (2027.01.5, not 2027.1.5). */
+    val displayName: String
+        get() = tag.substringAfterLast('v').takeIf { WindowsUpdate.parseVersion(it) == version } ?: version.joinToString(".")
 }
 
 /**

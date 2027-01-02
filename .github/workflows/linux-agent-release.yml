@@ -1,9 +1,9 @@
 name: Linux agent release
 
-# Every push to main that touches linux-agent/ publishes a new linux-agent-v<x.y.z> (benchyard-agent-<x.y.z>.tar.gz,
-# the same files as claude-control-<x.y.z>.tar.gz for agents installed before the rename, and SHA256SUMS), numbered
-# automatically: one patch above the newest linux-agent-v* release, or linux-agent/VERSION
-# when that is higher (raise it in a PR to bump the minor or major version; see .github/scripts/next-version.sh).
+# Every push to main that touches linux-agent/ publishes a new linux-agent-v<YYYY.MM.N> (benchyard-agent-<version>.tar.gz,
+# the same files as claude-control-<version>.tar.gz for agents installed before the rename, and SHA256SUMS), numbered
+# automatically: the year and month, and N counting this month's linux-agent-v* releases
+# (see .github/scripts/next-version.sh).
 # The workflow writes the number into VERSION in the release only and creates the tag itself, so nobody edits
 # VERSION or pushes a tag for a normal change.
 # It is never marked "latest": that is the Android app's release, which its in-app updater finds through
@@ -42,7 +42,7 @@ jobs:
 
       - name: Version
         run: |
-          version="$(../.github/scripts/next-version.sh VERSION linux-agent-v)"
+          version="$(../.github/scripts/next-version.sh linux-agent-v)"
           # The agent and installer read VERSION from the tarball, so it carries the release's number.
           echo "$version" > VERSION
           echo "VERSION=$version" >> "$GITHUB_ENV"
@@ -64,6 +64,7 @@ jobs:
         working-directory: ${{ runner.temp }}/out
         run: |
           # --target creates the tag on this commit.
-          gh release create "$TAG" "benchyard-agent-$VERSION.tar.gz" "claude-control-$VERSION.tar.gz" SHA256SUMS \
+          # *.tar.gz: also the copies under the unpadded spelling that agents up to 1.6.x look for (build-release.sh).
+          gh release create "$TAG" ./*.tar.gz SHA256SUMS \
             --target "$GITHUB_SHA" --latest=false --title "Benchyard Agent $VERSION" \
             --notes "Benchyard Agent $VERSION for Linux PCs, built from main at ${GITHUB_SHA::7}. Installed agents update to it with \`benchyard-agent update\` or **Update** in the app. Manual install: see linux-agent/README.md. Verify with \`sha256sum -c SHA256SUMS\`."

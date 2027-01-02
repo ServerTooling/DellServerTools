@@ -22,6 +22,7 @@ class AppUpdateTest {
     @Test
     fun `shows the release's version, or the build number for older releases`() {
         assertEquals("1.1.0", AppRelease(152, "v1.1.0", "a", "p").displayName)
+        assertEquals("2027.01.5", AppRelease(240, "v2027.01.5", "a", "p").displayName)
         assertEquals("build 151", AppRelease(151, "build-151", "a", "p").displayName)
     }
 

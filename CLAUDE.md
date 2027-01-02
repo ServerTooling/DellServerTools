@@ -41,8 +41,9 @@ tell the owner privately.
 
 The product is Benchyard (apps) and Benchyard Agent (`linux-agent/`), but identifiers that installed copies depend on
 keep their old names: the Android applicationId/package `com.lilayam.dellservertools` and Keystore alias, the Windows
-MSI `packageName`/`upgradeUuid` and `%APPDATA%\DellServerTools`, tag prefixes, the agent's units (`claude-rc-web`,
-`claude-rc-autostart`), data and config folders (`claude-control`, `claude-rc`), the `X-Requested-With: claude-rc-web`
+MSI `upgradeUuid` and `%APPDATA%\DellServerTools` (the MSI's `packageName`, which names its Start menu entry and
+`Benchyard.exe`, is Benchyard; the Linux build keeps `DellServerTools` for `bin/DellServerTools`), tag prefixes, the
+agent's units (`claude-rc-web`, `claude-rc-autostart`), data and config folders (`claude-control`, `claude-rc`), the `X-Requested-With: claude-rc-web`
 header, the Loki label `dellservertools-app` and the `dellservertools://` scheme. Release assets are published under
 both names (`Benchyard-*` and `DellServerTools-*`, `benchyard-agent-*` and `claude-control-*`) so that updaters of the
 earlier name keep working; the Ubuntu desktop build, never released before the rename, is `Benchyard` only.
@@ -59,7 +60,7 @@ Run from `android/` (needs JDK 17 and Android SDK platform 35; `./gradlew` boots
 ./gradlew testDebugUnitTest --tests 'com.lilayam.dellservertools.core.proxmox.LxcRequestTest'   # single test class
 ```
 
-There is no lint task configured. Every push to `main` that touches `android/` is published as a signed GitHub release `v<x.y.z>` by `.github/workflows/release.yml`, which the in-app updater (`core/update/AppUpdate`, `ui/UpdateViewModel`) installs from via `releases/latest`; signing comes from `RELEASE_*` env vars/secrets, never a committed keystore. Only that workflow may mark a release "latest": other components publish under their own tag prefix (`linux-agent-v*`; `pve-runners-build-*`, `pve-runners-v*`, `pve-runners-template-*`) with `--latest=false`, and their updaters never read `releases/latest`. pve-runners releases and images are signed with the same app keystore (`pve-runners/scripts/sign-release.sh`, public half in `pve-runners/packaging/update-key.pub`), so that key's safety covers both. App and agent versions number themselves (`.github/scripts/next-version.sh`: next patch above the newest release); never bump `android/VERSION` or `linux-agent/VERSION` in a PR except to raise the minor or major version.
+There is no lint task configured. Every push to `main` that touches `android/` is published as a signed GitHub release `v<YYYY.MM.N>` by `.github/workflows/release.yml`, which the in-app updater (`core/update/AppUpdate`, `ui/UpdateViewModel`) installs from via `releases/latest`; signing comes from `RELEASE_*` env vars/secrets, never a committed keystore. Only that workflow may mark a release "latest": other components publish under their own tag prefix (`linux-agent-v*`; `pve-runners-build-*`, `pve-runners-v*`, `pve-runners-template-*`) with `--latest=false`, and their updaters never read `releases/latest`. pve-runners releases and images are signed with the same app keystore (`pve-runners/scripts/sign-release.sh`, public half in `pve-runners/packaging/update-key.pub`), so that key's safety covers both. Every component's releases number themselves `YYYY.MM.N` (`.github/scripts/next-version.sh`: year and month, N restarting at 1 each month per tag prefix); never edit a `VERSION` file for a release, they only name what local builds show.
 
 ## Architecture
 
@@ -75,7 +76,8 @@ There is no lint task configured. Every push to `main` that touches `android/` i
   `ClaudeHostClient` (the Benchyard Agent's v1 API on a Linux PC, over Tailscale) and `ClaudeSigner` (HMAC request signing per `linux-agent/API.md`). The pairing secret is a `SecretKind.CLAUDE_DEVICE` in `SecretStore`. "Needs you" alerts (agent feature
   `session_state`): `SessionAlerts` decides what is new, what to alert and the batched "Finished" list for both apps;
   Android polls with WorkManager (`alerts/NeedsYouWorker`, `NeedsYouNotifier`), Windows with tray notifications. A folder has several in-app sessions next to Remote Control (agent feature `sessions`: `ChatTarget`, the sessions
-  list of every conversation in the folder with archive, agent 1.5.0+ "Move to Remote Control" and 1.6.0+ rename
+  list of every conversation in the folder with archive (which also stops it on the PC: it asks before stopping Remote
+  Control, and names a terminal that still has it open), agent 1.5.0+ "Move to Remote Control" and 1.6.0+ rename
   (written into Claude's transcript as `/rename` does; in a chat both sit in the top bar's ⋮ menu), `SessionList`/
   `SessionsSheet`; chats opened on a conversation from elsewhere show its earlier turns as `history` events); with an older agent the card
   keeps the either/or mode switch. In-app chats have a permission mode picker with only the agent's four modes (Manual `default`, Accept edits, Plan, Auto, as in the Claude app); never offer `bypassPermissions`/`dontAsk` (anything that skips permission checks), a model or an effort control: the Claude app owns those.

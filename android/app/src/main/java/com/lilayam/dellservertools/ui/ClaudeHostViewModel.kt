@@ -70,7 +70,7 @@ class ClaudeHostViewModel : ViewModel() {
     private var client: ClaudeHostClient? = null
 
     /** A folder's sessions sheet, opened from its card. */
-    val sessions = SessionList(viewModelScope) { client }
+    val sessions = SessionList(viewModelScope) { client }.also { it.onRemoteControlStopped = { reload() } }
 
     /** The "Needs you" panel: live sessions waiting for an answer (agents with `session_state`). */
     val live = LiveSessionsWatch(viewModelScope) { client }

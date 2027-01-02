@@ -204,5 +204,39 @@ class ApiTest(unittest.TestCase):
             agent.close()
 
 
+
+class HoldersTest(unittest.TestCase):
+    """Who has a conversation open: Remote Control (itself or a child of its server), the app's -p chats, a terminal."""
+
+    def test_kinds_from_live_roster_processes(self):
+        f = Fake()
+        f.session(100, "rc-repl")       # claude --resume X --remote-control
+        f.session(101, "rc-child")      # a session its `claude remote-control` server spawned
+        f.session(102, "terminal")      # someone's claude in a terminal
+        f.session(103, "app-chat")      # the agent's own claude -p
+        f.session(999, "ended")         # not alive
+        argv = {100: [b"claude", b"--resume", b"x", b"--remote-control", b"myproject"],
+                101: [b"claude", b"--sdk-url", b"x"], 90: [b"claude", b"remote-control", b"--name", b"myproject"],
+                102: [b"claude"], 103: [b"claude", b"-p", b"--input-format", b"stream-json"]}
+        parents = {101: 90, 90: 1, 102: 80, 80: 1, 100: 1}
+
+        def holders(sid):
+            return sw.holders(sid, [f.root], alive=alive, cmdline=lambda p: argv.get(p, []),
+                              ppid=lambda p: parents.get(p))
+
+        self.assertEqual({"remote_control"}, holders("rc-repl"))
+        self.assertEqual({"remote_control"}, holders("rc-child"))
+        self.assertEqual({"terminal"}, holders("terminal"))
+        self.assertEqual({"print"}, holders("app-chat"))
+        self.assertEqual(set(), holders("ended"))
+        self.assertEqual(set(), holders("nobody"))
+
+    def test_a_parent_loop_ends(self):
+        f = Fake()
+        f.session(104, "loop")
+        self.assertEqual({"terminal"}, sw.holders("loop", [f.root], alive=alive, cmdline=lambda p: [b"claude"],
+                                                  ppid=lambda p: 105 if p == 104 else 104))
+
+
 if __name__ == "__main__":
     unittest.main()

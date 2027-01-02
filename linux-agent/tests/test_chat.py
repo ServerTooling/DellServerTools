@@ -4,6 +4,8 @@ import os
 import re
 import secrets
 import shutil
+import subprocess
+import sys
 import time
 import unittest
 import uuid
@@ -191,6 +193,17 @@ class ChatTest(unittest.TestCase):
         self.assertIn("which earlier request it was about", prompt)
         self.assertIn("without opening with \"by the way\"", prompt)
         self.assertIn("queue", prompt)
+
+    def test_every_chat_is_told_to_keep_worktrees_inside_the_repository(self):
+        cid = self.start()
+        self.send(cid, "hello")
+        self.events_until(cid, self.ended())
+        argv = [e["data"] for e in fake_log() if e["kind"] == "argv"][-1]
+        prompt = argv[argv.index("--append-system-prompt") + 1]
+        self.assertIn("<repo>/.claude/worktrees/<short-name>", prompt)
+        self.assertIn("never anywhere else", prompt)
+        self.assertIn("Give every helper you start its worktree path", prompt)
+        self.assertIn("ln -s <repo>/graphify-out <worktree>/graphify-out", prompt)
 
     def test_a_background_task_wakes_claude_and_its_turn_is_marked_woke(self):
         cid = self.start()
@@ -838,6 +851,125 @@ class ChatTest(unittest.TestCase):
             self.assertEqual(sid, chat.read_meta(chat.chat_dir(body["chat"]["id"]))["sessionId"])
         finally:
             RC_UP.unlink()
+
+    def test_archiving_remote_controls_conversation_asks_then_stops_remote_control(self):
+        sid = self.remote_conversation()
+        self.post("/api/v1/sessions/remote_control", {"folder": "myproject", "session": sid})  # RC resumes it
+        self.assertEqual(sid, chat.rc_resume_session(ROOT / "myproject"))
+        path = str((ROOT / "myproject").resolve())
+        before = len(calls())
+        code, body = self.post("/api/v1/sessions/archive", {"folder": "myproject", "session": sid, "archived": True})
+        self.assertEqual((409, "remote_control_session"), (code, body["code"]))
+        self.assertNotIn(f"stop {path}", calls()[before:])
+        self.assertNotIn(sid, chat.archived_sessions())
+        code, body = self.post("/api/v1/sessions/archive", {"folder": "myproject", "session": sid, "archived": True,
+                                                            "stopRemoteControl": True})
+        self.assertEqual(200, code, body)
+        self.assertTrue(body["stoppedRemoteControl"])
+        self.assertIn(f"stop {path}", calls()[before:])
+        self.assertIn(sid, chat.archived_sessions())
+        self.assertIsNone(chat.rc_resume_session(ROOT / "myproject"))  # a restart doesn't continue (unarchive) it
+        code, body = self.post("/api/v1/sessions/archive", {"folder": "myproject", "session": sid,
+                                                            "stopRemoteControl": "yes"})
+        self.assertEqual((400, "bad_request"), (code, body["code"]))
+
+    def test_archiving_the_newest_conversation_while_remote_control_runs_asks_first(self):
+        self.clean_folder()
+        older = self.conversation([{"type": "user", "message": {"role": "user", "content": "a"}}], age=100)
+        newest = self.conversation([{"type": "user", "message": {"role": "user", "content": "rc"}}])
+        RC_UP.touch()
+        before = len(calls())
+        code, body = self.post("/api/v1/sessions/archive", {"folder": "myproject", "session": newest})
+        self.assertEqual((409, "remote_control_session"), (code, body["code"]))
+        # Remote Control (server mode) continued the newest one; an older one is archived without touching it.
+        code, body = self.post("/api/v1/sessions/archive", {"folder": "myproject", "session": older})
+        self.assertEqual(200, code, body)
+        self.assertNotIn("stoppedRemoteControl", body)
+        self.assertFalse([c for c in calls()[before:] if c.startswith("stop")])
+
+    def live_process(self, sid, *argv):
+        """A live process that names `sid` in ~/.claude/sessions, as a running claude does."""
+        p = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)", *argv])
+        self.addCleanup(p.wait)
+        self.addCleanup(p.kill)
+        roster = HOME / ".claude" / "sessions"
+        roster.mkdir(parents=True, exist_ok=True)
+        f = roster / f"{p.pid}.json"
+        f.write_text(json.dumps({"pid": p.pid, "sessionId": sid, "cwd": str(ROOT / "myproject"), "status": "idle"}))
+        self.addCleanup(f.unlink, missing_ok=True)
+        return p
+
+    def test_archiving_a_conversation_open_in_a_terminal_says_so_and_leaves_it(self):
+        self.clean_folder()
+        sid = self.conversation([{"type": "user", "message": {"role": "user", "content": "in a terminal"}}])
+        self.live_process(sid)
+        RC_UP.touch()  # Remote Control runs too, but the roster says who has this one
+        before = len(calls())
+        code, body = self.post("/api/v1/sessions/archive", {"folder": "myproject", "session": sid})
+        self.assertEqual(200, code, body)
+        self.assertTrue(body["openInTerminal"])
+        self.assertNotIn("stoppedRemoteControl", body)
+        self.assertFalse([c for c in calls()[before:] if c.startswith("stop")])
+        self.assertIn(sid, chat.archived_sessions())
+
+    def test_a_roster_entry_of_remote_control_decides_even_for_an_older_conversation(self):
+        self.clean_folder()
+        sid = self.conversation([{"type": "user", "message": {"role": "user", "content": "rc"}}], age=100)
+        self.conversation([{"type": "user", "message": {"role": "user", "content": "newer, elsewhere"}}])
+        self.live_process(sid, "--remote-control", "myproject")
+        RC_UP.touch()
+        code, body = self.post("/api/v1/sessions/archive", {"folder": "myproject", "session": sid})
+        self.assertEqual((409, "remote_control_session"), (code, body["code"]))
+        RC_UP.unlink()  # its process is there, but Remote Control isn't running in the folder: nothing to stop
+        code, body = self.post("/api/v1/sessions/archive", {"folder": "myproject", "session": sid})
+        self.assertEqual(200, code, body)
+        self.assertNotIn("openInTerminal", body)
+
+    ENDED = {"type": "system", "subtype": "informational", "uuid": "e1", "isMeta": False, "level": "warning",
+             "content": "Remote Control disconnected — this session was ended or archived from another device or app "
+                        "(code 4090)"}
+
+    def test_a_conversation_the_claude_app_archived_is_archived_here_once(self):
+        self.clean_folder()
+        chat.CLOUD_ENDED_FILE.unlink(missing_ok=True)
+        self.addCleanup(chat.CLOUD_ENDED_FILE.unlink, missing_ok=True)
+        sid = self.conversation([{"type": "user", "message": {"role": "user", "content": "from the phone"}},
+                                 {"type": "assistant", "message": {"role": "assistant", "content": [
+                                     {"type": "text", "text": "The word archived in a reply doesn't count."}]}}])
+        other = self.conversation([{"type": "user", "message": {"role": "user", "content": "still going"}}], age=50)
+        self.assertEqual({sid, other}, {s["session"] for s in self.sessions()})
+        with open(chat.project_dir(ROOT / "myproject") / f"{sid}.jsonl", "a") as f:
+            f.write(json.dumps(self.ENDED) + "\n")
+        self.assertEqual([other], [s["session"] for s in self.sessions()])
+        self.assertEqual([sid], [s["session"] for s in self.sessions(archived=True)])
+        # Opened again in Benchyard, it stays open: that archive in the Claude app was already taken in.
+        self.in_app()
+        code, body = self.post("/api/v1/chat/start", {"folder": "myproject", "session": sid})
+        self.assertEqual(200, code, body)
+        self.assertIn(sid, [s["session"] for s in self.sessions()])
+
+    def test_a_message_after_the_claude_apps_archive_means_it_goes_on(self):
+        self.clean_folder()
+        chat.CLOUD_ENDED_FILE.unlink(missing_ok=True)
+        self.addCleanup(chat.CLOUD_ENDED_FILE.unlink, missing_ok=True)
+        sid = self.conversation([{"type": "user", "message": {"role": "user", "content": "a"}}, self.ENDED,
+                                 {"type": "user", "message": {"role": "user", "content": "unarchived and used again"}}])
+        self.assertIn(sid, [s["session"] for s in self.sessions()])
+
+    def test_remote_control_lets_go_of_a_moved_conversation_the_claude_app_archived(self):
+        chat.CLOUD_ENDED_FILE.unlink(missing_ok=True)
+        self.addCleanup(chat.CLOUD_ENDED_FILE.unlink, missing_ok=True)
+        sid = self.remote_conversation()
+        self.post("/api/v1/sessions/remote_control", {"folder": "myproject", "session": sid})
+        self.assertEqual(sid, chat.rc_resume_session(ROOT / "myproject"))
+        with open(chat.project_dir(ROOT / "myproject") / f"{sid}.jsonl", "a") as f:
+            f.write(json.dumps(self.ENDED) + "\n")
+        before = len(calls())
+        code, body = self.get("/api/v1/folders")
+        self.assertEqual(200, code, body)
+        self.assertIn(f"stop {(ROOT / 'myproject').resolve()}", calls()[before:])
+        self.assertIsNone(chat.rc_resume_session(ROOT / "myproject"))
+        self.assertIn(sid, chat.archived_sessions())
 
     def test_unknown_or_foreign_conversations_are_refused(self):
         self.in_app()

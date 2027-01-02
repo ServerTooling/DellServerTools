@@ -35,6 +35,8 @@ import time
 import uuid
 from pathlib import Path
 
+import session_watch
+
 HERE = Path(__file__).resolve().parent
 CONFIG_DIR = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "claude-rc"
 STATE_DIR = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "claude-rc"
@@ -294,6 +296,73 @@ def rc_resume_session(path):
     return sid if SESSION_ID.fullmatch(sid) else None
 
 
+def forget_rc_resume(path, session):
+    """Remote Control stops continuing `session` on restarts (claude-rc.sh's .resume file), e.g. once it's archived:
+    resuming it with --remote-control can bring it back in the Claude app too."""
+    if rc_resume_session(path) == session:
+        name = "claude-rc-" + re.sub(r"[^A-Za-z0-9._\n-]", "_", Path(path).name)
+        (STATE_DIR / f"{name}.resume").unlink(missing_ok=True)
+
+
+CLOUD_ENDED_FILE = CONFIG_DIR / "cloud-ended-seen"
+# What Claude Code writes into a transcript when the Claude app ended or archived a Remote Control conversation.
+CLOUD_ENDED_CODE = "(code 4090)"
+_cloud_cache = {}  # transcript path -> ((mtime, size), marker uuid or None)
+_cloud_lock = threading.Lock()  # folder statuses are read in parallel, and every sweep rewrites the same files
+
+
+def cloud_end_marker(path, session):
+    """The uuid of the entry saying the Claude app ended or archived this conversation ("Remote Control disconnected
+    ... (code 4090)"), when nothing was said in it since; else None. Only the transcript's tail is read, once per
+    change."""
+    f = project_dir(path) / f"{session}.jsonl"
+    try:
+        st = f.stat()
+    except OSError:
+        return None
+    key = (st.st_mtime_ns, st.st_size)
+    hit = _cloud_cache.get(str(f))
+    if hit and hit[0] == key:
+        return hit[1]
+    marker = None
+    for o in session_watch.tail_objects(f):
+        kind = o.get("type")
+        content = o.get("content")
+        if kind == "system" and isinstance(content, str) and CLOUD_ENDED_CODE in content:
+            marker = str(o.get("uuid") or o.get("timestamp") or "4090")
+        elif kind in ("user", "assistant") and not o.get("isMeta") and not o.get("isSidechain"):
+            marker = None  # someone wrote in it again (here or after unarchiving it in the Claude app)
+    _cloud_cache[str(f)] = (key, marker)
+    return marker
+
+
+def sweep_cloud_ended(path, sessions):
+    """Conversations the Claude app ended or archived are archived here too, once per time it happened (so opening one
+    again in Benchyard keeps it open), and Remote Control stops continuing them on restarts. Returns the ids archived."""
+    with _cloud_lock:
+        return _sweep(path, sessions)
+
+
+def _sweep(path, sessions):
+    seen = set(_read_lines(CLOUD_ENDED_FILE))
+    done = []
+    for sid in sessions:
+        m = cloud_end_marker(path, sid)
+        if not m or f"{sid} {m}" in seen:
+            continue
+        seen.add(f"{sid} {m}")
+        set_archived(sid, True)
+        forget_rc_resume(path, sid)
+        done.append(sid)
+    if done:
+        CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+        tmp = CLOUD_ENDED_FILE.with_name("cloud-ended-seen.tmp")
+        tmp.write_text("".join(line + "\n" for line in sorted(seen)))
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, CLOUD_ENDED_FILE)
+    return done
+
+
 def last_used(d):
     """When the app last opened the chat or sent to it, in ns (seconds tie when sessions are switched quickly).
     Claude's own events don't count: a chat finishing in the background doesn't become "the one used last"."""
@@ -469,6 +538,14 @@ def set_archived(session, on):
 
 def folder_chats_by_session(folder):
     return {m.get("sessionId"): (d, m) for d, m in all_chats() if m.get("folder") == folder}
+
+
+def conversation_ids(path):
+    """The ids of the folder's conversation files."""
+    try:
+        return [f.stem for f in project_dir(path).glob("*.jsonl") if SESSION_ID.fullmatch(f.stem) and f.is_file()]
+    except OSError:
+        return []
 
 
 def conversation_exists(path, session):

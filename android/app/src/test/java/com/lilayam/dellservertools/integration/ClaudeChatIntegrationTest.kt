@@ -1,5 +1,6 @@
 package com.lilayam.dellservertools.integration
 
+import com.lilayam.dellservertools.core.claude.ArchiveResult
 import com.lilayam.dellservertools.core.claude.CachedChat
 import com.lilayam.dellservertools.core.claude.ChatCache
 import com.lilayam.dellservertools.core.claude.ChatEvent
@@ -10,6 +11,7 @@ import com.lilayam.dellservertools.core.claude.ClaudeHealth
 import com.lilayam.dellservertools.core.claude.ClaudeHostClient
 import com.lilayam.dellservertools.core.claude.ClaudeMode
 import com.lilayam.dellservertools.core.claude.PermissionMode
+import com.lilayam.dellservertools.core.claude.SessionArchive
 import com.lilayam.dellservertools.core.claude.ClaudeSigner
 import com.lilayam.dellservertools.core.claude.chatApi
 import com.lilayam.dellservertools.core.voice.VoiceChat
@@ -353,6 +355,27 @@ class ClaudeChatIntegrationTest {
         assertEquals(listOf(rc), client.sessions("myproject", archived = true).map { it.session })
         client.archiveSession("myproject", rc, archived = false)
         assertTrue(agent.chat.archivedIds().isEmpty())
+    }
+
+    @Test
+    fun `archive - Remote Control's conversation needs stopRemoteControl, a terminal's is reported`() {
+        agent.hasSessions = true
+        agent.startRemoteControl("myproject")
+        val rc = agent.chat.addConversation("myproject", "rc work")
+        val e = assertThrows<ClaudeApiException> { client.archiveSession("myproject", rc, archived = true) }
+        assertEquals("remote_control_session", e.code)
+        assertTrue(SessionArchive.needsRemoteControlStop(e))
+        assertTrue(agent.chat.archivedIds().isEmpty())
+        val done = client.archiveSession("myproject", rc, archived = true, stopRemoteControl = true)
+        assertEquals(ArchiveResult(stoppedRemoteControl = true), done)
+        assertEquals(setOf(rc), agent.chat.archivedIds())
+        assertTrue("myproject stop" in agent.actions)
+        assertEquals(true, JSONObject(agent.archives.last()).opt("stopRemoteControl"))
+
+        val term = agent.chat.addConversation("myproject", "in a terminal")
+        agent.openInTerminal += term
+        assertEquals(ArchiveResult(openInTerminal = true), client.archiveSession("myproject", term, archived = true))
+        assertTrue(!JSONObject(agent.archives.last()).has("stopRemoteControl"))  // sent only once the user agreed
     }
 
     @Test

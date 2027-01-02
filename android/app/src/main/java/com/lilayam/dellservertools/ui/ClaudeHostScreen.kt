@@ -211,7 +211,9 @@ fun ClaudeHostScreen(profile: ServerProfile, vms: AppViewModels) {
                 openChat(sessions.folder, false, s.target())
             },
             onNew = { vm.sessions.hide(); openChat(sessions.folder, false, ChatTarget.New) },
-            onArchive = vm.sessions::archive, onShowArchived = vm.sessions::showArchived,
+            onArchive = vm.sessions::archive,
+            onArchiveStoppingRemoteControl = { vm.sessions.archive(it, true, stopRemoteControl = true) },
+            onKeepRemoteControl = vm.sessions::keepRemoteControl, onShowArchived = vm.sessions::showArchived,
             // The folder rows count the active sessions: archiving or moving one changes that.
             onDismiss = { vm.sessions.hide(); vm.reload() },
             canMove = state.info?.hasMoveToRemoteControl == true,

@@ -55,7 +55,7 @@ bash -n claude-rc.sh install.sh build-release.sh
 - The repository is public (see "Public repository" in the root `CLAUDE.md`): never put real hostnames, tailnet
   names, logins, paths or private repo names in code, tests, docs, commit messages or PR text: use `mypc`,
   `~/repos/myproject`, `owner@example.com`, `example-org/example-repo`.
-- Release: just merge; don't edit `VERSION` for a normal change. Every push to main that touches `linux-agent/`
-  publishes the next patch version (one above the newest `linux-agent-v*` release) and writes it into the release's
-  `VERSION` (`.github/workflows/linux-agent-release.yml`, `.github/scripts/next-version.sh`). Raise `VERSION` in a PR
-  only to bump the minor or major version (e.g. to `1.7.0` when the app checks for a new feature by version).
+- Release: just merge; never edit `VERSION`. Every push to main that touches `linux-agent/` publishes the next
+  `YYYY.MM.N` version (N one above this month's newest `linux-agent-v*` release, 1 in a new month) and writes it into
+  the release's `VERSION` (`.github/workflows/linux-agent-release.yml`, `.github/scripts/next-version.sh`). The app
+  finds new agent abilities through `features`, not by version.
