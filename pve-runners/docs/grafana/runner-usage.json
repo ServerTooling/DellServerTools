@@ -29,7 +29,7 @@
         },
         "query": {
           "label": "host",
-          "stream": "{service=\"pve-runners-usage\"}",
+          "stream": "{service=\"pve-runners\"}",
           "type": 1
         },
         "includeAll": true,
@@ -67,6 +67,317 @@
   },
   "panels": [
     {
+      "id": 100,
+      "type": "row",
+      "title": "Hosts and queue",
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 0
+      },
+      "panels": []
+    },
+    {
+      "id": 7,
+      "type": "stat",
+      "title": "Hosts reporting (last 2 min)",
+      "description": "State reports each runner service sent in the last 2 minutes, per host. A host that is missing or at 0 isn't connected to Grafana, even with nothing building.",
+      "datasource": {
+        "type": "loki",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 24,
+        "x": 0,
+        "y": 1
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "green",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value_and_name",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "orientation": "horizontal",
+        "justifyMode": "auto"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (host) (count_over_time({service=\"pve-runners\", host=~\"$host\"} |= \"autoscale state\" [2m]))",
+          "legendFormat": "{{host}}",
+          "queryType": "instant",
+          "datasource": {
+            "type": "loki",
+            "uid": "${datasource}"
+          }
+        }
+      ]
+    },
+    {
+      "id": 8,
+      "type": "timeseries",
+      "title": "Queued jobs",
+      "description": "Jobs GitHub has queued for each listener (org and label) that have no runner yet.",
+      "datasource": {
+        "type": "loki",
+        "uid": "${datasource}"
+      },
+      "interval": "30s",
+      "gridPos": {
+        "h": 8,
+        "w": 6,
+        "x": 0,
+        "y": 5
+      },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "fillOpacity": 10,
+            "showPoints": "never"
+          },
+          "min": 0,
+          "decimals": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "max by (host, listener) (max_over_time({service=\"pve-runners\", host=~\"$host\"} |= \"autoscale state\" | logfmt | __error__=\"\" | unwrap queued_jobs [$__interval]))",
+          "legendFormat": "{{host}} {{listener}}",
+          "queryType": "range",
+          "datasource": {
+            "type": "loki",
+            "uid": "${datasource}"
+          }
+        }
+      ]
+    },
+    {
+      "id": 9,
+      "type": "timeseries",
+      "title": "Oldest queued job waiting",
+      "description": "How long the oldest queued job of each listener has waited.",
+      "datasource": {
+        "type": "loki",
+        "uid": "${datasource}"
+      },
+      "interval": "30s",
+      "gridPos": {
+        "h": 8,
+        "w": 6,
+        "x": 6,
+        "y": 5
+      },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "fillOpacity": 10,
+            "showPoints": "never"
+          },
+          "min": 0,
+          "unit": "s"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "max by (host, listener) (max_over_time({service=\"pve-runners\", host=~\"$host\"} |= \"autoscale state\" | logfmt | __error__=\"\" | unwrap oldest_queued_seconds [$__interval]))",
+          "legendFormat": "{{host}} {{listener}}",
+          "queryType": "range",
+          "datasource": {
+            "type": "loki",
+            "uid": "${datasource}"
+          }
+        }
+      ]
+    },
+    {
+      "id": 10,
+      "type": "timeseries",
+      "title": "Runners by state",
+      "description": "Runners per listener: busy with a job, idle (registered, waiting for a job) and still starting.",
+      "datasource": {
+        "type": "loki",
+        "uid": "${datasource}"
+      },
+      "interval": "30s",
+      "gridPos": {
+        "h": 8,
+        "w": 6,
+        "x": 12,
+        "y": 5
+      },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "fillOpacity": 40,
+            "showPoints": "never",
+            "stacking": {
+              "mode": "normal",
+              "group": "A"
+            }
+          },
+          "min": 0,
+          "decimals": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "max by (host, listener) (max_over_time({service=\"pve-runners\", host=~\"$host\"} |= \"autoscale state\" | logfmt | __error__=\"\" | unwrap runners_busy [$__interval]))",
+          "legendFormat": "{{host}} {{listener}} busy",
+          "queryType": "range",
+          "datasource": {
+            "type": "loki",
+            "uid": "${datasource}"
+          }
+        },
+        {
+          "refId": "B",
+          "expr": "max by (host, listener) (max_over_time({service=\"pve-runners\", host=~\"$host\"} |= \"autoscale state\" | logfmt | __error__=\"\" | unwrap runners_registered [$__interval]))",
+          "legendFormat": "{{host}} {{listener}} idle",
+          "queryType": "range",
+          "datasource": {
+            "type": "loki",
+            "uid": "${datasource}"
+          }
+        },
+        {
+          "refId": "C",
+          "expr": "max by (host, listener) (max_over_time({service=\"pve-runners\", host=~\"$host\"} |= \"autoscale state\" | logfmt | __error__=\"\" | unwrap runners_provisioning [$__interval]))",
+          "legendFormat": "{{host}} {{listener}} starting",
+          "queryType": "range",
+          "datasource": {
+            "type": "loki",
+            "uid": "${datasource}"
+          }
+        }
+      ]
+    },
+    {
+      "id": 11,
+      "type": "timeseries",
+      "title": "Runners that failed to start",
+      "description": "Runners that never registered with GitHub, counted since the runner service last started (a restart sets it back to 0).",
+      "datasource": {
+        "type": "loki",
+        "uid": "${datasource}"
+      },
+      "interval": "30s",
+      "gridPos": {
+        "h": 8,
+        "w": 6,
+        "x": 18,
+        "y": 5
+      },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "fillOpacity": 10,
+            "showPoints": "never"
+          },
+          "min": 0,
+          "decimals": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "max by (host, listener) (max_over_time({service=\"pve-runners\", host=~\"$host\"} |= \"autoscale state\" | logfmt | __error__=\"\" | unwrap runners_failed_to_register_total [$__interval]))",
+          "legendFormat": "{{host}} {{listener}}",
+          "queryType": "range",
+          "datasource": {
+            "type": "loki",
+            "uid": "${datasource}"
+          }
+        }
+      ]
+    },
+    {
+      "id": 101,
+      "type": "row",
+      "title": "Runner usage (drawn only while a runner is running)",
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 13
+      },
+      "panels": []
+    },
+    {
       "id": 1,
       "type": "timeseries",
       "title": "CPU cores in use",
@@ -79,7 +390,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 0
+        "y": 14
       },
       "fieldConfig": {
         "defaults": {
@@ -127,7 +438,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 0
+        "y": 14
       },
       "fieldConfig": {
         "defaults": {
@@ -175,7 +486,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 8
+        "y": 22
       },
       "fieldConfig": {
         "defaults": {
@@ -208,7 +519,8 @@
             "uid": "${datasource}"
           }
         }
-      ]
+      ],
+      "description": "Disk a runner uses. PC runners (GitHub runner manager) don't report it yet, so they stay at 0."
     },
     {
       "id": 4,
@@ -223,7 +535,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 8
+        "y": 22
       },
       "fieldConfig": {
         "defaults": {
@@ -281,7 +593,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 16
+        "y": 30
       },
       "fieldConfig": {
         "defaults": {
@@ -338,7 +650,7 @@
         "h": 10,
         "w": 12,
         "x": 12,
-        "y": 16
+        "y": 30
       },
       "targets": [
         {
@@ -380,6 +692,16 @@
             "type": "loki",
             "uid": "${datasource}"
           }
+        },
+        {
+          "refId": "E",
+          "expr": "sum by (repo, job, run_id, runner) (sum_over_time({service=\"pve-runners-usage\", host=~\"$host\", repo=~\"$repo\"} | json | __error__=\"\" | job != \"\" | unwrap tcp_estab_resets [$__range]))",
+          "legendFormat": "",
+          "queryType": "instant",
+          "datasource": {
+            "type": "loki",
+            "uid": "${datasource}"
+          }
         }
       ],
       "transformations": [
@@ -401,7 +723,8 @@
               "Value #A": "Peak CPU cores",
               "Value #B": "Avg CPU cores",
               "Value #C": "Peak memory",
-              "Value #D": "Peak disk"
+              "Value #D": "Peak disk",
+              "Value #E": "Connection resets"
             }
           }
         }
@@ -456,6 +779,126 @@
           }
         ]
       }
+    },
+    {
+      "id": 12,
+      "type": "timeseries",
+      "title": "Dropped connections",
+      "description": "TCP resets per sample: established connections reset by a peer or a box on the path, and resets the runner sent itself.",
+      "datasource": {
+        "type": "loki",
+        "uid": "${datasource}"
+      },
+      "interval": "30s",
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 40
+      },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "fillOpacity": 10,
+            "showPoints": "never"
+          },
+          "min": 0,
+          "decimals": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (runner) (sum_over_time({service=\"pve-runners-usage\", host=~\"$host\", repo=~\"$repo\"} | json | __error__=\"\" | unwrap tcp_estab_resets [$__interval]))",
+          "legendFormat": "{{runner}} reset by peer",
+          "queryType": "range",
+          "datasource": {
+            "type": "loki",
+            "uid": "${datasource}"
+          }
+        },
+        {
+          "refId": "B",
+          "expr": "sum by (runner) (sum_over_time({service=\"pve-runners-usage\", host=~\"$host\", repo=~\"$repo\"} | json | __error__=\"\" | unwrap tcp_out_rsts [$__interval]))",
+          "legendFormat": "{{runner}} resets sent",
+          "queryType": "range",
+          "datasource": {
+            "type": "loki",
+            "uid": "${datasource}"
+          }
+        }
+      ]
+    },
+    {
+      "id": 13,
+      "type": "timeseries",
+      "title": "Retries",
+      "description": "Retransmitted TCP segments and retransmission timeouts per sample. Spikes mean a slow or lossy network path.",
+      "datasource": {
+        "type": "loki",
+        "uid": "${datasource}"
+      },
+      "interval": "30s",
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 40
+      },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "fillOpacity": 10,
+            "showPoints": "never"
+          },
+          "min": 0,
+          "decimals": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (runner) (sum_over_time({service=\"pve-runners-usage\", host=~\"$host\", repo=~\"$repo\"} | json | __error__=\"\" | unwrap tcp_retrans_segs [$__interval]))",
+          "legendFormat": "{{runner}} retransmits",
+          "queryType": "range",
+          "datasource": {
+            "type": "loki",
+            "uid": "${datasource}"
+          }
+        },
+        {
+          "refId": "B",
+          "expr": "sum by (runner) (sum_over_time({service=\"pve-runners-usage\", host=~\"$host\", repo=~\"$repo\"} | json | __error__=\"\" | unwrap tcp_timeouts [$__interval]))",
+          "legendFormat": "{{runner}} timeouts",
+          "queryType": "range",
+          "datasource": {
+            "type": "loki",
+            "uid": "${datasource}"
+          }
+        }
+      ]
     }
   ]
 }
