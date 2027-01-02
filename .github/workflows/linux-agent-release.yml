@@ -64,6 +64,7 @@ jobs:
         working-directory: ${{ runner.temp }}/out
         run: |
           # --target creates the tag on this commit.
-          gh release create "$TAG" "benchyard-agent-$VERSION.tar.gz" "claude-control-$VERSION.tar.gz" SHA256SUMS \
+          # *.tar.gz: also the copies under the unpadded spelling that agents up to 1.6.x look for (build-release.sh).
+          gh release create "$TAG" ./*.tar.gz SHA256SUMS \
             --target "$GITHUB_SHA" --latest=false --title "Benchyard Agent $VERSION" \
             --notes "Benchyard Agent $VERSION for Linux PCs, built from main at ${GITHUB_SHA::7}. Installed agents update to it with \`benchyard-agent update\` or **Update** in the app. Manual install: see linux-agent/README.md. Verify with \`sha256sum -c SHA256SUMS\`."
