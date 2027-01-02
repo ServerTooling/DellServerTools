@@ -382,7 +382,7 @@ class ScreenshotTest : ProxmoxE2ETestBase() {
         waitForText("Linux · Claude · 127.0.0.1:${agent.port}")
         waitUntil(15_000) { compose.onAllNodesWithText("Paired with", substring = true).fetchSemanticsNodes().isEmpty() }
         compose.onAllNodesWithText("mypc").onLast().performClick()
-        waitForText("Claude · Linux PC")
+        waitForDeck()
         deckGo("open-builds")
         compose.onNodeWithTag("open-builds").performSemanticsAction(SemanticsActions.OnClick)
         waitForTag("specs-built")
