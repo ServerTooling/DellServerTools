@@ -18,6 +18,7 @@ import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -150,6 +151,69 @@ class ClaudeChatE2ETest : E2ETest() {
         send("share the report")
         waitForTag("file-report.txt")
         waitForText("Here is the report.")
+    }
+
+    @Test
+    fun helpersShowLiveAboveTheMessageBoxAndOpenTheirLogs() {
+        pairAndOpen()
+        switchToInApp()
+        agent.chat.eventTime = System.currentTimeMillis() / 1000.0 - 250  // helpers started 4 minutes ago
+        send("start helpers for the tests and the CI logs")
+        waitForText("I started two helpers: one runs the tests, one reads the CI logs.")
+        val chat = agent.chat.ids().single()
+        // Two running: one line above the message box names the count and the one running longest.
+        waitForTag("helpers-strip")
+        compose.onNodeWithText("2 helpers · Run the tests · 4m", substring = true).assertExists()
+
+        agent.chat.helperStep(chat, "htests", "Bash: go test ./...")
+        agent.chat.helperSaid(chat, "htests", "42 of 42 tests pass so far.")
+        tap("helpers-strip")
+        waitForTag("helpers-sheet")
+        compose.onNodeWithText("// RUNNING · 2").assertExists()
+        waitForText("Bash: go test ./...")
+
+        // A helper's log: what it ran and wrote, followed while it runs.
+        tap("helper-htests")
+        waitForTag("helper-log")
+        waitForTag("helper-line-tool")
+        compose.onNodeWithText("› Bash: go test ./...").assertExists()
+        compose.onNodeWithText("42 of 42 tests pass so far.").assertExists()
+        compose.onNodeWithText("following live", substring = true).assertExists()
+        agent.chat.helperSaid(chat, "htests", "Done: all pass.")
+        agent.chat.helperEnd(chat, "htests", "completed", "All 42 tests pass.")
+        waitForTag("helper-log-summary")
+        waitForText("Done: all pass.")
+        val reads = agent.chat.helperReads
+        Thread.sleep(4000)
+        assertEquals("an ended helper's log is read no more", reads, agent.chat.helperReads)
+        tap("helper-log-close")
+        waitUntil { compose.onAllNodes(hasTestTag("helper-log")).fetchSemanticsNodes().isEmpty() }
+        waitUntil { compose.onAllNodes(hasTestTag("helpers-sheet")).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("// FINISHED · 1").assertExists()
+        compose.onNodeWithText("Done · All 42 tests pass.").assertExists()
+        tap("helpers-close")
+        waitUntil { compose.onAllNodes(hasTestTag("helpers-sheet")).fetchSemanticsNodes().isEmpty() }
+
+        // One still runs: the strip says so. The chat's "Ran 2 agents" line opens each agent's log too.
+        waitForText("1 helper · Read the CI logs", substring = true)
+        compose.onNodeWithText("▸ Ran 2 agents").performClick()
+        waitUntil { compose.onAllNodes(hasTestTag("tool-open-log")).fetchSemanticsNodes().size == 2 }
+        compose.onAllNodes(hasTestTag("tool-open-log")).onFirst().performClick()
+        waitForTag("helper-log-summary")
+        compose.onNodeWithText("All 42 tests pass.").assertExists()
+        tap("helper-log-close")
+
+        // None running: the strip goes; the menu still lists them.
+        agent.chat.helperEnd(chat, "hlogs", "failed", "The CI log was not there.")
+        waitUntil { compose.onAllNodes(hasTestTag("helpers-strip")).fetchSemanticsNodes().isEmpty() }
+        tap("chat-more")
+        waitForTag("chat-helpers")
+        tap("chat-helpers")
+        waitForTag("helpers-sheet")
+        compose.onNodeWithText("// FINISHED · 2").assertExists()
+        compose.onNodeWithText("Failed · The CI log was not there.").assertExists()
+        // Helpers and their logs never become chat messages.
+        assertTrue(compose.onAllNodesWithText("42 of 42 tests pass so far.").fetchSemanticsNodes().isEmpty())
     }
 
     @Test

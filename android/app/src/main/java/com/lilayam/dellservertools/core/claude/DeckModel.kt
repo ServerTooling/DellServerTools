@@ -162,6 +162,8 @@ data class RunningItem(
     val kind: String,
     val folder: String?,
     val run: String?,
+    /** "2 helpers running" in its in-app chats (agent feature `helpers`), or null. */
+    val helpers: String? = null,
 )
 
 data class NowModel(
@@ -206,7 +208,8 @@ object DeckNow {
                     r.modeLabel?.takeIf { r.folder.health != ClaudeHealth.OFFLINE },
                     "Working".takeIf { working },
                 ).joinToString(" · ").ifEmpty { "Working" }
-                add(RunningItem("folder-${r.name}", r.name, kind, r.name, null))
+                add(RunningItem("folder-${r.name}", r.name, kind, r.name, null,
+                    ChatHelpers.runningLabel(inputs.openChats(r.name).sumOf { it.helpers })))
             }
             live.sessions.filter { it.state == LiveState.WORKING }.forEach { s ->
                 when {
