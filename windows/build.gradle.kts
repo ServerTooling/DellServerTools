@@ -125,18 +125,28 @@ tasks.test {
     systemProperty("java.awt.headless", "true")
 }
 
+val isWindowsBuild: Boolean = System.getProperty("os.name").orEmpty().startsWith("Windows", ignoreCase = true)
+
 compose.desktop {
     application {
         mainClass = "com.lilayam.dellservertools.desktop.MainKt"
         nativeDistributions {
             // MSI and EXE can only be built on Windows (WiX Toolset); Deb is there for a Linux smoke test.
             targetFormats(TargetFormat.Msi, TargetFormat.Exe, TargetFormat.Deb)
-            packageName = "DellServerTools"
+            // The app's name in the Start menu, Windows search and Settings > Apps, and its launcher (Benchyard.exe):
+            // jpackage names them all after packageName. The MSI is only built on Windows, so Linux keeps the earlier
+            // name, which its installed copies and install.sh depend on (bin/DellServerTools; the menu entry there is
+            // its own .desktop file, already called Benchyard). The upgradeUuid below, not the name, is what makes a
+            // Benchyard MSI replace an installed DellServerTools one in place.
+            packageName = if (isWindowsBuild) "Benchyard" else "DellServerTools"
             packageVersion = this@Build_gradle.packageVersion
             description = "Benchyard: manage a Dell iDRAC6 and its Proxmox VE host from Windows and Linux"
             vendor = "lilayam"
             modules("java.naming", "java.sql", "jdk.unsupported", "java.management")
             windows {
+                // Without menu = true jpackage adds no Start menu shortcut at all (menuGroup alone only names its
+                // folder), so the installed app could not be found in Windows search.
+                menu = true
                 menuGroup = "Benchyard"
                 // A fixed UUID keeps upgrades in place instead of installing side by side.
                 upgradeUuid = "6f1c7a52-5b0e-4d6a-9a31-0d5f1f7c2b84"

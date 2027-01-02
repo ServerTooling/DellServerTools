@@ -45,7 +45,7 @@ fun main(args: Array<String>) {
     }
     shared?.let(services.share::offer)
     // The "Send to > Claude memory" entry, Windows' stand-in for Android's share sheet (installed copies only).
-    Thread { com.lilayam.dellservertools.desktop.share.SendToShortcut.ensure() }.apply { isDaemon = true }.start()
+    Thread { com.lilayam.dellservertools.desktop.share.SendToShortcut.ensure(services.dataDir ?: AppDirs.default()) }.apply { isDaemon = true }.start()
     // Linux: the app menu entry and the file managers' "Claude memory" entries (installed copies only).
     Thread { com.lilayam.dellservertools.desktop.linux.LinuxInstall.ensureIntegration() }.apply { isDaemon = true }.start()
     runApp(services, woken)
