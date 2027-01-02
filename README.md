@@ -1,5 +1,7 @@
 # Benchyard
 
+<img src="design/icons/png/benchyard-android.png" alt="Benchyard icon" width="96" align="right">
+
 An Android app (also for Windows and Ubuntu) for managing a home-lab Dell PowerEdge server and the
 [Proxmox VE](https://www.proxmox.com/en/proxmox-virtual-environment) host running on it, from your phone.
 No Java and no PC required. It also manages [Claude Code Remote Control](https://claude.ai/code) sessions on your
