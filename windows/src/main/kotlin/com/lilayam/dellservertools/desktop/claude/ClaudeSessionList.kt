@@ -67,6 +67,9 @@ data class SessionListState(
 /** Loads, archives, renames and moves a folder's sessions; shared by the PC and chat screens (Android `SessionList`). */
 class ClaudeSessionList(private val scope: CoroutineScope, private val client: () -> ClaudeHostClient?) {
     private val _state = MutableStateFlow(SessionListState())
+
+    /** Archiving stopped the folder's Remote Control: the screen behind the list re-reads the folder's status. */
+    var onRemoteControlStopped: () -> Unit = {}
     val state: StateFlow<SessionListState> = _state.asStateFlow()
 
     fun show(folder: String) {
@@ -94,7 +97,10 @@ class ClaudeSessionList(private val scope: CoroutineScope, private val client: (
         }
         scope.launch(Dispatchers.IO) {
             val r = runCatching { c.archiveSession(folder, s.session, on, stopRemoteControl) }
-            r.onSuccess { done -> _state.update { it.copy(notice = SessionArchive.notice(done)) } }
+            r.onSuccess { done ->
+                _state.update { it.copy(notice = SessionArchive.notice(done)) }
+                if (done.stoppedRemoteControl) onRemoteControlStopped()
+            }
                 .onFailure { e ->
                     if (on && !stopRemoteControl && SessionArchive.needsRemoteControlStop(e)) {
                         _state.update { it.copy(askStopRemoteControl = s) }
