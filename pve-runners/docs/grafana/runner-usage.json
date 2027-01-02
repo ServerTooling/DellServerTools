@@ -899,6 +899,702 @@
           }
         }
       ]
+    },
+    {
+      "id": 102,
+      "type": "row",
+      "title": "Host health (the machine the service runs on)",
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 48
+      },
+      "panels": []
+    },
+    {
+      "id": 14,
+      "type": "timeseries",
+      "title": "CPU busy",
+      "datasource": {
+        "type": "loki",
+        "uid": "${datasource}"
+      },
+      "interval": "30s",
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 0,
+        "y": 49
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "custom": {
+            "fillOpacity": 10,
+            "showPoints": "never"
+          },
+          "min": 0,
+          "max": 100
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "max by (host) (max_over_time({service=\"pve-runners-host\", kind=\"host\", host=~\"$host\"} | json | unwrap cpu_busy_pct [$__interval]))",
+          "legendFormat": "{{host}} busy",
+          "queryType": "range",
+          "datasource": {
+            "type": "loki",
+            "uid": "${datasource}"
+          }
+        },
+        {
+          "refId": "B",
+          "expr": "max by (host) (max_over_time({service=\"pve-runners-host\", kind=\"host\", host=~\"$host\"} | json | unwrap cpu_iowait_pct [$__interval]))",
+          "legendFormat": "{{host}} waiting on I/O",
+          "queryType": "range",
+          "datasource": {
+            "type": "loki",
+            "uid": "${datasource}"
+          }
+        }
+      ]
+    },
+    {
+      "id": 15,
+      "type": "timeseries",
+      "title": "Load",
+      "datasource": {
+        "type": "loki",
+        "uid": "${datasource}"
+      },
+      "interval": "30s",
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 8,
+        "y": 49
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "fillOpacity": 10,
+            "showPoints": "never"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "max by (host) (max_over_time({service=\"pve-runners-host\", kind=\"host\", host=~\"$host\"} | json | unwrap load1 [$__interval]))",
+          "legendFormat": "{{host}} load 1m",
+          "queryType": "range",
+          "datasource": {
+            "type": "loki",
+            "uid": "${datasource}"
+          }
+        },
+        {
+          "refId": "B",
+          "expr": "max by (host) (max_over_time({service=\"pve-runners-host\", kind=\"host\", host=~\"$host\"} | json | unwrap cpu_count [$__interval]))",
+          "legendFormat": "{{host}} CPU threads",
+          "queryType": "range",
+          "datasource": {
+            "type": "loki",
+            "uid": "${datasource}"
+          }
+        }
+      ],
+      "description": "Load above the CPU thread count means tasks wait for a CPU."
+    },
+    {
+      "id": 16,
+      "type": "timeseries",
+      "title": "Pressure (share of time stalled, 10 s)",
+      "datasource": {
+        "type": "loki",
+        "uid": "${datasource}"
+      },
+      "interval": "30s",
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 16,
+        "y": 49
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "custom": {
+            "fillOpacity": 10,
+            "showPoints": "never"
+          },
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "max by (host) (max_over_time({service=\"pve-runners-host\", kind=\"host\", host=~\"$host\"} | json | unwrap psi_cpu_some [$__interval]))",
+          "legendFormat": "{{host}} CPU",
+          "queryType": "range",
+          "datasource": {
+            "type": "loki",
+            "uid": "${datasource}"
+          }
+        },
+        {
+          "refId": "B",
+          "expr": "max by (host) (max_over_time({service=\"pve-runners-host\", kind=\"host\", host=~\"$host\"} | json | unwrap psi_mem_some [$__interval]))",
+          "legendFormat": "{{host}} memory",
+          "queryType": "range",
+          "datasource": {
+            "type": "loki",
+            "uid": "${datasource}"
+          }
+        },
+        {
+          "refId": "C",
+          "expr": "max by (host) (max_over_time({service=\"pve-runners-host\", kind=\"host\", host=~\"$host\"} | json | unwrap psi_io_some [$__interval]))",
+          "legendFormat": "{{host}} I/O",
+          "queryType": "range",
+          "datasource": {
+            "type": "loki",
+            "uid": "${datasource}"
+          }
+        }
+      ]
+    },
+    {
+      "id": 17,
+      "type": "timeseries",
+      "title": "Memory",
+      "datasource": {
+        "type": "loki",
+        "uid": "${datasource}"
+      },
+      "interval": "30s",
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 0,
+        "y": 57
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "custom": {
+            "fillOpacity": 10,
+            "showPoints": "never"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "max by (host) (max_over_time({service=\"pve-runners-host\", kind=\"host\", host=~\"$host\"} | json | unwrap mem_total_bytes [$__interval])) - max by (host) (max_over_time({service=\"pve-runners-host\", kind=\"host\", host=~\"$host\"} | json | unwrap mem_available_bytes [$__interval]))",
+          "legendFormat": "{{host}} used",
+          "queryType": "range",
+          "datasource": {
+            "type": "loki",
+            "uid": "${datasource}"
+          }
+        },
+        {
+          "refId": "B",
+          "expr": "max by (host) (max_over_time({service=\"pve-runners-host\", kind=\"host\", host=~\"$host\"} | json | unwrap mem_total_bytes [$__interval]))",
+          "legendFormat": "{{host}} total",
+          "queryType": "range",
+          "datasource": {
+            "type": "loki",
+            "uid": "${datasource}"
+          }
+        },
+        {
+          "refId": "C",
+          "expr": "max by (host) (max_over_time({service=\"pve-runners-host\", kind=\"host\", host=~\"$host\"} | json | unwrap swap_total_bytes [$__interval])) - max by (host) (max_over_time({service=\"pve-runners-host\", kind=\"host\", host=~\"$host\"} | json | unwrap swap_free_bytes [$__interval]))",
+          "legendFormat": "{{host}} swap used",
+          "queryType": "range",
+          "datasource": {
+            "type": "loki",
+            "uid": "${datasource}"
+          }
+        }
+      ]
+    },
+    {
+      "id": 18,
+      "type": "timeseries",
+      "title": "Disk free",
+      "datasource": {
+        "type": "loki",
+        "uid": "${datasource}"
+      },
+      "interval": "30s",
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 8,
+        "y": 57
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "custom": {
+            "fillOpacity": 10,
+            "showPoints": "never"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "max by (host) (max_over_time({service=\"pve-runners-host\", kind=\"host\", host=~\"$host\"} | json | unwrap disks_root_free_bytes [$__interval]))",
+          "legendFormat": "{{host}} root",
+          "queryType": "range",
+          "datasource": {
+            "type": "loki",
+            "uid": "${datasource}"
+          }
+        },
+        {
+          "refId": "B",
+          "expr": "max by (host) (max_over_time({service=\"pve-runners-host\", kind=\"host\", host=~\"$host\"} | json | unwrap disks_data_free_bytes [$__interval]))",
+          "legendFormat": "{{host}} runner data",
+          "queryType": "range",
+          "datasource": {
+            "type": "loki",
+            "uid": "${datasource}"
+          }
+        }
+      ],
+      "description": "Free space an unprivileged writer can use. Runner data is the runner user's data folder on a PC (its Docker data and runner volumes)."
+    },
+    {
+      "id": 19,
+      "type": "timeseries",
+      "title": "Network (host uplinks)",
+      "datasource": {
+        "type": "loki",
+        "uid": "${datasource}"
+      },
+      "interval": "30s",
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 16,
+        "y": 57
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "Bps",
+          "custom": {
+            "fillOpacity": 10,
+            "showPoints": "never"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "max by (host) (max_over_time({service=\"pve-runners-host\", kind=\"host\", host=~\"$host\"} | json | unwrap net_in_bps [$__interval]))",
+          "legendFormat": "{{host}} in",
+          "queryType": "range",
+          "datasource": {
+            "type": "loki",
+            "uid": "${datasource}"
+          }
+        },
+        {
+          "refId": "B",
+          "expr": "max by (host) (max_over_time({service=\"pve-runners-host\", kind=\"host\", host=~\"$host\"} | json | unwrap net_out_bps [$__interval]))",
+          "legendFormat": "{{host}} out",
+          "queryType": "range",
+          "datasource": {
+            "type": "loki",
+            "uid": "${datasource}"
+          }
+        }
+      ]
+    },
+    {
+      "id": 20,
+      "type": "timeseries",
+      "title": "Service memory and CPU",
+      "datasource": {
+        "type": "loki",
+        "uid": "${datasource}"
+      },
+      "interval": "30s",
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 0,
+        "y": 65
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "custom": {
+            "fillOpacity": 10,
+            "showPoints": "never"
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": ".* CPU %"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "percent"
+              },
+              {
+                "id": "custom.axisPlacement",
+                "value": "right"
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "max by (host) (max_over_time({service=\"pve-runners-host\", kind=\"host\", host=~\"$host\"} | json | unwrap agent_rss_bytes [$__interval]))",
+          "legendFormat": "{{host}} resident",
+          "queryType": "range",
+          "datasource": {
+            "type": "loki",
+            "uid": "${datasource}"
+          }
+        },
+        {
+          "refId": "B",
+          "expr": "max by (host) (max_over_time({service=\"pve-runners-host\", kind=\"host\", host=~\"$host\"} | json | unwrap agent_heap_bytes [$__interval]))",
+          "legendFormat": "{{host}} Go heap",
+          "queryType": "range",
+          "datasource": {
+            "type": "loki",
+            "uid": "${datasource}"
+          }
+        },
+        {
+          "refId": "C",
+          "expr": "max by (host) (max_over_time({service=\"pve-runners-host\", kind=\"host\", host=~\"$host\"} | json | unwrap agent_cpu_pct [$__interval]))",
+          "legendFormat": "{{host}} CPU %",
+          "queryType": "range",
+          "datasource": {
+            "type": "loki",
+            "uid": "${datasource}"
+          }
+        }
+      ]
+    },
+    {
+      "id": 21,
+      "type": "timeseries",
+      "title": "Service goroutines, threads and open files",
+      "datasource": {
+        "type": "loki",
+        "uid": "${datasource}"
+      },
+      "interval": "30s",
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 8,
+        "y": 65
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "fillOpacity": 10,
+            "showPoints": "never"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "max by (host) (max_over_time({service=\"pve-runners-host\", kind=\"host\", host=~\"$host\"} | json | unwrap agent_goroutines [$__interval]))",
+          "legendFormat": "{{host}} goroutines",
+          "queryType": "range",
+          "datasource": {
+            "type": "loki",
+            "uid": "${datasource}"
+          }
+        },
+        {
+          "refId": "B",
+          "expr": "max by (host) (max_over_time({service=\"pve-runners-host\", kind=\"host\", host=~\"$host\"} | json | unwrap agent_threads [$__interval]))",
+          "legendFormat": "{{host}} threads",
+          "queryType": "range",
+          "datasource": {
+            "type": "loki",
+            "uid": "${datasource}"
+          }
+        },
+        {
+          "refId": "C",
+          "expr": "max by (host) (max_over_time({service=\"pve-runners-host\", kind=\"host\", host=~\"$host\"} | json | unwrap agent_fds [$__interval]))",
+          "legendFormat": "{{host}} open files",
+          "queryType": "range",
+          "datasource": {
+            "type": "loki",
+            "uid": "${datasource}"
+          }
+        }
+      ],
+      "description": "A steady climb means a leak in the service."
+    },
+    {
+      "id": 22,
+      "type": "timeseries",
+      "title": "Service uptime",
+      "datasource": {
+        "type": "loki",
+        "uid": "${datasource}"
+      },
+      "interval": "30s",
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 16,
+        "y": 65
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "custom": {
+            "fillOpacity": 10,
+            "showPoints": "never"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "max by (host) (max_over_time({service=\"pve-runners-host\", kind=\"host\", host=~\"$host\"} | json | unwrap agent_uptime_s [$__interval]))",
+          "legendFormat": "{{host}} service",
+          "queryType": "range",
+          "datasource": {
+            "type": "loki",
+            "uid": "${datasource}"
+          }
+        },
+        {
+          "refId": "B",
+          "expr": "max by (host) (max_over_time({service=\"pve-runners-host\", kind=\"host\", host=~\"$host\"} | json | unwrap uptime_s [$__interval]))",
+          "legendFormat": "{{host}} machine",
+          "queryType": "range",
+          "datasource": {
+            "type": "loki",
+            "uid": "${datasource}"
+          }
+        }
+      ],
+      "description": "Drops to zero at each restart or self-update (service) or reboot (machine)."
+    },
+    {
+      "id": 23,
+      "type": "timeseries",
+      "title": "Busiest processes by CPU (percent of one core)",
+      "datasource": {
+        "type": "loki",
+        "uid": "${datasource}"
+      },
+      "interval": "30s",
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 73
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "custom": {
+            "fillOpacity": 10,
+            "showPoints": "never"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "topk(10, max by (host, name) (max_over_time({service=\"pve-runners-host\", kind=\"process\", host=~\"$host\"} | json | unwrap cpu_pct [$__interval])))",
+          "legendFormat": "{{name}} ({{host}})",
+          "queryType": "range",
+          "datasource": {
+            "type": "loki",
+            "uid": "${datasource}"
+          }
+        }
+      ],
+      "description": "Processes grouped by name (never their command lines); the 10 busiest by CPU and the 10 largest by memory are sent each round."
+    },
+    {
+      "id": 24,
+      "type": "timeseries",
+      "title": "Largest processes by memory",
+      "datasource": {
+        "type": "loki",
+        "uid": "${datasource}"
+      },
+      "interval": "30s",
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 73
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "custom": {
+            "fillOpacity": 10,
+            "showPoints": "never"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "topk(10, max by (host, name) (max_over_time({service=\"pve-runners-host\", kind=\"process\", host=~\"$host\"} | json | unwrap rss_bytes [$__interval])))",
+          "legendFormat": "{{name}} ({{host}})",
+          "queryType": "range",
+          "datasource": {
+            "type": "loki",
+            "uid": "${datasource}"
+          }
+        }
+      ]
     }
   ]
 }

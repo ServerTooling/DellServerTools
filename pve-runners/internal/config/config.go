@@ -338,6 +338,9 @@ type Logs struct {
 	// Usage also sends each runner's CPU, memory, disk and network use every interval, labelled with
 	// its job, as the pve-runners-usage stream. Default true.
 	Usage *bool `yaml:"usage,omitempty"`
+	// Host also sends this machine's health every interval (CPU, memory, pressure, disks, network, the
+	// service's own process and the busiest processes by name) as the pve-runners-host stream. Default true.
+	Host *bool `yaml:"host,omitempty"`
 }
 
 func (l Logs) On() bool { return l.URL != "" && l.TokenFile != "" }
@@ -347,6 +350,12 @@ func (l Logs) UsageWanted() bool { return l.Usage == nil || *l.Usage }
 
 // UsageOn reports whether runner usage samples are sent along with the logs.
 func (l Logs) UsageOn() bool { return l.On() && l.UsageWanted() }
+
+// HostWanted is the host health setting; HostOn also needs shipping configured.
+func (l Logs) HostWanted() bool { return l.Host == nil || *l.Host }
+
+// HostOn reports whether host health samples are sent along with the logs.
+func (l Logs) HostOn() bool { return l.On() && l.HostWanted() }
 
 // Web is the API the service serves over HTTPS with the Proxmox node's certificate, for the Dell Server
 // Tools app. Requests carry a Proxmox token or ticket with Sys.Modify; saving restarts the service.

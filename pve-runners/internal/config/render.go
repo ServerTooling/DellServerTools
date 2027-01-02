@@ -302,6 +302,10 @@ logs:
   # Also send each runner's CPU, memory, disk and network use every interval, labelled with its repo
   # and job ({service="pve-runners-usage"}), so usage can be broken down per build.
   usage: {{.Logs.UsageWanted}}
+  # Also send this machine's health every interval ({service="pve-runners-host"}): CPU, memory,
+  # pressure, disks, network, this service's own process, and the busiest processes by name (never
+  # their command lines).
+  host: {{.Logs.HostWanted}}
 
 web:
   # API for the Benchyard app, served by the service at https://<this host>:<port> with the

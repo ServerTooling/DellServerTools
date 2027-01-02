@@ -260,6 +260,24 @@ max by (runner) (max_over_time({service="pve-runners-usage"} | json | unwrap mem
 sum by (runner) (sum_over_time({service="pve-runners-usage"} | json | unwrap tcp_estab_resets [5m]))
 ```
 
+### Host health
+
+With logs on, the machine the service runs on (the Proxmox host, or the PC of a GitHub runner manager)
+also reports its own health every `logs.interval` in the `service="pve-runners-host"` stream, read from
+`/proc` without extra privileges. Lines with `kind="host"` hold CPU busy and I/O wait shares, load,
+process counts, memory and swap, pressure (`psi_*`, the share of the last 10 s that tasks stalled), free
+and total space of each reported disk (`disks_root_*`, and `disks_data_*` for the runner user's data
+folder on a PC), uplink network rates, uptime, and the service's own process (`agent_*`: version, uptime,
+CPU, resident memory, threads, open files, goroutines, Go heap). Lines with `kind="process"` are the ten
+busiest process names by CPU and the ten largest by memory, with how many processes share the name; only
+names are sent, never command lines, which can hold tokens and personal paths. The dashboard above has a
+"Host health" row for them. `logs.host: false` turns it off.
+
+```
+max by (host) (max_over_time({service="pve-runners-host", kind="host"} | json | unwrap cpu_busy_pct [1m]))
+topk(10, max by (name) (max_over_time({service="pve-runners-host", kind="process"} | json | unwrap rss_bytes [1m])))
+```
+
 ## Network troubleshooting
 
 If jobs stall in the middle of downloads (npm `ETIMEDOUT`, a checkout or `actions/cache` hanging for
