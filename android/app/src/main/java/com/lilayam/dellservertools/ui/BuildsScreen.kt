@@ -56,6 +56,8 @@ import com.lilayam.dellservertools.core.claude.RunPush
 import com.lilayam.dellservertools.core.claude.RunGroup
 import com.lilayam.dellservertools.core.claude.RunStatus
 import com.lilayam.dellservertools.core.claude.SpecApproval
+import com.lilayam.dellservertools.core.claude.SpecBuild
+import com.lilayam.dellservertools.core.claude.ClaudeSpec
 import com.lilayam.dellservertools.ui.theme.Blueprint
 import com.lilayam.dellservertools.ui.theme.BlueprintFonts
 import com.lilayam.dellservertools.ui.theme.BlueprintText
@@ -115,19 +117,29 @@ private fun BuildsList(state: BuildsState, builds: ClaudeBuilds) {
         }
         group(RunGroup.ATTENTION)
         group(RunGroup.ACTIVE)
-        if (state.loaded) item(key = "specs") { Label("Designs [${state.specs.size}]", "specs") }
-        if (state.loaded && state.specs.isEmpty()) {
+        if (state.loaded) item(key = "specs") { Label("Designs [${state.designs.size}]", "specs") }
+        if (state.loaded && state.designs.isEmpty()) {
             item(key = "no-specs") {
-                Text("No designs yet. Ask Home to design something for a project; it appears here to approve.", modifier = Modifier.testTag("specs-empty"))
+                Text(
+                    if (state.built.isEmpty()) "No designs yet. Ask Home to design something for a project; it appears here to approve."
+                    else "Every design is built. Ask Home for a new one; it appears here to approve.",
+                    modifier = Modifier.testTag("specs-empty"),
+                )
             }
         }
-        items(state.specs, key = { "${it.folder}/${it.spec}" }) { s ->
+        fun specs(list: List<ClaudeSpec>) = items(list, key = { "${it.folder}/${it.spec}" }) { s ->
             Card(onClick = { builds.showSpec(s) }, modifier = Modifier.fillMaxWidth().testTag("spec-${s.spec}")) {
                 Column(Modifier.padding(14.dp)) {
                     Text(s.title, style = BlueprintText.name)
-                    Text("${s.folder} · ${s.approval.label}", style = BlueprintText.meta)
+                    Text("${s.folder} · ${s.stateLabel}", style = BlueprintText.meta, modifier = Modifier.testTag("spec-state-${s.spec}"))
                 }
             }
+        }
+        specs(state.designs)
+        // Built designs leave the designs to do; each stays here to read or build again.
+        if (state.built.isNotEmpty()) {
+            item(key = "built") { Label("Built [${state.built.size}]", "specs-built") }
+            specs(state.built)
         }
         group(RunGroup.HISTORY)
     }
@@ -148,6 +160,7 @@ private fun RunRow(r: ClaudeRun, now: Long, onClick: () -> Unit) {
 @Composable
 private fun SpecPane(state: BuildsState, builds: ClaudeBuilds) {
     val r = state.reading
+    var confirmAgain by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         listOfNotNull(state.error, state.actionError, r?.spec?.problem).forEach { Problem(it) }
         if (r == null) {
@@ -155,7 +168,7 @@ private fun SpecPane(state: BuildsState, builds: ClaudeBuilds) {
             return@Column
         }
         Text(r.spec.title, style = BlueprintText.name)
-        Text("${r.spec.folder} · ${r.spec.approval.label}", style = BlueprintText.meta, modifier = Modifier.testTag("spec-state"))
+        Text("${r.spec.folder} · ${r.spec.stateLabel}", style = BlueprintText.meta, modifier = Modifier.testTag("spec-state"))
         if (r.spec.problem != null) return@Column
         Label("${r.index + 1} of ${r.sections.size} · ${r.section.title}", "spec-section")
         key(r.index) {
@@ -174,10 +187,38 @@ private fun SpecPane(state: BuildsState, builds: ClaudeBuilds) {
                 Switch(checked = on, onCheckedChange = builds::setPush, enabled = !state.busy, modifier = Modifier.testTag("spec-push-switch"))
             }
         }
-        if (r.spec.approval == SpecApproval.APPROVED) {
-            Text(buildNote(r.spec.push), style = BlueprintText.meta, modifier = Modifier.testTag("spec-build-note"))
-            Button(onClick = builds::build, enabled = !state.busy, modifier = Modifier.testTag("spec-build")) { Text("Build it") }
+        when (r.spec.build) {
+            SpecBuild.BUILDING -> {
+                Text("This design is being built now. Open the build to follow or stop it.", style = BlueprintText.meta,
+                    modifier = Modifier.testTag("spec-building"))
+                Button(onClick = builds::openLastRun, modifier = Modifier.testTag("spec-open-build")) { Text("Open build") }
+            }
+            SpecBuild.BUILT -> {
+                Text("Built already: its last build finished. Building again starts over on a new branch.", style = BlueprintText.meta,
+                    modifier = Modifier.testTag("spec-built"))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = builds::openLastRun, modifier = Modifier.testTag("spec-open-build")) { Text("Open build") }
+                    OutlinedButton(onClick = { confirmAgain = true }, enabled = !state.busy, modifier = Modifier.testTag("spec-build-again")) {
+                        Text("Build again")
+                    }
+                }
+            }
+            SpecBuild.NONE -> if (r.spec.approval == SpecApproval.APPROVED) {
+                Text(buildNote(r.spec.push), style = BlueprintText.meta, modifier = Modifier.testTag("spec-build-note"))
+                Button(onClick = { builds.build() }, enabled = !state.busy, modifier = Modifier.testTag("spec-build")) { Text("Build it") }
+            }
         }
+    }
+    if (confirmAgain) {
+        AlertDialog(
+            onDismissRequest = { confirmAgain = false },
+            title = { Text("Build this design again?") },
+            text = { Text("It was built already. Claude starts over on a new branch, next to the earlier one, and uses your Claude plan again.") },
+            confirmButton = {
+                TextButton(onClick = { confirmAgain = false; builds.build(again = true) }, modifier = Modifier.testTag("spec-build-again-confirm")) { Text("Build again") }
+            },
+            dismissButton = { TextButton(onClick = { confirmAgain = false }, modifier = Modifier.testTag("spec-build-again-cancel")) { Text("Cancel") } },
+        )
     }
 }
 

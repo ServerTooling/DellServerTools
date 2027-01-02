@@ -87,6 +87,38 @@ class BuildsUiTest {
     }
 
     @Test
+    fun `a design being built shows its build, and a built one moves to built`() = runComposeUiTest {
+        FakeClaudeHost().use { agent ->
+            agent.builds.enabled = true
+            val spec = FakeAgentBuilds.Spec("myproject", "2026-01-31-dark-mode-design.md", "Dark mode", "# Dark mode\nA dark look.\n")
+                .apply { approvedHash = hash }
+            agent.builds.specs += spec
+            val run = FakeAgentBuilds.Run("00000000000000ff", "myproject", "Dark mode", spec.name, spec.hash)
+            agent.builds.runs += run
+            pair(agent)
+            click("open-builds", "deck")
+            click("spec-${spec.name}", "builds-list")
+            says("spec-building", "being built now")
+            onNodeWithTag("spec-build").assertDoesNotExist()
+            click("spec-open-build")
+            says("run-status", "Running")
+            run.end("done")
+            click("back")
+            pollUntil("the built group") { onNodeWithTag("builds-list").performScrollToNode(hasTestTag("specs-built")); true }
+            pollUntil("the design to say Built") {
+                onNodeWithTag("spec-state-${spec.name}", useUnmergedTree = true).assertTextContains("Built", substring = true); true
+            }
+            click("spec-${spec.name}", "builds-list")
+            says("spec-built", "Built already")
+            onNodeWithTag("spec-build").assertDoesNotExist()
+            click("spec-build-again")
+            click("spec-build-again-confirm")
+            pollUntil("the second build") { agent.builds.runs.size == 2 }
+            assertEquals(true, agent.builds.posts.last().second.getBoolean("again"))
+        }
+    }
+
+    @Test
     fun `a failed build needs you on the deck until dismissed`() = runComposeUiTest {
         FakeClaudeHost().use { agent ->
             agent.builds.enabled = true

@@ -782,7 +782,7 @@ work only with a paired device's signature, as every call here; Claude has no to
 ### `GET /api/v1/specs[?folder=myproject&spec=<name>]`
 
 `{"specs": [{"folder": "myproject", "spec": "2026-01-31-dark-mode-design.md", "title": "Dark mode", "hash": "<sha256>",
-"state": "new", "problem": null, "push": true, "lastRun": {"id": "<id>", "status": "done"}}]}`, newest first; with `folder` and `spec`,
+"state": "new", "problem": null, "push": true, "lastRun": {"id": "<id>", "status": "done", "hash": "<sha256>"}}]}`, newest first; with `folder` and `spec`,
 `{"spec": {…, "text": "# Dark mode…"}}`. `state`: `new`, `approved`, or `changed` (edited after it was approved: it must be
 approved again). `problem`: why it can't be approved (characters that don't show on screen, not UTF-8, empty), or null.
 `push`: the project's "Push finished builds" switch (on unless switched off; missing from older agents, which never push).
@@ -800,9 +800,13 @@ the project's path. **200** `{"settings": {"folder": "myproject", "push": false}
 
 ### `POST /api/v1/runs`
 
-`{"folder": "myproject", "spec": "<name>"}` and nothing else. **201** `{"run": {…}}`; **409** `not_approved`,
-`spec_changed`, `not_trusted`, `not_git`, `no_commits`, or `busy` (one build at a time). The build gets the approved text
-itself, so a later edit of the file doesn't reach it.
+`{"folder": "myproject", "spec": "<name>"}`, plus `"again": true` to build once more a design whose last build ended
+`done` with this same text, and nothing else. **201** `{"run": {…}}`; **409** `not_approved`, `spec_changed`,
+`already_running` (a build of this spec is running; `again` doesn't override it), `already_built` (its last build of this
+text is `done` and `again` wasn't given), `not_trusted`, `not_git`, `no_commits`, or `busy` (one build at a time). The
+build gets the approved text itself, so a later edit of the file doesn't reach it. `lastRun` in the spec list says which
+of the first two a client should show instead of "Build it": its `hash` (missing from older agents) is the text that
+run built.
 
 ### `GET /api/v1/runs`, `GET /api/v1/runs/<id>[?after=<seq>]`
 

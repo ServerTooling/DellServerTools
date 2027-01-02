@@ -499,7 +499,7 @@ class Runs:
     def specs(self, fs):
         approved, pushes, last = self.store.approvals(), self.store.pushes(), {}
         for r in self.store.runs():
-            last.setdefault((r["path"], r["spec"]), {"id": r["id"], "status": r["status"]})
+            last.setdefault((r["path"], r["spec"]), {"id": r["id"], "status": r["status"], "hash": r["hash"]})
         out = []
         for folder, path in fs.items():
             for name in _spec_names(path):
@@ -610,8 +610,8 @@ class Runs:
     # ------------------------------------------------------------------ the user's actions
 
     def start(self, fs, req):
-        if set(req) != {"folder", "spec"}:
-            raise RunError(400, "bad_request", "folder and spec, nothing else")
+        if not {"folder", "spec"} <= set(req) <= {"folder", "spec", "again"} or not isinstance(req.get("again", False), bool):
+            raise RunError(400, "bad_request", "folder and spec (and again: true or false), nothing else")
         with self.lock:
             s = read_spec(fs, req["folder"], req["spec"])
             approved = self.store.approvals().get((s.path, s.name))
@@ -619,6 +619,12 @@ class Runs:
                 raise RunError(409, "not_approved", "Read and approve this spec first.")
             if approved != s.hash:
                 raise RunError(409, "spec_changed", "The spec changed after you approved it. Read and approve it again.")
+            # A second tap, or a second phone, must not start the same design twice; a finished one only on purpose.
+            mine = [r for r in self.store.runs() if (r["path"], r["spec"]) == (s.path, s.name)]
+            if any(r["status"] == RUNNING for r in mine):
+                raise RunError(409, "already_running", "This design is being built now. Open its build under Active.")
+            if mine and mine[0]["status"] == DONE and mine[0]["hash"] == s.hash and not req.get("again"):
+                raise RunError(409, "already_built", "This design was built already. Use Build again to build it once more.")
             if not chat.trusted(s.path):
                 raise RunError(409, "not_trusted", "Claude hasn't been trusted in this folder yet. Open Claude there once "
                                                    "on the PC (or start Remote Control and accept the trust question).")

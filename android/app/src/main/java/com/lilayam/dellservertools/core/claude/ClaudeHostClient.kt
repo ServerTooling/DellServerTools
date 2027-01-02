@@ -258,8 +258,12 @@ class ClaudeHostClient(
             JSONObject().put("folder", s.folder).put("spec", s.spec).put("hash", s.hash))).getJSONObject("spec"))
 
     /** Builds an approved spec; only ever from the user's tap. */
-    fun startRun(folder: String, spec: String): ClaudeRun =
-        ClaudeBuildsJson.run(JSONObject(request("POST", "/api/v1/runs", JSONObject().put("folder", folder).put("spec", spec))).getJSONObject("run"))
+    /** [again]: build once more a spec whose last build of this text is done (sent only then: older agents refuse it). */
+    fun startRun(folder: String, spec: String, again: Boolean = false): ClaudeRun {
+        val body = JSONObject().put("folder", folder).put("spec", spec)
+        if (again) body.put("again", true)
+        return ClaudeBuildsJson.run(JSONObject(request("POST", "/api/v1/runs", body)).getJSONObject("run"))
+    }
 
     fun runs(): List<ClaudeRun> = ClaudeBuildsJson.runs(JSONObject(request("GET", "/api/v1/runs")))
 
