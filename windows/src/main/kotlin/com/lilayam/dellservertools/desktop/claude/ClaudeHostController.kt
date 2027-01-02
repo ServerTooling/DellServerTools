@@ -171,6 +171,18 @@ class ClaudeHostController(
         }
         refreshStats()
         refreshUsage()
+        refreshChats()
+    }
+
+    /** Re-reads the in-app chats, so Now's "2 helpers running" and busy chats don't go stale; a failed read keeps them. */
+    private fun refreshChats() {
+        val c = client ?: return
+        if (_state.value.info?.hasSessions != true) return
+        scope.launch(Dispatchers.IO) {
+            val chats = runCatching { c.chats() }.getOrNull() ?: return@launch
+            if (c !== client) return@launch
+            _state.update { it.copy(chats = chats.groupBy { ch -> ch.folder }) }
+        }
     }
 
     fun start(folder: String) = act(folder) { it.start(folder) }

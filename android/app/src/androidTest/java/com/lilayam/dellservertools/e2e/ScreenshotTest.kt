@@ -724,6 +724,84 @@ class ScreenshotTest : ProxmoxE2ETestBase() {
         }
     }
 
+    /** Live helpers: the strip above the message box, the helpers sheet, a helper's log, the chat menu and Now. */
+    @Test
+    fun claudeHelperScreens() {
+        agent.hasChat = true
+        agent.hasSessions = true
+        agent.startRemoteControl("myproject")
+        ClaudeChatViewModel.startService = false
+        try {
+            launch()
+            waitForText("Linux PC (Claude)")
+            tap("add-linux-claude")
+            waitForText("Pairing code")
+            type("field-name", "mypc")
+            type("field-host", "127.0.0.1")
+            type("field-port", agent.port.toString(), replace = true)
+            type("field-pair-code", "123456")
+            tap("save")
+            waitForText("Linux · Claude · 127.0.0.1:${agent.port}")
+            waitUntil(15_000) { compose.onAllNodesWithText("Paired with", substring = true).fetchSemanticsNodes().isEmpty() }
+            compose.onAllNodesWithText("mypc").onLast().performClick()
+            waitForDeck()
+            deckGo("chat-myproject")
+            compose.onNodeWithTag("chat-myproject").performClick()
+            waitForTag("start-chat-dialog")
+            compose.onNodeWithTag("start-new").performClick()
+            waitForTag("chat-input")
+
+            agent.chat.eventTime = System.currentTimeMillis() / 1000.0 - 250
+            compose.onNodeWithTag("chat-input").performTextInput("Start helpers for the tests and the CI logs")
+            compose.onNodeWithTag("chat-send").performClick()
+            waitForText("I started two helpers: one runs the tests, one reads the CI logs.")
+            val chat = agent.chat.ids().single()
+            agent.chat.helperStep(chat, "htests", "Bash: go test ./...")
+            agent.chat.helperSaid(chat, "htests", "Running the unit tests in pve-runners first.")
+            agent.chat.helperStep(chat, "hlogs", "Read: ci/logs/build.txt")
+            waitForTag("helpers-strip")
+            hideKeyboard()
+            shot("h1-chat-helper-strip")
+
+            compose.onNodeWithTag("helpers-strip").performClick()
+            waitForTag("helpers-sheet")
+            waitForText("Bash: go test ./...")
+            shot("h2-helpers-sheet")
+            compose.onNodeWithTag("helper-htests").performClick()
+            waitForTag("helper-log")
+            waitForText("Running the unit tests in pve-runners first.")
+            shot("h3-helper-log-live")
+            agent.chat.helperSaid(chat, "htests", "All 42 tests pass.")
+            agent.chat.helperEnd(chat, "htests", "completed", "All 42 tests pass.")
+            waitForTag("helper-log-summary")
+            shot("h4-helper-log-done")
+            compose.onNodeWithTag("helper-log-close").performClick()
+            waitForText("// FINISHED · 1")
+            shot("h5-helpers-sheet-one-done")
+            compose.onNodeWithTag("helpers-close").performClick()
+            waitUntil { compose.onAllNodes(hasTestTag("helpers-sheet")).fetchSemanticsNodes().isEmpty() }
+
+            compose.onNodeWithText("▸ Ran 2 agents").performClick()
+            waitForTag("tool-open-log")
+            shot("h6-chat-agents-open-log")
+            compose.onNodeWithTag("chat-more").performClick()
+            waitForTag("chat-helpers")
+            shot("h7-chat-menu-helpers")
+            compose.onNodeWithTag("chat-helpers").performClick()
+            waitForTag("helpers-sheet")
+            compose.onNodeWithTag("helpers-close").performClick()
+            waitUntil { compose.onAllNodes(hasTestTag("helpers-sheet")).fetchSemanticsNodes().isEmpty() }
+
+            back()
+            waitForDeck()
+            deckTab("now")
+            waitUntil(15_000) { compose.onAllNodes(hasTestTag("running-helpers"), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
+            shot("h8-now-helpers-running")
+        } finally {
+            ClaudeChatViewModel.startService = true
+        }
+    }
+
     /** Home's collapsed "Hidden" section and the Edit screen's Hide/Show button. */
     @Test
     fun hiddenServerScreens() {

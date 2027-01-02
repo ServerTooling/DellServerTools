@@ -368,7 +368,7 @@ class FakeClaudeChats {
                        started: Double, summary: String = "", tools: Int = 0) {
         val h = JSONObject().put("id", id).put("tool", tool ?: JSONObject.NULL).put("kind", "agent")
             .put("description", description).put("state", state).put("step", step).put("tools", tools)
-            .put("started", started).put("ended", if (state == "running") JSONObject.NULL else (eventTime ?: now().toDouble()))
+            .put("started", started).put("ended", if (state == "running") JSONObject.NULL else maxOf(started, System.currentTimeMillis() / 1000.0))
             .put("summary", summary)
         c.helpers[id] = h
         emit(c, "helper", h)

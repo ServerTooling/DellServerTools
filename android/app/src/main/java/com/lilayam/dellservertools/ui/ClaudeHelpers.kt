@@ -162,7 +162,10 @@ private fun HelperCard(h: ChatHelper, now: Double, onOpen: () -> Unit) {
 private fun StateDot(state: HelperState) {
     val c = Blueprint.colors
     if (state == HelperState.RUNNING) {
-        CircularProgressIndicator(Modifier.size(12.dp), strokeWidth = 1.5.dp, color = c.accentText)
+        // A faint ring under the spinner, so a running helper reads as one even in a still frame.
+        Box(Modifier.size(12.dp).border(1.5.dp, c.line, CircleShape)) {
+            CircularProgressIndicator(Modifier.size(12.dp), strokeWidth = 1.5.dp, color = c.accentText)
+        }
     } else {
         val color = when (state) {
             HelperState.COMPLETED -> c.ok
