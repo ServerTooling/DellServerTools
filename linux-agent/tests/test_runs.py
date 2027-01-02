@@ -609,6 +609,12 @@ class RunsTest(unittest.TestCase):
         self.assertIn("runs", self.api("GET", "/api/v1/info")[1]["features"])
         self.assertIn("docs/specs/YYYY-MM-DD-<topic>-design.md", assistant.home_prompt())
         self.assertIn("Only the user approves", assistant.home_prompt())
+        # Questions come before the spec and its plan exist: Home asks them one at a time, the build asks none.
+        self.assertIn("one question at a time", assistant.home_prompt())
+        self.assertIn("the build that follows asks nothing", assistant.home_prompt())
+        self.assertIn("never holds open questions", assistant.home_prompt())
+        self.assertIn("Don't ask questions", runs.BRIEF)
+        self.assertIn("AskUserQuestion", runs.claude_args("mcp.json"))
         self.assertIn("runs.py", (AGENT / "CLAUDE.md").read_text())
 
 
