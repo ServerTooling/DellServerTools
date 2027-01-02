@@ -124,7 +124,7 @@
           "fields": "",
           "values": false
         },
-        "orientation": "horizontal",
+        "orientation": "vertical",
         "justifyMode": "auto"
       },
       "targets": [
@@ -132,13 +132,14 @@
           "refId": "A",
           "expr": "sum by (host) (count_over_time({service=\"pve-runners\", host=~\"$host\"} |= \"autoscale state\" [2m]))",
           "legendFormat": "{{host}}",
-          "queryType": "instant",
+          "queryType": "range",
           "datasource": {
             "type": "loki",
             "uid": "${datasource}"
           }
         }
-      ]
+      ],
+      "interval": "1m"
     },
     {
       "id": 8,
