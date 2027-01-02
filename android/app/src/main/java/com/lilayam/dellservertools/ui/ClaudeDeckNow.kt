@@ -65,6 +65,8 @@ internal class NowActions(
     val retry: () -> Unit,
     val dismissFinished: () -> Unit,
     val unpin: (String) -> Unit,
+    /** Answers Claude's trust question for a folder, then runs the callback; null when the agent can't (no `trust`). */
+    val trust: ((folder: String, then: () -> Unit) -> Unit)? = null,
 )
 
 /**
@@ -287,7 +289,8 @@ private fun FavouriteRow(r: FolderRow, chats: List<com.lilayam.dellservertools.c
     val c = Deck
     val shape = RoundedCornerShape(8.dp)
     val f = r.folder
-    val tap = rememberChatTap(f, chats, actions.openChat) { actions.openSessions(f.name) }
+    val trust = actions.trust?.let { t -> { then: () -> Unit -> t(f.name, then) } }
+    val tap = rememberChatTap(f, chats, actions.openChat, { actions.openSessions(f.name) }, trust)
     Row(
         Modifier.fillMaxWidth().heightIn(min = 64.dp).background(c.panel, shape).border(1.dp, c.edge, shape)
             .padding(start = 16.dp, end = 8.dp).testTag("fav-${f.name}"),
@@ -298,10 +301,10 @@ private fun FavouriteRow(r: FolderRow, chats: List<com.lilayam.dellservertools.c
                 overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
             Text(r.state.label, color = c.textOf(r.state), fontSize = BodySp)
         }
-        TextButton(onClick = { tap(false) }, enabled = f.trusted, modifier = Modifier.heightIn(min = 48.dp).testTag("fav-chat-${f.name}")) {
+        TextButton(onClick = { tap(false) }, enabled = f.trusted || trust != null, modifier = Modifier.heightIn(min = 48.dp).testTag("fav-chat-${f.name}")) {
             Text("Chat", color = c.text, fontSize = 15.sp)
         }
-        IconButton(onClick = { tap(true) }, enabled = f.trusted, modifier = Modifier.testTag("fav-speak-${f.name}")) {
+        IconButton(onClick = { tap(true) }, enabled = f.trusted || trust != null, modifier = Modifier.testTag("fav-speak-${f.name}")) {
             Icon(Icons.Filled.Mic, "Speak with ${f.name}", tint = c.text)
         }
         IconButton(onClick = { actions.unpin(f.name) }, modifier = Modifier.testTag("fav-unpin-${f.name}")) {
@@ -353,8 +356,15 @@ internal fun rememberChatTap(
     chats: List<com.lilayam.dellservertools.core.claude.ClaudeChatInfo>,
     onChat: (folder: String, speak: Boolean, target: ChatTarget) -> Unit,
     onSessions: () -> Unit,
+    trust: ((then: () -> Unit) -> Unit)? = null,
 ): (speak: Boolean) -> Unit {
     var asking by remember(f.name) { mutableStateOf<Boolean?>(null) }  // speak, while the dialog is up
+    var trusting by remember(f.name) { mutableStateOf<Boolean?>(null) }  // speak, while the trust question is up
+    trusting?.let { speak ->
+        // A folder Claude has never worked in has no session to choose from: trusting it starts a new one at once.
+        TrustFolderDialog(f.name, f.path, onTrust = { trusting = null; trust?.invoke { onChat(f.name, speak, ChatTarget.New) } },
+            onDismiss = { trusting = null })
+    }
     val rcRunning = f.mode != com.lilayam.dellservertools.core.claude.ClaudeMode.IN_APP &&
         f.health != com.lilayam.dellservertools.core.claude.ClaudeHealth.OFFLINE
     asking?.let { speak ->
@@ -366,5 +376,11 @@ internal fun rememberChatTap(
             onDismiss = { asking = null })
     }
     // No open session to continue: ask, never reopen an archived one by itself.
-    return { speak -> if (rcRunning || chats.isEmpty()) asking = speak else onChat(f.name, speak, ChatTarget.Last) }
+    return { speak ->
+        when {
+            !f.trusted && trust != null -> trusting = speak
+            rcRunning || chats.isEmpty() -> asking = speak
+            else -> onChat(f.name, speak, ChatTarget.Last)
+        }
+    }
 }

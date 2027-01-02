@@ -124,6 +124,34 @@ class ClaudeUiTest {
         }
     }
 
+    /** A folder Claude has never worked in: Chat asks the trust question here and then starts a new session. */
+    @Test
+    fun `a new folder is trusted from the app and the chat starts without Remote Control`() = runComposeUiTest {
+        FakeClaudeHost().use { agent ->
+            agent.hasChat = true
+            agent.hasSessions = true
+            agent.hasTrust = true
+            agent.untrust("myproject")
+            val s = Services.open(Files.createTempDirectory("dst-ui").toFile())
+            pairThroughUi(s, agent)
+            scrollTo("chat-myproject")
+            onNodeWithText("Chat or Speak asks whether you trust it first", substring = true).assertExists()
+            onNodeWithTag("chat-myproject").performClick()
+            shows("trust-folder-dialog")
+            onNodeWithTag("trust-folder-no").performClick()
+            pollUntil("the question to close") { onAllNodesWithTag("trust-folder-dialog").fetchSemanticsNodes().isEmpty() }
+            assertTrue(agent.actions.none { it == "myproject trust" })
+
+            onNodeWithTag("chat-myproject").performClick()
+            shows("trust-folder-yes")
+            onNodeWithTag("trust-folder-yes").performClick()
+            shows("chat-input")
+            assertTrue("myproject trust" in agent.actions)
+            assertTrue(agent.actions.none { it.startsWith("myproject start") })
+            assertEquals(true, org.json.JSONObject(agent.starts.single()).optBoolean("new"))
+        }
+    }
+
     /** A message the agent refuses as too long says why next to "Not sent", keeps its text, and offers no Retry. */
     @Test
     fun `a message too long for the agent says why and keeps its text`() = runComposeUiTest {

@@ -140,6 +140,10 @@ class FakeClaudeHost(listenPort: Int = 0) : Closeable {
         .put("partial", false).put("reason", JSONObject.NULL).put("scannedFiles", 0) }
     val searchQueries = java.util.concurrent.CopyOnWriteArrayList<String>()
 
+    /** True plays an agent with `trust` in its features (`POST /api/v1/trust`); needs [hasChat]. */
+    @Volatile
+    var hasTrust = false
+
     /** False plays an agent that predates `GET /api/v1/usage` (404). */
     @Volatile
     var hasUsage = false
@@ -336,6 +340,13 @@ class FakeClaudeHost(listenPort: Int = 0) : Closeable {
             }
             path == "/api/v1/action" && r.method == "POST" -> action(req)
             path == "/api/v1/create" && r.method == "POST" -> create(req)
+            path == "/api/v1/trust" && r.method == "POST" && hasTrust -> {
+                val name = req.optString("folder")
+                val f = folders[name] ?: return error(400, "unknown_folder", "unknown folder")
+                f.trusted = true
+                actions += "$name trust"
+                json(200, JSONObject().put("status", status(name)))
+            }
             path == "/api/v1/update" && r.method == "GET" ->
                 json(200, JSONObject().put("current", version).put("latest", "1.1.0").put("tag", "linux-agent-v1.1.0")
                     .put("available", version != "1.1.0"))
@@ -650,6 +661,7 @@ class FakeClaudeHost(listenPort: Int = 0) : Closeable {
                 val features = optJSONArray("features") ?: JSONArray().also { put("features", it) }
                 features.put("logs")
             }
+            if (hasTrust && hasChat) optJSONArray("features")?.put("trust")
         }
 
     private fun status(name: String): JSONObject {

@@ -201,6 +201,9 @@ class ClaudeHostViewModel : ViewModel() {
 
     fun sendKey(folder: String, key: ClaudeKey) = act(folder) { it.sendKey(folder, key) }
 
+    /** Records the user's yes to Claude's trust question for [folder]; [then] runs once the PC has it (opens the chat). */
+    fun trust(folder: String, then: () -> Unit) = act(folder, then) { it.trust(folder) }
+
     fun setAutostart(folder: String, on: Boolean) {
         // Show the new value at once; a failure puts the folder back as the agent reports it.
         _state.update { s -> s.copy(folders = s.folders.map { if (it.name == folder) it.copy(autostart = on) else it }) }
@@ -249,7 +252,7 @@ class ClaudeHostViewModel : ViewModel() {
             if (c !== client) return@launch
             result.onSuccess { r ->
                 _state.update { s ->
-                    s.copy(creating = false, createOutput = r.output + "\nOpen it from Folders and press Start to begin a Remote Control session.",
+                    s.copy(creating = false, createOutput = r.output + "\nOpen it from Folders: Chat starts a session in the app, Start starts Remote Control.",
                         folders = s.folders.withStatus(r.status).sortedBy { it.name })
                 }
                 // The PC starts a folder made here shown; read that back.
@@ -337,6 +340,7 @@ class ClaudeHostViewModel : ViewModel() {
                 "forbidden" -> "The PC refused this phone's Tailscale account. Sign in to Tailscale as the PC's owner."
                 "not_trusted" -> "Claude hasn't been trusted in this folder yet. Start Remote Control once and answer its trust " +
                     "question (or open Claude there on the PC), then switch."
+                "trust_failed" -> e.message ?: "The PC couldn't save that answer. Try again."
                 else -> e.userMessage()
             }
             causes.any { it is UnknownHostException || it is ConnectException } ->

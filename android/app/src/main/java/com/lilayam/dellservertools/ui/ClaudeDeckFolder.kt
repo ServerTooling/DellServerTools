@@ -98,6 +98,8 @@ internal class FolderActions(
     val unpin: () -> Unit,
     val hide: () -> Unit,
     val setMode: (ClaudeMode, then: () -> Unit) -> Unit,
+    /** Answers Claude's trust question for the folder, then runs the callback; null when the agent can't (no `trust`). */
+    val trust: ((then: () -> Unit) -> Unit)? = null,
 )
 
 /** What a folder's page knows beyond the folder itself. */
@@ -170,10 +172,12 @@ internal fun FolderPage(d: FolderPageData, a: FolderActions, nowSeconds: Long) {
     var feedOpen by rememberSaveable(f.name) { mutableStateOf(false) }
     var diskOpen by rememberSaveable(f.name) { mutableStateOf(false) }
     val showFeed = feedOpen || f.health == ClaudeHealth.INPUT_REQUIRED
-    val chatTap = rememberChatTap(f, d.chats, a.openChat, a.openSessions)
+    val chatTap = rememberChatTap(f, d.chats, a.openChat, a.openSessions, a.trust)
     // An older agent without sessions: Chat opens the folder's chat, not a question (the either/or mode switch is shown).
     val tap: (Boolean) -> Unit = if (legacy) { speak -> a.openChat(f.name, speak, ChatTarget.Last) } else chatTap
-    val canChat = (d.hasSessions || legacyInApp) && !d.busy && f.trusted
+    // The trust question is asked on the tap (sessions agents only: the older in-app mode switch checks trust itself).
+    val canTrust = a.trust != null && d.hasSessions
+    val canChat = (d.hasSessions || legacyInApp) && !d.busy && (f.trusted || canTrust)
     val waiting = f.health == ClaudeHealth.INPUT_REQUIRED
     val list = rememberLazyListState()
     // The answer card is inserted above whatever is on screen, usually a few seconds after Start was tapped further
@@ -208,7 +212,8 @@ internal fun FolderPage(d: FolderPageData, a: FolderActions, nowSeconds: Long) {
         if (d.hasSessions || legacyInApp) {
             item(key = "chat") {
                 if (!f.trusted) {
-                    Text("To chat here, open Claude in this folder once on the PC and accept its trust question.", color = c.dim,
+                    Text(if (canTrust) "Claude hasn't worked in this folder yet: Chat or Speak asks whether you trust it first."
+                        else "To chat here, open Claude in this folder once on the PC and accept its trust question.", color = c.dim,
                         fontSize = BodySp, modifier = Modifier.padding(bottom = 8.dp).testTag("inapp-untrusted-${f.name}"))
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {

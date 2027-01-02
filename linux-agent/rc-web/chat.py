@@ -128,6 +128,53 @@ def trusted(path):
     return False
 
 
+def trust(path):
+    """Records the user's yes to Claude's folder trust question, asked in the app instead of in a terminal. It goes
+    where Claude keeps its own answer (projects[<folder>].hasTrustDialogAccepted in ~/.claude.json, the setting
+    Claude's own messages point to), so Claude, Remote Control and in-app chats all see the folder as trusted.
+    Claude rewrites that file itself, so a write that a Claude process overwrote at the same moment is tried again.
+    True once the answer is on disk. The home folder is refused: Claude never records trust for it."""
+    p = Path(path).resolve()
+    if p == Path.home().resolve():
+        return False
+    f = Path.home() / ".claude.json"
+    for attempt in range(5):
+        if attempt:
+            time.sleep(0.2 * attempt)
+        try:
+            data = json.loads(f.read_text())
+        except FileNotFoundError:
+            data = {}
+        except (OSError, ValueError):
+            continue  # Claude may be halfway through writing it: never replace a file that can't be read
+        if not isinstance(data, dict):
+            return False
+        projects = data.get("projects")
+        if not isinstance(projects, dict):
+            projects = data["projects"] = {}
+        entry = projects.get(str(p))
+        if not isinstance(entry, dict):
+            entry = projects[str(p)] = {}
+        entry["hasTrustDialogAccepted"] = True
+        try:
+            mode = f.stat().st_mode & 0o777
+        except OSError:
+            mode = 0o600
+        tmp = f.with_name(f".claude.json.benchyard-{os.getpid()}")
+        try:
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, mode)
+            with os.fdopen(fd, "w") as out:
+                json.dump(data, out, indent=2)
+            os.replace(tmp, f)
+        except OSError:
+            tmp.unlink(missing_ok=True)
+            continue
+        time.sleep(0.3)  # a Claude process that read the file before our write would save its copy about now
+        if trusted(p):
+            return True
+    return False
+
+
 def project_dir(path):
     """Where Claude Code keeps a folder's conversations: every non-alphanumeric character of the path becomes "-"."""
     return Path.home() / ".claude" / "projects" / re.sub(r"[^A-Za-z0-9]", "-", str(Path(path).resolve()))

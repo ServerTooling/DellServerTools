@@ -738,6 +738,48 @@ class ClaudeChatE2ETest : E2ETest() {
         waitForText("You said: hello there")
     }
 
+    /** A new folder Claude has never worked in: Chat asks the trust question in the app, then starts a session. */
+    @Test
+    fun aNewFolderIsTrustedFromTheAppAndTheChatStarts() {
+        agent.hasSessions = true
+        agent.hasTrust = true
+        agent.untrust("myproject")
+        pairAndOpen()
+        waitForDeck()
+        deckGo("sessions-myproject")
+        waitForText("Chat or Speak asks whether you trust it first", substring = true)
+        tapInDeck("chat-myproject")
+        waitForTag("trust-folder-dialog")
+        compose.onNodeWithText("Trust myproject?").assertExists()
+        // Cancel answers nothing.
+        tapTag("trust-folder-no")
+        waitUntil { compose.onAllNodes(hasTestTag("trust-folder-dialog")).fetchSemanticsNodes().isEmpty() }
+        assertTrue(agent.actions.none { it == "myproject trust" })
+        assertTrue(agent.starts.isEmpty())
+
+        tapInDeck("chat-myproject")
+        tapTag("trust-folder-yes")
+        // No Remote Control first, and no second question: the chat opens on a new session.
+        waitForTag("chat-input")
+        assertTrue("myproject trust" in agent.actions)
+        assertTrue(agent.actions.none { it.startsWith("myproject start") })
+        assertEquals(true, org.json.JSONObject(agent.starts.single()).optBoolean("new"))
+        send("hello there")
+        waitForText("You said: hello there")
+    }
+
+    /** An agent without `trust`: the folder still says to trust it on the PC, and Chat stays off. */
+    @Test
+    fun anOlderAgentKeepsChatOffInAnUntrustedFolder() {
+        agent.hasSessions = true
+        agent.untrust("myproject")
+        pairAndOpen()
+        waitForDeck()
+        deckGo("sessions-myproject")
+        waitForText("open Claude in this folder once on the PC", substring = true)
+        compose.onNodeWithTag("chat-myproject").assertIsNotEnabled()
+    }
+
     /** A folder whose only session is archived. Remote Control is off: Chat asks instead of reopening it. */
     private fun archivedOnlySession(): String {
         agent.hasSessions = true
