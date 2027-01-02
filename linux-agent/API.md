@@ -500,6 +500,12 @@ permission question waits (`permission`) or after the build failed, timed out or
 **200** `{"ok": true, "archived": true}` (plus the fields above), **400** `bad_request`, **404** `unknown_session`.
 Remote Control started later never continues an archived conversation: with the newest one archived it starts a new one.
 
+A conversation ended or archived in the Claude app is archived here too (additive): Claude Code then writes a
+`system` entry "Remote Control disconnected … (code 4090)" into its transcript. `GET sessions` archives such a
+conversation once per time it happened (opening it again in the app keeps it open), and a folder's status read
+stops Remote Control and lets go of the conversation it was moved to. A message written in it after that entry
+means it goes on.
+
 ### `POST /api/v1/sessions/rename` (1.6.0+, feature `rename_session`)
 
 `{"folder": "myproject", "session": "<uuid>", "title": "Tailscale setup"}` names a conversation. The name is

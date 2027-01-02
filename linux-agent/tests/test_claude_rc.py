@@ -154,6 +154,30 @@ class ShellTest(unittest.TestCase):
         (cfg / "archived-sessions").write_text(f"{old}\n{new}\n")
         self.assertTrue(archived())
 
+    def test_a_conversation_the_claude_app_ended_is_not_resumed(self):
+        import json
+        import re
+        proj = Path(self.env["HOME"], ".claude", "projects") / re.sub(r"[^A-Za-z0-9]", "-", str(self.project))
+        proj.mkdir(parents=True)
+        sid = "11111111-1111-4111-8111-111111111111"
+        script = 'source <(sed -n "/^ended_elsewhere()/,/^}/p" "$1"); ended_elsewhere "$2" "$3"'
+
+        def ended():
+            return subprocess.run(["bash", "-c", script, "x", str(AGENT / "claude-rc.sh"), str(self.project), sid],
+                                  env=self.env, capture_output=True, text=True).returncode == 0
+
+        self.assertFalse(ended())  # no transcript
+        user = json.dumps({"type": "user", "message": {"role": "user", "content": "hi"}}, separators=(",", ":"))
+        gone = json.dumps({"type": "system", "subtype": "informational", "isMeta": False, "content":
+                           "Remote Control disconnected — this session was ended or archived (code 4090)"},
+                          separators=(",", ":"))
+        (proj / f"{sid}.jsonl").write_text(user + "\n")
+        self.assertFalse(ended())
+        (proj / f"{sid}.jsonl").write_text(user + "\n" + gone + "\n")
+        self.assertTrue(ended())
+        (proj / f"{sid}.jsonl").write_text(user + "\n" + gone + "\n" + user + "\n")
+        self.assertFalse(ended())  # used again after it was unarchived
+
     def test_unknown_command(self):
         code, out = self.rc("frobnicate")
         self.assertNotEqual(0, code)
