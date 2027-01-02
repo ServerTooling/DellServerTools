@@ -769,7 +769,8 @@ edited file is used from the next message sent while the chat is idle.
 ## Specs and runs (feature `runs`)
 
 A spec is `docs/specs/YYYY-MM-DD-<topic>-design.md` in a listed folder (lowercase topic, UTF-8, at most 128 KB, the newest
-50 per folder; the Home assistant writes them there). The user reads one in the app, approves its exact text, and starts
+50 per folder; the Home assistant writes them there, after asking the user, one question at a time, whatever the
+build would otherwise have to guess: a build asks no questions). The user reads one in the app, approves its exact text, and starts
 a build with a tap. A build is one Claude working in its own git worktree, `<project>/.claude/worktrees/run-…`, on a new
 branch `claude-run/…` from the checkout's current commit. Claude commits there and can't push, merge or open a pull
 request; once it has ended, the agent itself pushes a cleanly finished build's branch (see "Pushing a finished build").

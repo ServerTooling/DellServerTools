@@ -96,8 +96,9 @@ Rules:
 - Commit only here, on this branch. Never push, merge, rebase other branches or open a pull request.
 - Never edit the user's own checkout or anything else outside this worktree.
 - If a permission is denied, find a way within what is allowed; don't work around it.
-- Don't ask questions: take the simplest reading of the spec and note it in the plan. If you can't go on, leave the
-  steps unticked and say why in your last message.
+- Don't ask questions: the user answered them before approving the spec (see its Decisions). Where it is still
+  unclear, take the simplest reading and note it in the plan. If you can't go on, leave the steps unticked and say why
+  in your last message.
 - Save the spec below as `docs/specs/{spec}` if it isn't there with this text, and commit it. Don't change it.
 - End with a short summary: what was built, what the checks said, anything the user should look at.
 

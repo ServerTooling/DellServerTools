@@ -60,7 +60,8 @@ tied to a project. Edit its `CLAUDE.md` to change how it behaves, and put its MC
 (Claude Code's `mcpServers` format, mode 0600): no other MCP configuration is used, and the app only sees each
 server's name and whether it started. Claude runs only once you write to it.
 
-**Builds**: ask Home for a design and it writes `docs/specs/YYYY-MM-DD-<topic>-design.md` in the project. Read and approve it
+**Builds**: ask Home for a design. It asks you what it needs to know, one question at a time, and then writes
+`docs/specs/YYYY-MM-DD-<topic>-design.md` in the project with your answers; the build itself asks nothing. Read and approve it
 under Builds in the app, then start the build there. Claude works in `.claude/worktrees/run-…` on its own `claude-run/…`
 branch, one build at a time and at most 12 hours (`RC_RUN_TIMEOUT`, seconds); Claude never pushes or merges. When the build
 finishes cleanly, the agent pushes its branch to `origin` (`git push -u origin <branch>`, after the project's
