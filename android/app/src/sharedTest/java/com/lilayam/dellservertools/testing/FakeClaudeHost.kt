@@ -267,6 +267,12 @@ class FakeClaudeHost(listenPort: Int = 0) : Closeable {
 
     val chat = FakeClaudeChats()
 
+    /** Conversations a `claude` in a terminal on the PC has open: archiving leaves them running and says so. */
+    val openInTerminal: MutableSet<String> = java.util.Collections.synchronizedSet(mutableSetOf())
+
+    /** Every `sessions/archive` request body that went through. */
+    val archives = CopyOnWriteArrayList<String>()
+
     /** The folder's conversation was archived: Remote Control keeps running and offers its environment link. */
     fun endSession(name: String) {
         folders.getValue(name).sessionEnded = true
@@ -471,8 +477,31 @@ class FakeClaudeHost(listenPort: Int = 0) : Closeable {
                     json(200, JSONObject().put("sessions", JSONArray(chat.sessions(q["folder"]!!, q["archived"] == "1"))))
                 }
                 route == "/api/v1/sessions/archive" && method == "POST" && hasSessions -> {
-                    chat.archive(req.optString("folder"), req.optString("session"), req.optBoolean("archived", true))
-                    json(200, JSONObject().put("ok", true).put("archived", req.optBoolean("archived", true)))
+                    val name = req.optString("folder")
+                    val session = req.optString("session")
+                    val on = req.optBoolean("archived", true)
+                    val f = folders[name]
+                    // As the agent decides: the conversation Remote Control was moved to, else the newest no chat has.
+                    val rcHasIt = on && f != null && f.mode == "rc" && f.health != "down" &&
+                        (session == chat.rcSession(name) ||
+                            (chat.rcSession(name) == null && session == chat.newestConversation(name) && !chat.isHeld(name, session)))
+                    if (rcHasIt && !req.optBoolean("stopRemoteControl")) {
+                        return error(409, "remote_control_session",
+                            "Remote Control is running this conversation. Archiving it stops Remote Control in this folder.")
+                    }
+                    chat.archive(name, session, on)
+                    archives += req.toString()
+                    val out = JSONObject().put("ok", true).put("archived", on)
+                    if (rcHasIt) {
+                        f!!.health = "down"
+                        f.screen = ""
+                        chat.rcStopped(name)
+                        actions += "$name stop"
+                        out.put("stoppedRemoteControl", true)
+                    } else if (on && session in openInTerminal) {
+                        out.put("openInTerminal", true)
+                    }
+                    json(200, out)
                 }
                 route == "/api/v1/chat/start" && method == "POST" && hasSessions -> startSession(req)
                 route == "/api/v1/sessions/rename" && method == "POST" && hasRenameSession -> {

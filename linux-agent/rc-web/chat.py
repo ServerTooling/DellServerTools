@@ -247,6 +247,14 @@ def rc_resume_session(path):
     return sid if SESSION_ID.fullmatch(sid) else None
 
 
+def forget_rc_resume(path, session):
+    """Remote Control stops continuing `session` on restarts (claude-rc.sh's .resume file), e.g. once it's archived:
+    resuming it with --remote-control can bring it back in the Claude app too."""
+    if rc_resume_session(path) == session:
+        name = "claude-rc-" + re.sub(r"[^A-Za-z0-9._\n-]", "_", Path(path).name)
+        (STATE_DIR / f"{name}.resume").unlink(missing_ok=True)
+
+
 def last_used(d):
     """When the app last opened the chat or sent to it, in ns (seconds tie when sessions are switched quickly).
     Claude's own events don't count: a chat finishing in the background doesn't become "the one used last"."""

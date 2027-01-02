@@ -620,25 +620,60 @@ def session_rename(req):
     return 200, {"ok": True, "title": title}
 
 
+RC_ARCHIVE = {"error": "Remote Control is running this conversation. Archiving it stops Remote Control in this "
+                         "folder.", "code": "remote_control_session"}
+
+
+def remote_control_holds(name, path, session, held, open_in):
+    """Is the folder's Remote Control running this conversation? `open_in`: session_watch.holders() for it. Live
+    processes that name it in their roster decide; without any, the conversation Remote Control was moved to, else
+    (server mode continues the newest) the newest conversation, as chat/start assumes."""
+    if name not in folders():
+        return False  # the assistant's and quick questions' folders have no Remote Control
+    if session in held and not chat.released(held[session][0]):
+        return False  # an in-app chat has it: Remote Control started a new conversation next to it
+    if open_in:
+        guess = "remote_control" in open_in
+    else:
+        rc_sid = chat.rc_resume_session(path)
+        guess = session == rc_sid or (rc_sid is None and session == chat.latest_conversation(path))
+    return guess and _rc_running(path)
+
+
 def session_archive(req):
-    """POST sessions/archive: hides a conversation from the sessions list (or brings it back). Nothing is deleted;
-    an idle chat on it is put to sleep."""
+    """POST sessions/archive: hides a conversation from the sessions list (or brings it back) and stops what runs it
+    here. Nothing is deleted. An idle chat on it is put to sleep; Remote Control running it is stopped only with
+    "stopRemoteControl": true (it ends Remote Control for the whole folder), else 409 so the app can ask. A terminal
+    that has it open is left alone and reported."""
     fs = chat_folders()
     name, session, on = req.get("folder"), req.get("session"), req.get("archived", True)
+    stop_rc = req.get("stopRemoteControl", False)
     if not isinstance(name, str) or name not in fs:
         return 400, {"error": "unknown folder", "code": "unknown_folder"}
-    if not isinstance(on, bool):
-        return 400, {"error": "archived must be true or false", "code": "bad_request"}
+    if not isinstance(on, bool) or not isinstance(stop_rc, bool):
+        return 400, {"error": "archived and stopRemoteControl must be true or false", "code": "bad_request"}
+    path = fs[name]
     held = chat.folder_chats_by_session(name)
-    if not isinstance(session, str) or not (session in held or chat.conversation_exists(fs[name], session)):
+    if not isinstance(session, str) or not (session in held or chat.conversation_exists(path, session)):
         return 404, {"error": "This conversation no longer exists on the PC.", "code": "unknown_session"}
-    if on and session in held:
-        d = held[session][0]
-        if chat.runner_state(d)["busy"]:
+    out = {"ok": True, "archived": on}
+    if on:
+        if session in held and chat.runner_state(held[session][0])["busy"]:
             return 409, {"error": "Claude is working in this session; archive it once it's done.", "code": "busy"}
-        chat.stop_runner(d)
+        open_in = session_watch.holders(session)
+        rc_has_it = remote_control_holds(name, path, session, held, open_in)
+        if rc_has_it and not stop_rc:
+            return 409, RC_ARCHIVE
+        if session in held:
+            chat.stop_runner(held[session][0])
+        if rc_has_it:
+            rc("stop", str(path))
+            chat.forget_rc_resume(path, session)  # a restart must not continue (and unarchive) it
+            out["stoppedRemoteControl"] = True
+        elif "terminal" in open_in:
+            out["openInTerminal"] = True
     chat.set_archived(session, on)
-    return 200, {"ok": True, "archived": on}
+    return 200, out
 
 
 def chat_post(path, req):
