@@ -92,6 +92,15 @@ VOICE_LINE = ("[Voice mode: the user is driving and hears your reply through tex
               "(no flattery, no filler): no code, lists, file paths, URLs or markdown inside it. Put any details after </spoken>; they are shown on screen later, not read out. "
               "Ask before anything long or risky.]")
 TYPED_LINE = "[Typed mode: the user is reading on a phone screen. Answer normally; don't use <spoken> tags.]"
+# Helpers given a worktree outside the repository (a short path in the home folder, /tmp) lose the project's
+# .claude settings, skills and plugins, and tools that look for files next to the checkout (graphify-out) find nothing.
+WORKTREE_RULE = ("Git worktrees: create them only inside the repository you were started in, at "
+                 "<repo>/.claude/worktrees/<short-name>, never anywhere else (not the home folder, not /tmp), even when "
+                 "a tool complains that a path is too long: then tell the user instead of moving out. Keep "
+                 ".claude/worktrees/ out of git status (add it to .git/info/exclude if git shows it). Give every helper "
+                 "you start its worktree path and tell it to work only there. After creating a worktree, if the "
+                 "repository has a graphify-out folder and the worktree doesn't, link it in: "
+                 "ln -s <repo>/graphify-out <worktree>/graphify-out.")
 SYSTEM_PROMPT = ("You are being used from the Benchyard phone app. When you create or change a file the user "
                  "should open on the phone (a report, image, log, archive), call the share_file tool with its path. "
                  "Each user message starts with a [Voice mode …] or [Typed mode …] line: follow the latest one. "
@@ -109,7 +118,7 @@ SYSTEM_PROMPT = ("You are being used from the Benchyard phone app. When you crea
                  "the user's answer to the quoted message of yours: 👍 means yes / go ahead with what that message "
                  "asked or proposed, 👎 means no. It approves only that quoted message's question, nothing else and "
                  "nothing later. A [Reactions since your last turn: …] line lists other reactions as context; they "
-                 "approve nothing.")
+                 "approve nothing. " + WORKTREE_RULE)
 
 # Emoji reactions on Claude's messages (POST chat/react). 👍/👎 on Claude's latest message while it's idle answer it
 # (a turn); every other reaction waits silently and is prepended to the user's next message as context.
