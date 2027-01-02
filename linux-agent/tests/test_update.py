@@ -64,6 +64,13 @@ class NewestReleaseTest(unittest.TestCase):
         self.assertIsNone(au.newest_release([release("build-150")]))
         self.assertIsNone(au.newest_release({"message": "rate limited"}))
 
+    def test_date_versions_are_newer_than_the_1_x_releases_before_them(self):
+        rels = [release("linux-agent-v1.6.23"), release("linux-agent-v2027.01.9"), release("linux-agent-v2027.01.10")]
+        rel = au.newest_release(rels)
+        self.assertEqual("linux-agent-v2027.01.10", rel["tag"])
+        self.assertGreater(au.parse_version("2027.01.1"), au.parse_version("1.6.23"))
+        self.assertGreater(au.parse_version("2027.02.1"), au.parse_version("2027.01.10"))
+
     def test_never_asks_for_releases_latest(self):
         self.assertNotIn("/latest", au.RELEASES_URL)
         self.assertIn("ServerTooling/DellServerTools/releases", au.RELEASES_URL)

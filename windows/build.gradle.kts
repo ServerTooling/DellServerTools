@@ -8,12 +8,15 @@ plugins {
 }
 
 // CI sets APP_VERSION_NAME for published builds (.github/workflows/windows-release.yml); local builds show VERSION.
-// jpackage wants MAJOR.MINOR.PATCH with MAJOR >= 1 for MSI/EXE, hence the floor below.
+// jpackage wants MAJOR.MINOR.PATCH with MAJOR >= 1 for MSI/EXE, hence the floor below. An MSI's ProductVersion allows
+// at most 255.255.65535, so a date version YYYY.MM.N goes into the package as YY.M.N (2027.01.5 -> 27.1.5): still
+// higher than the 1.0.x MSIs before it, so Windows upgrades over them. The app and release show the full version.
 val appVersion: String = System.getenv("APP_VERSION_NAME")?.takeIf { it.isNotBlank() }
     ?: file("VERSION").readText().trim()
 val packageVersion: String = appVersion.split('.').let { parts ->
     val nums = parts.map { it.toIntOrNull() ?: 0 }
-    listOf(maxOf(nums.getOrElse(0) { 1 }, 1), nums.getOrElse(1) { 0 }, nums.getOrElse(2) { 0 }).joinToString(".")
+    val major = nums.getOrElse(0) { 1 }.let { if (it >= 2000) it - 2000 else it }
+    listOf(maxOf(major, 1), nums.getOrElse(1) { 0 }, nums.getOrElse(2) { 0 }).joinToString(".")
 }
 
 kotlin {

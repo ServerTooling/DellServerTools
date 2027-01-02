@@ -1,8 +1,7 @@
 name: Release
 
-# Every merge to main that touches the app is published as a release v<x.y.z>, numbered
-# automatically: one patch above the newest v* release, or android/VERSION when that is higher
-# (raise it in a PR to bump the minor or major version; see .github/scripts/next-version.sh).
+# Every merge to main that touches the app is published as a release v<YYYY.MM.N>, numbered
+# automatically: the year and month, and N counting this month's v* releases (see .github/scripts/next-version.sh).
 # The app finds the release through GitHub's "latest release" and offers to update itself, so this
 # workflow must be the only one that makes a release "latest" (other components publish with
 # --latest=false, under their own tag prefixes: linux-agent-v*, pve-runners-*). Publishing needs
@@ -65,7 +64,7 @@ jobs:
         working-directory: .
         env:
           GH_TOKEN: ${{ github.token }}
-        run: echo "APP_VERSION_NAME=$(.github/scripts/next-version.sh android/VERSION v)" >> "$GITHUB_ENV"
+        run: echo "APP_VERSION_NAME=$(.github/scripts/next-version.sh v)" >> "$GITHUB_ENV"
 
       - uses: actions/setup-java@v4
         if: steps.key.outputs.present == 'true'
