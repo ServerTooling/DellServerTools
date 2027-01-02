@@ -88,6 +88,8 @@ internal class NowActions(
     val retry: () -> Unit,
     val dismissFinished: () -> Unit,
     val unpin: (String) -> Unit,
+    /** Answers Claude's trust question for a folder, then runs the callback; null when the agent can't (no `trust`). */
+    val trust: ((folder: String, then: () -> Unit) -> Unit)? = null,
 )
 
 internal class FoldersActions(
@@ -298,7 +300,8 @@ private fun RunningRow(r: RunningItem, actions: NowActions) {
 @Composable
 private fun FavouriteRow(r: FolderRow, chats: List<ClaudeChatInfo>, actions: NowActions) {
     val f = r.folder
-    val tap = rememberChatTap(f, chats, actions.openChat) { actions.openSessions(f.name) }
+    val trust = actions.trust?.let { t -> { then: () -> Unit -> t(f.name, then) } }
+    val tap = rememberChatTap(f, chats, actions.openChat, { actions.openSessions(f.name) }, trust)
     Panel(Modifier.testTag("fav-${f.name}")) {
         Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(start = 16.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -306,8 +309,8 @@ private fun FavouriteRow(r: FolderRow, chats: List<ClaudeChatInfo>, actions: Now
                 Text(f.name, fontSize = 16.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(r.state.label, color = stateColor(r.state), fontSize = Body)
             }
-            OutlinedButton(onClick = { SpeakNext.on = false; tap() }, enabled = f.trusted, modifier = Modifier.heightIn(min = 48.dp).testTag("fav-chat-${f.name}")) { Text("Chat") }
-            OutlinedButton(onClick = { SpeakNext.on = true; tap() }, enabled = f.trusted, modifier = Modifier.heightIn(min = 48.dp).testTag("fav-speak-${f.name}")) { Text("Speak") }
+            OutlinedButton(onClick = { SpeakNext.on = false; tap() }, enabled = f.trusted || trust != null, modifier = Modifier.heightIn(min = 48.dp).testTag("fav-chat-${f.name}")) { Text("Chat") }
+            OutlinedButton(onClick = { SpeakNext.on = true; tap() }, enabled = f.trusted || trust != null, modifier = Modifier.heightIn(min = 48.dp).testTag("fav-speak-${f.name}")) { Text("Speak") }
             TextButton(onClick = { actions.unpin(f.name) }, modifier = Modifier.heightIn(min = 48.dp).testTag("fav-unpin-${f.name}")) { Text("Unpin") }
         }
     }
@@ -340,8 +343,17 @@ internal fun HomeCard(hasQuick: Boolean, onChat: (folder: String, target: ChatTa
  * Remote Control running here). Returns the click handler; the question dialog is drawn from here.
  */
 @Composable
-internal fun rememberChatTap(f: ClaudeFolder, chats: List<ClaudeChatInfo>, onChat: (String, ChatTarget) -> Unit, onSessions: () -> Unit): () -> Unit {
+internal fun rememberChatTap(
+    f: ClaudeFolder, chats: List<ClaudeChatInfo>, onChat: (String, ChatTarget) -> Unit, onSessions: () -> Unit,
+    trust: ((then: () -> Unit) -> Unit)? = null,
+): () -> Unit {
     var asking by remember(f.name) { mutableStateOf(false) }
+    var trusting by remember(f.name) { mutableStateOf(false) }
+    if (trusting) {
+        // A folder Claude has never worked in has no session to choose from: trusting it starts a new one at once.
+        TrustFolderDialog(f.name, f.path, onTrust = { trusting = false; trust?.invoke { onChat(f.name, ChatTarget.New) } },
+            onDismiss = { trusting = false; SpeakNext.on = false })
+    }
     val rcRunning = f.mode != ClaudeMode.IN_APP && f.health != ClaudeHealth.OFFLINE
     if (asking) {
         StartChatDialog(f.name, hasInApp = chats.isNotEmpty(), rcRunning = rcRunning,
@@ -351,7 +363,13 @@ internal fun rememberChatTap(f: ClaudeFolder, chats: List<ClaudeChatInfo>, onCha
             onLast = { asking = false; onChat(f.name, ChatTarget.Last) },
             onDismiss = { asking = false; SpeakNext.on = false })
     }
-    return { if (rcRunning || chats.isEmpty()) asking = true else onChat(f.name, ChatTarget.Last) }
+    return {
+        when {
+            !f.trusted && trust != null -> trusting = true
+            rcRunning || chats.isEmpty() -> asking = true
+            else -> onChat(f.name, ChatTarget.Last)
+        }
+    }
 }
 
 // ------------------------------------------------------------------------------------------------------------ Folders
@@ -526,9 +544,12 @@ internal fun FolderPage(
     var feedOpen by remember(f.name) { mutableStateOf(false) }
     var diskOpen by remember(f.name) { mutableStateOf(false) }
     val showFeed = feedOpen || f.health == ClaudeHealth.INPUT_REQUIRED
-    val tap = rememberChatTap(f, chats, onChat) { controller.sessions.show(f.name) }
+    // The trust question is asked on the click (sessions agents only: the older in-app mode switch checks trust itself).
+    val canTrust = state.info?.hasTrust == true && hasSessions
+    val tap = rememberChatTap(f, chats, onChat, { controller.sessions.show(f.name) },
+        if (canTrust) ({ then -> controller.trust(f.name, then) }) else null)
     val chatClick: () -> Unit = if (legacy) ({ onChat(f.name, ChatTarget.Last) }) else tap
-    val canChat = (hasSessions || legacyInApp) && !busy && f.trusted
+    val canChat = (hasSessions || legacyInApp) && !busy && (f.trusted || canTrust)
     val waiting = live.needsYou.filter { it.folder == f.name && it.run == null }
     LazyColumn(
         contentPadding = PaddingValues(start = 16.dp, top = 8.dp, end = 16.dp, bottom = 16.dp),
@@ -549,7 +570,8 @@ internal fun FolderPage(
         if (hasSessions || legacyInApp) {
             item(key = "chat") {
                 if (!f.trusted) {
-                    Text("To chat here, open Claude in this folder once on the PC and accept its trust question.", color = dim(), fontSize = Body,
+                    Text(if (canTrust) "Claude hasn't worked in this folder yet: Chat or Speak asks whether you trust it first."
+                        else "To chat here, open Claude in this folder once on the PC and accept its trust question.", color = dim(), fontSize = Body,
                         modifier = Modifier.padding(bottom = 8.dp).testTag("inapp-untrusted-${f.name}"))
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

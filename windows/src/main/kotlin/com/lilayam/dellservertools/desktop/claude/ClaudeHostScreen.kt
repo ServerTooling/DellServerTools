@@ -196,6 +196,7 @@ internal fun ClaudeHostContent(
                             openFolder = nav::openFolder, openRun = { onBuilds(it) }, openChat = onChat,
                             openSessions = controller.sessions::show, retry = controller::reload,
                             dismissFinished = controller.live::dismissFinished, unpin = controller.prefs::unpin,
+                            trust = if (state.info?.hasTrust == true) controller::trust else null,
                         ),
                         onSeen, profile.id,
                     )

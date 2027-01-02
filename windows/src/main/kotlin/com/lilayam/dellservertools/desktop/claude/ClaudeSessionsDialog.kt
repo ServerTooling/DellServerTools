@@ -221,3 +221,27 @@ fun StartChatDialog(folder: String, hasInApp: Boolean, rcRunning: Boolean = true
         },
     )
 }
+
+/**
+ * Claude's one-time folder trust question, asked here before the first session in a folder Claude hasn't been opened
+ * in (before, only starting Remote Control or Claude in a terminal could answer it). Only a click on Trust answers it.
+ */
+@Composable
+fun TrustFolderDialog(folder: String, path: String, onTrust: () -> Unit, onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        modifier = Modifier.testTag("trust-folder-dialog"),
+        title = { Text("Trust $folder?") },
+        text = {
+            Text("Claude hasn't worked in ${path.replace(Regex("^/home/[^/]+"), "~")} yet. Trusting it lets Claude read, " +
+                "change and run files there, including the folder's own hooks, settings and MCP servers. " +
+                "Only trust folders whose files you know. This is the same question Claude asks on the PC, asked once.")
+        },
+        confirmButton = {
+            Column(horizontalAlignment = Alignment.End) {
+                TextButton(onClick = onTrust, modifier = Modifier.testTag("trust-folder-yes")) { Text("Trust and start") }
+                TextButton(onClick = onDismiss, modifier = Modifier.testTag("trust-folder-no")) { Text("Cancel") }
+            }
+        },
+    )
+}

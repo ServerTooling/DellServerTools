@@ -102,7 +102,8 @@ fun ClaudeHostScreen(profile: ServerProfile, vms: AppViewModels) {
     BackHandler(enabled = inFolder) { vm.nav.closeFolder() }
     val open = vm.nav::openFolder
     val folderData = opened?.let { r -> folderData(r, state, live, prefs != null) }
-    val folderActions = opened?.let { r -> folderActions(r.name, vm, openChat, { remembering = true }, vm.nav::closeFolder) }
+    val folderActions = opened?.let { r -> folderActions(r.name, vm, openChat, { remembering = true }, vm.nav::closeFolder,
+        canTrust = state.info?.hasTrust == true) }
 
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize()) {
@@ -153,6 +154,7 @@ fun ClaudeHostScreen(profile: ServerProfile, vms: AppViewModels) {
                             openRun = { vms.servers.navigate(Screen.Builds(profile.id, it)) },
                             openChat = openChat, openSessions = vm.sessions::show,
                             retry = vm::reload, dismissFinished = vm.live::dismissFinished, unpin = vm.prefs::unpin,
+                            trust = if (state.info?.hasTrust == true) vm::trust else null,
                         ),
                     )
                     inFolder && folderData != null && folderActions != null -> FolderPage(folderData, folderActions, nowSeconds)
@@ -236,13 +238,14 @@ private fun folderData(
 
 private fun folderActions(
     name: String, vm: ClaudeHostViewModel,
-    openChat: (String, Boolean, ChatTarget) -> Unit, remember: () -> Unit, back: () -> Unit,
+    openChat: (String, Boolean, ChatTarget) -> Unit, remember: () -> Unit, back: () -> Unit, canTrust: Boolean,
 ) = FolderActions(
     start = { vm.start(name) }, stop = { vm.stop(name) }, restart = { vm.restart(name) }, log = { vm.log(name) },
     sendKey = { vm.sendKey(name, it) }, setAutostart = { vm.setAutostart(name, it) }, openChat = openChat,
     openSessions = { vm.sessions.show(name) }, remember = remember,
     pin = { vm.prefs.pin(name) }, unpin = { vm.prefs.unpin(name) }, hide = { vm.prefs.hide(name); back() },
     setMode = { mode, then -> vm.setMode(name, mode, then) },
+    trust = if (canTrust) ({ then -> vm.trust(name, then) }) else null,
 )
 
 /** The bottom bar: Now, Folders, System. */

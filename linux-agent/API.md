@@ -131,7 +131,8 @@ A linked worktree marked to start at boot is still listed, so the app can see an
   `down`, `link` `null`). A missing `mode` means `rc`. With feature `sessions` (1.4.0+) in-app chats run next to
   Remote Control whatever `mode` says, and starting Remote Control clears `app`.
 - `trusted` (1.2.0+): the user accepted Claude's folder trust question here (`hasTrustDialogAccepted` in
-  `~/.claude.json`, for the folder or a parent). In-app chats need it.
+  `~/.claude.json`, for the folder or a parent). In-app chats need it; with feature `trust` the app asks the question
+  itself (`POST /api/v1/trust`).
 
 - `lastUsed` (additive): epoch seconds of the newest write to one of the folder's Claude conversations, `null` when
   there is none. Clients use it for "recently used" and "last used". Missing from older agents.
@@ -265,12 +266,34 @@ An older agent answers 404, so a client should hide the gauges then.
 Response **200**: `{"code": <exit code of the agent command>, "output": "<its output>", "status": <folder status>}`.
 `code` 2 from `start` means it's waiting for an answer; that is not an error.
 
+`key` (additive) answers only once the answer has shown its effect, up to about 12 seconds: the next question is on
+the screen, or Remote Control runs. In a new folder Claude asks two one-time questions (the folder trust menu, then
+"Enable Remote Control? (y/n)"), and a yes (`y`, `1` or `enter`) to one of them can end that Claude process; the
+agent then starts Remote Control again itself, so `status` already shows the next question (`code` 2) or Remote
+Control running. After a `n` or `2` it doesn't.
+
 | Status | `code` | When |
 | --- | --- | --- |
 | 400 | `bad_request` | not a JSON object, or `on` isn't a boolean |
 | 400 | `unknown_folder` | `folder` isn't one of the listed names |
 | 400 | `unknown_action` | `action` not in the table |
 | 400 | `key_not_allowed` | `key` not in the list |
+
+### `POST /api/v1/trust` (additive; feature `trust`)
+
+```json
+{"folder": "myproject"}
+```
+
+The user's yes to Claude's folder trust question, asked in the app ("Claude will be able to read, change and run
+files here, including the folder's hooks, settings and MCP servers"), so that an in-app chat can start in a folder
+where Claude has never been opened. The agent records it where Claude keeps its own answer
+(`projects["<folder path>"].hasTrustDialogAccepted` in `~/.claude.json`), so Remote Control doesn't ask it again
+either. Only ever sent after the user tapped to trust that folder; never on their behalf.
+
+Response **200** `{"status": <folder status>}` with `trusted: true` (also when it already was). **400**
+`unknown_folder` (listed folders only; the reserved ones need no trust), **500** `trust_failed` when the file can't be
+written.
 
 ### `POST /api/v1/create`
 

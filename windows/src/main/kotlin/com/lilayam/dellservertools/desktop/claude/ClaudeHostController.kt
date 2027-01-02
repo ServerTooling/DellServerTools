@@ -189,6 +189,9 @@ class ClaudeHostController(
 
     fun sendKey(folder: String, key: ClaudeKey) = act(folder) { it.sendKey(folder, key) }
 
+    /** Records the user's yes to Claude's trust question for [folder]; [then] runs once the PC has it (opens the chat). */
+    fun trust(folder: String, then: () -> Unit) = act(folder, then) { it.trust(folder) }
+
     fun setAutostart(folder: String, on: Boolean) {
         // Shown at once; a failure puts the folder back as the agent reports it.
         _state.update { s -> s.copy(folders = s.folders.map { if (it.name == folder) it.copy(autostart = on) else it }) }
@@ -234,7 +237,7 @@ class ClaudeHostController(
             if (c !== client) return@launch
             result.onSuccess { r ->
                 _state.update { s ->
-                    s.copy(creating = false, createOutput = r.output + "\nOpen it from Folders and press Start to begin a Remote Control session.",
+                    s.copy(creating = false, createOutput = r.output + "\nOpen it from Folders: Chat starts a session in the app, Start starts Remote Control.",
                         folders = s.folders.withStatus(r.status).sortedBy { it.name })
                 }
                 // The PC starts a folder made here shown; read that back.

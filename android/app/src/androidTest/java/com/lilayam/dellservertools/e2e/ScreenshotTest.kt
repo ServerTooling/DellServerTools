@@ -398,6 +398,42 @@ class ScreenshotTest : ProxmoxE2ETestBase() {
         }
     }
 
+    /** A new folder: the page says Chat asks first, the trust question in the app, then the chat it starts. */
+    @Test
+    fun newFolderTrustScreens() {
+        agent.hasChat = true
+        agent.hasSessions = true
+        agent.hasTrust = true
+        agent.untrust("myproject")
+        ClaudeChatViewModel.startService = false
+        try {
+            launch()
+            waitForText("Linux PC (Claude)")
+            tap("add-linux-claude")
+            waitForText("Pairing code")
+            type("field-name", "mypc")
+            type("field-host", "127.0.0.1")
+            type("field-port", agent.port.toString(), replace = true)
+            type("field-pair-code", "123456")
+            tap("save")
+            waitForText("Linux · Claude · 127.0.0.1:${agent.port}")
+            waitUntil(15_000) { compose.onAllNodesWithText("Paired with", substring = true).fetchSemanticsNodes().isEmpty() }
+            compose.onAllNodesWithText("mypc").onLast().performClick()
+            openDeckFolder("myproject")
+            waitForText("Chat or Speak asks whether you trust it first", substring = true)
+            shot("40-new-folder-page")
+            deckTap("chat-myproject")
+            waitForTag("trust-folder-dialog")
+            shot("41-trust-folder-dialog")
+            compose.onNodeWithTag("trust-folder-yes").performClick()
+            waitForTag("chat-input")
+            hideKeyboard()
+            shot("42-new-folder-chat")
+        } finally {
+            ClaudeChatViewModel.startService = true
+        }
+    }
+
     /** The Control Deck's pages with a fuller PC: needs you, favourites, many folders, hidden ones, a folder, System. */
     @Test
     fun folderTrustQuestion() {

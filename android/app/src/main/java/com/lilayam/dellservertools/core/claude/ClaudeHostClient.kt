@@ -124,6 +124,9 @@ data class ClaudeHostInfo(
 
     /** The agent can send its own log to Grafana Loki (`GET`/`POST /api/v1/logs`). */
     val hasLogs: Boolean get() = "logs" in features
+
+    /** The app can answer Claude's folder trust question itself (`POST /api/v1/trust`), so a chat can start in a new folder. */
+    val hasTrust: Boolean get() = "trust" in features
 }
 
 data class ClaudeFolders(val folders: List<ClaudeFolder>, val defaults: ClaudeDefaults, val user: String?)
@@ -294,6 +297,10 @@ class ClaudeHostClient(
     // ------------------------------------------------------------------ in-app chats (API.md, agent 1.2.0+)
 
     /** Switches a folder between Remote Control and in-app chats (never both). */
+    /** The user's yes to Claude's folder trust question for [folder], asked in the app. Only after their tap. */
+    fun trust(folder: String): ClaudeActionResult =
+        ClaudeHostJson.trusted(JSONObject(request("POST", "/api/v1/trust", JSONObject().put("folder", folder))))
+
     fun setMode(folder: String, mode: ClaudeMode): ClaudeActionResult =
         ClaudeHostJson.action(JSONObject(request("POST", "/api/v1/mode",
             JSONObject().put("folder", folder).put("mode", mode.wire))))
@@ -583,6 +590,8 @@ object ClaudeHostJson {
     }
 
     fun action(o: JSONObject) = ClaudeActionResult(o.optInt("code"), o.optString("output"), folder(o.getJSONObject("status")))
+
+    fun trusted(o: JSONObject) = ClaudeActionResult(0, "", folder(o.getJSONObject("status")))
 
     fun create(o: JSONObject) = ClaudeCreateResult(o.optString("output"), folder(o.getJSONObject("status")))
 

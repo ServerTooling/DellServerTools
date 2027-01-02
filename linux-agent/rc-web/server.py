@@ -63,6 +63,11 @@ for k in list(ENV):  # don't leak a parent Claude session's settings into child 
         ENV.pop(k)
 
 KEYS = {"y": "y\r", "n": "n\r", "enter": "\r", "1": "1\r", "2": "2\r"}
+# Answers that say yes to a one-time question (the folder trust menu's first choice, "Enable Remote Control?").
+YES_KEYS = ("y", "1", "enter")
+# How long an answer may take to show its effect (the next question, or Remote Control connecting).
+ANSWER_SETTLE_S = float(os.environ.get("RC_WEB_ANSWER_SETTLE", "12"))
+ANSWER_POLL_S = 1.0
 ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 LINK = re.compile(r"https://claude\.ai/code[^\s\"'<>\x00-\x1f\x7f]*")
 LOG_TAIL = 256 * 1024
@@ -235,7 +240,7 @@ def agent_info(user=None):
             "hostname": socket.gethostname(), "defaults": claude_defaults(), "user": user,
             "features": ["chat", "permission_mode", "sessions", "move_to_remote_control", "rename_session",
                          "reactions", "auto_compact", "memory", "session_state", "assistant", "quick_question", "runs",
-                         "search", "folder_prefs", "logs"],
+                         "search", "folder_prefs", "logs", "trust"],
             "capabilities": chat_runner.capabilities(),
             # An API key in the agent's environment: Claude children never see it (claude_env.py), but the app warns.
             "apiKeyPresent": claude_env.api_key_present()}
@@ -291,12 +296,58 @@ def run_action(req):
         key = KEYS.get(req.get("key")) if isinstance(req.get("key"), str) else None
         if not key:
             return 400, {"error": "key not allowed", "code": "key_not_allowed"}
-        r = subprocess.run(["screen", "-S", session_name(path), "-X", "stuff", key],
-                           capture_output=True, text=True, env=ENV)
-        code, out = r.returncode, (r.stdout + r.stderr).strip() or f"sent {req.get('key')}"
+        code, out = answer(path, req["key"], key)
     else:
         return 400, {"error": "unknown action", "code": "unknown_action"}
     return 200, {"code": code, "output": out, "status": status(name, path)}
+
+
+def _health_word(path):
+    """claude-rc's own health word (ok, waiting, disconnected, stopped, down, foreign-ok, foreign-bad)."""
+    _, out = rc("check", str(path), timeout=30)
+    words = out.split()
+    return words[0] if words else "down"
+
+
+def answer(path, name, key):
+    """Types an answer into the folder's terminal and waits until it has shown its effect, so the app's next look at
+    the folder is the real one. Claude in a new folder asks two one-time questions before Remote Control runs (the
+    folder trust menu, then "Enable Remote Control?"), and a yes to the first can end that Claude process (Remote
+    Control then "did not start"). Starting it again was left to the user, who then had to find the second question
+    with another Start: a yes that leaves nothing running now starts Remote Control again at once."""
+    before = screen_text(path)
+    r = subprocess.run(["screen", "-S", session_name(path), "-X", "stuff", key],
+                       capture_output=True, text=True, env=ENV)
+    code, out = r.returncode, (r.stdout + r.stderr).strip() or f"sent {name}"
+    if code != 0:
+        return code, out
+    deadline = time.monotonic() + ANSWER_SETTLE_S
+    while time.monotonic() < deadline:
+        time.sleep(ANSWER_POLL_S)
+        word = _health_word(path)
+        if word in ("ok", "foreign-ok", "foreign-bad", "stopped"):
+            break
+        if word == "waiting" and screen_text(path) != before:
+            break  # the next question is up
+        if word == "down":
+            if name in YES_KEYS and not chat.in_app(path):
+                code, started = rc("start", str(path))
+                return code, f"{out}\nClaude stopped after that answer; starting Remote Control again.\n{started}"
+            break  # a no: Claude stopped as asked
+    return 0, out
+
+
+def trust_folder(req):
+    """POST trust: the user's yes to Claude's folder trust question, asked in the app (API.md)."""
+    fs = folders()
+    name = req.get("folder")
+    if not isinstance(name, str) or name not in fs:
+        return 400, {"error": "unknown folder", "code": "unknown_folder"}
+    path = fs[name]
+    if not chat.trusted(path) and not chat.trust(path):
+        return 500, {"error": "Couldn't save the answer in ~/.claude.json on the PC. Try again, or open Claude in "
+                              "this folder on the PC once and accept its trust question.", "code": "trust_failed"}
+    return 200, {"status": status(name, path)}
 
 
 def create_folder(req):
@@ -446,8 +497,8 @@ def chat_start(req):
             return 429, {"error": "Claude is still answering your last quick questions; try again in a moment.",
                          "code": "too_many_chats"}
     elif not chat.trusted(path):
-        return 409, {"error": "Claude hasn't been trusted in this folder yet. Open Claude there once on the PC "
-                              "(or start Remote Control and accept the trust question).", "code": "not_trusted"}
+        return 409, {"error": "Claude hasn't been trusted in this folder yet. Trust it from the app, or open "
+                              "Claude there once on the PC and accept its trust question.", "code": "not_trusted"}
     if take:
         rc("stop", str(path))
         session = session or chat.latest_conversation(path)
@@ -920,6 +971,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(*run_action(req))
         if self.path == "/api/v1/create":
             return self._json(*create_folder(req))
+        if self.path == "/api/v1/trust":
+            return self._json(*trust_folder(req))
         if self.path == "/api/v1/update":
             return self._json(*run_update())
         if self.path == "/api/v1/folder_prefs":
