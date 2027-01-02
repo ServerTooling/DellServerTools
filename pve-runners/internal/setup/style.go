@@ -3,7 +3,7 @@ package setup
 // head is the start of every page: one inline stylesheet, since the host may have no internet and
 // the binary serves everything itself. Light and dark follow the browser.
 const head = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="color-scheme" content="light dark"><title>pve-runners</title><style>
+<meta name="color-scheme" content="light dark"><title>pve-runners</title><link rel="icon" href="` + favicon + `"><style>
 :root{--bg:#f4f5f7;--card:#fff;--fg:#1c2330;--muted:#5d6878;--line:#e2e5ea;--soft:#f0f2f5;--accent:#2f6fe4;--accent-fg:#fff;
 --ok:#16803c;--ok-bg:#e6f4ea;--warn:#a15c07;--warn-bg:#fdf3e1;--bad:#c0262d;--bad-bg:#fdeaea;--hdr:#18202c;--hdr-fg:#f3f5f8;
 --shadow:0 1px 2px rgba(16,24,40,.05),0 1px 3px rgba(16,24,40,.06)}

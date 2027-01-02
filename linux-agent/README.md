@@ -1,5 +1,7 @@
 # linux-agent (Benchyard Agent)
 
+<img src="../design/icons/png/benchyard-agent.png" alt="Benchyard Agent icon" width="96" align="right">
+
 Runs [Claude Code Remote Control](https://claude.ai/code) for each project folder on a Linux PC and lets the
 Benchyard app manage it from your phone: see each folder's status (Online / Input req / Offline), start,
 restart and stop sessions, see host health (CPU, RAM, disk, uptime), what each session uses and each folder's size
