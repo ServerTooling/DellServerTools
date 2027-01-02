@@ -222,6 +222,78 @@ class ChatTest(unittest.TestCase):
         evs = self.events_until(cid, self.ended(), after=evs[-1]["seq"])
         self.assertIn("You said: still there?", [e.get("text") for e in evs])
 
+    def test_a_helper_is_followed_from_start_to_end_and_its_log_kept_out_of_the_chat(self):
+        cid = self.start()
+        self.send(cid, "background: run the tests")
+        woke = lambda evs: any(e["type"] == "turn_end" and e.get("woke") for e in evs)
+        evs = self.events_until(cid, woke)
+        helpers = [e for e in evs if e["type"] == "helper"]
+        self.assertEqual("running", helpers[0]["state"])
+        self.assertEqual("completed", helpers[-1]["state"])
+        h = helpers[-1]
+        self.assertEqual(("agent", "Run the tests", "All tests pass."), (h["kind"], h["description"], h["summary"]))
+        self.assertTrue(h["tool"].startswith("toolu_"))
+        self.assertIsNotNone(h["ended"])
+        self.assertGreaterEqual(h["tools"], 1)
+        # The Agent call shows in the chat as a tool; the helper's own Bash call and words only in its log.
+        self.assertIn(h["tool"], [e.get("id") for e in evs if e["type"] == "tool"])
+        self.assertNotIn("Bash: go test ./...", [e.get("summary") for e in evs if e["type"] == "tool"])
+        self.assertNotIn("All 42 tests pass.", [e.get("text") for e in evs])
+        code, body = self.get(f"/api/v1/chat/helper?chat={cid}&helper={h['id']}")
+        self.assertEqual(200, code, body)
+        self.assertEqual("completed", body["helper"]["state"])
+        self.assertEqual([("tool", "Bash: go test ./..."), ("text", "All 42 tests pass.")],
+                         [(x["kind"], x["text"]) for x in body["lines"]])
+        self.assertEqual([1, 2], [x["n"] for x in body["lines"]])
+        self.assertEqual((2, False), (body["last"], body["more"]))
+        code, body = self.get(f"/api/v1/chat/helper?chat={cid}&helper={h['id']}&after=2")
+        self.assertEqual(([], 2), (body["lines"], body["last"]))
+
+    def test_a_helper_log_prefers_claude_codes_own_transcript(self):
+        cid = self.start()
+        self.restart_runner(cid, FAKE_CLAUDE_SUBAGENT_TRANSCRIPT="1")
+        self.send(cid, "background: run the tests")
+        evs = self.events_until(cid, lambda evs: any(e["type"] == "helper" and e["state"] == "completed" for e in evs))
+        h = [e for e in evs if e["type"] == "helper"][-1]
+        code, body = self.get(f"/api/v1/chat/helper?chat={cid}&helper={h['id']}")
+        self.assertEqual(200, code, body)
+        self.assertIn("All 42 tests pass (transcript).", [x["text"] for x in body["lines"]])
+
+    def test_helper_requests_are_checked(self):
+        cid = self.start()
+        code, body = self.get(f"/api/v1/chat/helper?chat={cid}&helper=a0")
+        self.assertEqual((404, "unknown_helper"), (code, body["code"]))
+        code, body = self.get(f"/api/v1/chat/helper?chat={cid}&helper=../../etc")
+        self.assertEqual((400, "bad_request"), (code, body["code"]))
+        code, body = self.get(f"/api/v1/chat/helper?chat={cid}&helper=a0&after=x")
+        self.assertEqual(400, code)
+        code, body = self.get("/api/v1/info")
+        self.assertIn("helpers", body["features"])
+
+    def test_a_chat_says_how_many_helpers_are_running(self):
+        cid = self.start()
+        self.restart_runner(cid, FAKE_CLAUDE_BG_SECONDS="4")
+        self.send(cid, "background: run the tests")
+        self.events_until(cid, lambda evs: any(e["type"] == "helper" for e in evs))
+        code, body = self.get("/api/v1/chats?folder=myproject")
+        self.assertEqual(1, next(c for c in body["chats"] if c["id"] == cid)["helpers"])
+        self.events_until(cid, lambda evs: any(e["type"] == "helper" and e["state"] == "completed" for e in evs))
+        code, body = self.get("/api/v1/chats?folder=myproject")
+        self.assertEqual(0, next(c for c in body["chats"] if c["id"] == cid)["helpers"])
+
+    def test_helpers_still_running_when_claude_stops_are_marked_stopped(self):
+        cid = self.start()
+        self.restart_runner(cid, FAKE_CLAUDE_BG_SECONDS="30")
+        self.send(cid, "background: run the tests")
+        evs = self.events_until(cid, lambda evs: any(e["type"] == "helper" for e in evs))
+        code, _ = self.post("/api/v1/chat/stop", {"chat": cid})
+        self.assertEqual(200, code)
+        evs = self.events_until(cid, lambda evs: any(e["type"] == "helper" and e["state"] == "stopped" for e in evs),
+                                after=evs[-1]["seq"])
+        h = [e for e in evs if e["type"] == "helper"][-1]
+        code, body = self.get(f"/api/v1/chat/helper?chat={cid}&helper={h['id']}")
+        self.assertEqual("stopped", body["helper"]["state"])
+
     def test_a_message_sent_while_a_background_task_runs_is_answered_at_once(self):
         cid = self.start()
         self.send(cid, "background: run the tests")

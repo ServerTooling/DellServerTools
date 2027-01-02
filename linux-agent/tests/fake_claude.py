@@ -212,11 +212,54 @@ def compact(sid):
 
 
 def start_background(sid, voice, handback=False):
-    """Starts a background task inside the turn, as Claude does: it is running before the turn's result."""
-    task = {"task_id": "a" + uuid.uuid4().hex[:16], "task_type": "local_agent", "description": "Run the tests"}
+    """Starts a background helper agent inside the turn, as Claude Code does: the Agent tool call, task_started, the
+    task listed in background_tasks_changed and the tool's "launched" result, all before the turn's result."""
+    tool = "toolu_" + uuid.uuid4().hex[:12]
+    task = {"task_id": "a" + uuid.uuid4().hex[:16], "task_type": "local_agent", "description": "Run the tests",
+            "tool_use_id": tool}
+    emit({"type": "assistant", "session_id": sid, "parent_tool_use_id": None,
+          "message": {"id": "msg_" + tool, "role": "assistant", "usage": call_usage(),
+                      "content": [{"type": "tool_use", "id": tool, "name": "Agent",
+                                   "input": {"description": "Run the tests", "prompt": "Run go test ./...",
+                                             "run_in_background": True}}]}})
+    emit({"type": "system", "subtype": "task_started", "task_id": task["task_id"], "tool_use_id": tool,
+          "description": "Run the tests", "task_type": "local_agent", "session_id": sid})
     bg_tasks[task["task_id"]] = task
     emit({"type": "system", "subtype": "background_tasks_changed", "tasks": list(bg_tasks.values()), "session_id": sid})
+    emit({"type": "user", "session_id": sid, "parent_tool_use_id": None,
+          "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": tool,
+                                                    "content": "Async agent launched successfully."}]}})
     threading.Thread(target=background_job, args=(sid, voice, task, handback), daemon=True).start()
+
+
+def helper_work(sid, task):
+    """The helper's own messages (parent_tool_use_id: its Agent call) and a task_progress, as Claude Code streams
+    them; with FAKE_CLAUDE_SUBAGENT_TRANSCRIPT also Claude Code's transcript of the helper, worded a little
+    differently so a test can tell which the agent read."""
+    tool, bash = task["tool_use_id"], "toolu_" + uuid.uuid4().hex[:12]
+    msgs = [
+        {"type": "assistant", "message": {"role": "assistant", "content": [
+            {"type": "tool_use", "id": bash, "name": "Bash", "input": {"command": "go test ./..."}}]}},
+        {"type": "user", "message": {"role": "user", "content": [
+            {"type": "tool_result", "tool_use_id": bash, "content": "ok", "is_error": False}]}},
+        {"type": "assistant", "message": {"role": "assistant", "content": [
+            {"type": "text", "text": "All 42 tests pass."}]}},
+    ]
+    for m in msgs[:1]:
+        emit({**m, "session_id": sid, "parent_tool_use_id": tool})
+    emit({"type": "system", "subtype": "task_progress", "task_id": task["task_id"], "tool_use_id": tool,
+          "description": "Run the tests", "last_tool_name": "Bash",
+          "usage": {"total_tokens": 900, "tool_uses": 1, "duration_ms": 400}, "session_id": sid})
+    for m in msgs[1:]:
+        emit({**m, "session_id": sid, "parent_tool_use_id": tool})
+    if os.environ.get("FAKE_CLAUDE_SUBAGENT_TRANSCRIPT"):
+        d = os.path.join(os.path.expanduser("~"), ".claude", "projects", re.sub(r"[^A-Za-z0-9]", "-", os.getcwd()),
+                         sid, "subagents")
+        os.makedirs(d, exist_ok=True)
+        with open(os.path.join(d, f"agent-{task['task_id']}.jsonl"), "a") as f:
+            for m in msgs:
+                m = json.loads(json.dumps(m).replace("All 42 tests pass.", "All 42 tests pass (transcript)."))
+                f.write(json.dumps({**m, "timestamp": "2026-01-01T00:00:00Z", "isSidechain": True}) + "\n")
 
 
 def kill_background(sid):
@@ -231,12 +274,17 @@ def kill_background(sid):
 
 def background_job(sid, voice, task, handback):
     """A background task: done after a while, then the turn Claude starts by itself to give its result."""
-    time.sleep(float(os.environ.get("FAKE_CLAUDE_BG_SECONDS", "1")))
+    seconds = float(os.environ.get("FAKE_CLAUDE_BG_SECONDS", "1"))
+    time.sleep(seconds / 2)
+    if task["task_id"] not in bg_tasks:
+        return  # killed
+    helper_work(sid, task)
+    time.sleep(seconds / 2)
     with turn_lock:
         if bg_tasks.pop(task["task_id"], None) is None:
             return  # killed
         emit({"type": "system", "subtype": "task_notification", "task_id": task["task_id"], "status": "completed",
-              "summary": "All tests pass.", "session_id": sid})
+              "tool_use_id": task["tool_use_id"], "summary": "All tests pass.", "session_id": sid})
         emit({"type": "system", "subtype": "background_tasks_changed", "tasks": list(bg_tasks.values()),
               "session_id": sid})
         say_state("running", sid)

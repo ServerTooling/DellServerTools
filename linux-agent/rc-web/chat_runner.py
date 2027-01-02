@@ -46,6 +46,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import assistant  # noqa: E402  (next to this file; -I keeps the script dir off sys.path)
+import chat_helpers  # noqa: E402
 import claude_env  # noqa: E402
 import runs  # noqa: E402
 
@@ -376,6 +377,14 @@ class Runner:
         self.last_result = 0.0
         self.interrupted = False
         self.background = 0         # background agents/commands Claude has running; they wake it when they finish
+        # Helpers (chat_helpers.py): task id -> record, the Agent tool call each came from, a helper's messages that
+        # came before its task_started, and when each last logged a `helper` event.
+        self.helpers = self.load_helpers()
+        self.helper_tools = {h["tool"]: h["id"] for h in self.helpers.values() if h.get("tool")}
+        self.helper_early = {}
+        self.helper_logged = {}
+        for h in [h for h in self.helpers.values() if h["state"] == "running"]:
+            self.end_helper(h, "stopped", "")  # a new runner: the Claude they ran in is gone
         self.asks = {}
         self.last_activity = time.time()
         self.queue = []
@@ -509,12 +518,19 @@ class Runner:
         if t == "system" and msg.get("subtype") == "status" and msg.get("permissionMode"):
             self.apply_mode(msg["permissionMode"])  # changed by us, or by Claude (leaving plan mode)
             return
+        if t == "system" and msg.get("subtype") in ("task_started", "task_progress", "task_notification"):
+            self.on_helper(msg)
+            return
         if t == "system" and msg.get("subtype") == "background_tasks_changed":
             tasks = [x for x in msg.get("tasks") or [] if isinstance(x, dict)]
             with self.lock:
                 changed = len(tasks) != self.background
                 self.background = len(tasks)
                 self.last_activity = time.time()
+            for x in tasks:  # one whose task_started we missed (Claude Code older than task messages)
+                if isinstance(x.get("task_id"), str) and chat_helpers.HELPER_ID.fullmatch(x["task_id"]) \
+                        and x["task_id"] not in self.helpers:
+                    self.on_helper({"subtype": "task_started", **x})
             if changed:
                 self.log.append("background", count=len(tasks),
                                 tasks=[str(x.get("description") or "")[:120] for x in tasks if not x.get("parent_task_id")])
@@ -528,7 +544,8 @@ class Runner:
                     self.compacting["boundary"] = msg.get("compact_metadata") or {}
             return
         if msg.get("parent_tool_use_id"):
-            return  # a subagent's own messages: its Task tool line already shows it
+            self.on_helper_message(msg)  # a helper's own messages: its log, never the chat
+            return
         if t == "stream_event":
             ev = msg.get("event") or {}
             if ev.get("type") == "content_block_start" and (ev.get("content_block") or {}).get("type") == "text":
@@ -810,6 +827,9 @@ class Runner:
             compacting = self.compacting
             self.compaction_over()
             self.turn_context = 0
+            gone = [h for h in self.helpers.values() if h["state"] == "running"]
+        for h in gone:  # helpers run inside Claude's process: they ended with it
+            self.end_helper(h, "stopped", "")
         self.deny_all("Claude stopped.")
         if compacting is not None:
             self.compact_failed(compacting, "Claude stopped.")
@@ -825,6 +845,133 @@ class Runner:
                                error=f"Claude stopped unexpectedly (exit {proc.returncode}). {tail}".strip())
         if not self.stopping:
             self.log.append("status", state="idle")
+
+    # ------------------------------------------------------------------ helpers (chat_helpers.py)
+
+    def load_helpers(self):
+        try:
+            data = json.loads((self.dir / "helpers.json").read_text())
+        except (OSError, ValueError):
+            return {}
+        out = {}
+        for h in data.get("helpers") or [] if isinstance(data, dict) else []:
+            if isinstance(h, dict) and isinstance(h.get("id"), str) and chat_helpers.HELPER_ID.fullmatch(h["id"]) \
+                    and h.get("state") in chat_helpers.STATES:
+                out[h["id"]] = {**chat_helpers.new(h["id"], None, None, ""), **chat_helpers.public(h)}
+        return out
+
+    def save_helpers(self):
+        """helpers.json, which GET chat/helper reads: every running helper and the newest finished ones."""
+        with self.lock:
+            done = sorted((h for h in self.helpers.values() if h["state"] != "running"),
+                          key=lambda h: h.get("ended") or 0)
+            for h in done[:-chat_helpers.KEEP] if len(done) > chat_helpers.KEEP else []:
+                self.helpers.pop(h["id"], None)
+                self.helper_logged.pop(h["id"], None)
+            rows = [chat_helpers.public(h) for h in self.helpers.values()]
+            self.helper_tools = {h["tool"]: h["id"] for h in self.helpers.values() if h.get("tool")}
+            try:
+                write_atomic(self.dir / "helpers.json", json.dumps({"helpers": rows}))
+            except OSError:
+                pass
+
+    def log_helper(self, h, force=False):
+        now = time.time()
+        with self.lock:
+            if not force and now - self.helper_logged.get(h["id"], 0) < chat_helpers.STEP_EVERY:
+                h["unlogged"] = True
+                return
+            self.helper_logged[h["id"]] = now
+            h.pop("unlogged", None)
+            row = chat_helpers.public(h)
+        self.save_helpers()
+        self.log.append("helper", **row)
+
+    def on_helper(self, msg):
+        tid = msg.get("task_id")
+        if not (isinstance(tid, str) and chat_helpers.HELPER_ID.fullmatch(tid)):
+            return
+        sub = msg.get("subtype")
+        with self.lock:
+            h = self.helpers.get(tid)
+            if h is None:
+                h = chat_helpers.new(tid, msg.get("tool_use_id"), msg.get("task_type"), msg.get("description"))
+                self.helpers[tid] = h
+                started = True
+            else:
+                started = False
+                if not h.get("tool") and isinstance(msg.get("tool_use_id"), str):
+                    h["tool"] = msg["tool_use_id"]
+            if h.get("tool"):
+                self.helper_tools[h["tool"]] = tid
+            early = self.helper_early.pop(h.get("tool"), []) if h.get("tool") else []
+            self.last_activity = time.time()
+        for m in early:
+            self.write_helper_message(h, m)
+        if sub == "task_notification":
+            status = msg.get("status") if msg.get("status") in ("completed", "failed", "stopped") else "completed"
+            self.end_helper(h, status, msg.get("summary"))
+            return
+        if sub == "task_progress":
+            usage = msg.get("usage") if isinstance(msg.get("usage"), dict) else {}
+            with self.lock:
+                if isinstance(usage.get("tool_uses"), int):
+                    h["tools"] = max(h["tools"], usage["tool_uses"])
+                step = msg.get("summary") or msg.get("last_tool_name")
+                if step and not h.get("streamed"):  # a helper's own tool lines say more than a tool's name
+                    h["step"] = chat_helpers.clip(step, chat_helpers.STEP_CHARS)
+        self.log_helper(h, force=started)
+
+    def end_helper(self, h, state, summary):
+        with self.lock:
+            if h["state"] != "running":
+                return
+            h["state"], h["ended"] = state, round(time.time(), 3)
+            h["summary"] = chat_helpers.clip(summary, chat_helpers.SUMMARY_CHARS)
+        self.log_helper(h, force=True)
+
+    def on_helper_message(self, msg):
+        m = chat_helpers.slim(msg)
+        if m is None:
+            return
+        with self.lock:
+            tid = self.helper_tools.get(msg.get("parent_tool_use_id"))
+            h = self.helpers.get(tid) if tid else None
+            if h is None:  # before its task_started: kept until then (a few, in memory)
+                early = self.helper_early.setdefault(str(msg.get("parent_tool_use_id")), [])
+                if len(early) < 50 and len(self.helper_early) < 20:
+                    early.append(m)
+                return
+        self.write_helper_message(h, m)
+        steps = [b for b in m["message"]["content"] if b["type"] == "tool_use"]
+        if steps and h["state"] == "running":
+            with self.lock:
+                h["streamed"] = True
+                h["step"] = chat_helpers.clip(tool_summary(steps[-1]["name"], steps[-1]["input"]),
+                                              chat_helpers.STEP_CHARS)
+                h["tools"] += len(steps)
+            self.log_helper(h)
+
+    def write_helper_message(self, h, m):
+        d = self.dir / "helpers"
+        try:
+            d.mkdir(mode=0o700, exist_ok=True)
+            p = d / f"{h['id']}.jsonl"
+            if p.exists() and p.stat().st_size > chat_helpers.MAX_LOG_BYTES:
+                return
+            with open(p, "a", encoding="utf-8") as f:
+                f.write(json.dumps(m, ensure_ascii=False) + "\n")
+            os.chmod(p, 0o600)
+        except OSError:
+            pass
+
+    def flush_helper_steps(self):
+        """A step held back by STEP_EVERY is logged once the interval is over (from idle_watch)."""
+        with self.lock:
+            due = [h for h in self.helpers.values() if h.get("unlogged")
+                   and time.time() - self.helper_logged.get(h["id"], 0) >= chat_helpers.STEP_EVERY]
+        for h in due:
+            self.log_helper(h)
 
     # ------------------------------------------------------------------ partial reply
 
@@ -1083,6 +1230,8 @@ class Runner:
                 return {"ok": True, "busy": self.pending > 0 or self.compacting is not None,
                         "claude": bool(self.proc and self.proc.poll() is None),
                         "asks": len(self.asks), "pid": os.getpid(), "version": RUNNER_VERSION,
+                        "helpers": sum(1 for h in self.helpers.values()
+                                       if h["state"] == "running" and h["kind"] == "agent"),
                         "queued": len(self.queue), "background": self.background}
         if op == "send":
             return self.send(req)
@@ -1122,6 +1271,7 @@ class Runner:
     def idle_watch(self):
         while True:
             time.sleep(min(5, max(1, IDLE_SECONDS / 4)))
+            self.flush_helper_steps()
             with self.lock:
                 # Background work would die with Claude, and its result with it.
                 idle = (self.pending == 0 and not self.asks and not self.queue and not self.background

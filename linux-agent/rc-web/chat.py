@@ -354,7 +354,7 @@ def chat_title(d, meta):
 def chat_summary(d, meta, ping=True, hidden=None):
     hidden = archived_sessions() if hidden is None else hidden
     updated = _mtime(d / "events.jsonl", meta.get("created", 0))
-    st = runner_state(d) if ping else {"running": False, "busy": False}
+    st = runner_state(d) if ping else {"running": False, "busy": False, "helpers": 0}
     return {"id": meta["id"], "folder": meta["folder"], "session": meta.get("sessionId"), "title": chat_title(d, meta),
             "created": meta.get("created", 0), "updated": updated, "lastUsed": last_used(d) // 10**9,
             "continued": bool(meta.get("continued")),
@@ -565,7 +565,8 @@ def runner_info(d):
 
 def runner_state(d):
     r = runner_info(d)
-    return {"running": r is not None, "busy": bool(r and r.get("busy"))}
+    return {"running": r is not None, "busy": bool(r and r.get("busy")),
+            "helpers": int(r.get("helpers") or 0) if r else 0}
 
 
 def running_count():
@@ -1137,3 +1138,30 @@ def _wrong_offset(have):
     e = ChatError(409, "wrong_offset", f"expected offset {have}")
     e.received = have
     return e
+
+
+# ---------------------------------------------------------------------- helpers (chat_helpers.py)
+
+def helper_log(chat_id, helper, after=0):
+    """GET chat/helper: one helper's record and its log lines after `after`. The log is Claude Code's own transcript
+    of the helper when there is one, else what the runner kept of the helper's messages."""
+    import chat_helpers
+    from chat_runner import tool_summary
+    d = chat_dir(chat_id)
+    if not isinstance(helper, str) or not chat_helpers.HELPER_ID.fullmatch(helper):
+        raise ChatError(400, "bad_request", "helper is a task id")
+    try:
+        rows = json.loads((d / "helpers.json").read_text()).get("helpers") or []
+    except (OSError, ValueError, AttributeError):
+        rows = []
+    h = next((r for r in rows if isinstance(r, dict) and r.get("id") == helper), None)
+    if h is None:
+        raise ChatError(404, "unknown_helper", "unknown helper")
+    meta = read_meta(d)
+    path = chat_helpers.transcript(project_dir(meta["path"]), meta.get("sessionId"), helper) \
+        or d / "helpers" / f"{helper}.jsonl"
+    lines = chat_helpers.lines_of(chat_helpers.read_objects(path), tool_summary)
+    after = max(0, int(after or 0))
+    page = lines[after:after + chat_helpers.MAX_LINES]
+    return {"helper": chat_helpers.public(h), "lines": page, "last": page[-1]["n"] if page else after,
+            "more": after + len(page) < len(lines)}
