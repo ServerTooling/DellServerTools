@@ -41,8 +41,9 @@ tell the owner privately.
 
 The product is Benchyard (apps) and Benchyard Agent (`linux-agent/`), but identifiers that installed copies depend on
 keep their old names: the Android applicationId/package `com.lilayam.dellservertools` and Keystore alias, the Windows
-MSI `packageName`/`upgradeUuid` and `%APPDATA%\DellServerTools`, tag prefixes, the agent's units (`claude-rc-web`,
-`claude-rc-autostart`), data and config folders (`claude-control`, `claude-rc`), the `X-Requested-With: claude-rc-web`
+MSI `upgradeUuid` and `%APPDATA%\DellServerTools` (the MSI's `packageName`, which names its Start menu entry and
+`Benchyard.exe`, is Benchyard; the Linux build keeps `DellServerTools` for `bin/DellServerTools`), tag prefixes, the
+agent's units (`claude-rc-web`, `claude-rc-autostart`), data and config folders (`claude-control`, `claude-rc`), the `X-Requested-With: claude-rc-web`
 header, the Loki label `dellservertools-app` and the `dellservertools://` scheme. Release assets are published under
 both names (`Benchyard-*` and `DellServerTools-*`, `benchyard-agent-*` and `claude-control-*`) so that updaters of the
 earlier name keep working; the Ubuntu desktop build, never released before the rename, is `Benchyard` only.

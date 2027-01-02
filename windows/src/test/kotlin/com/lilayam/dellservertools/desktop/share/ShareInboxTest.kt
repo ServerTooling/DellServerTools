@@ -61,13 +61,35 @@ class ShareInboxTest {
         val sendTo = File(dir, "SendTo").apply { mkdirs() }
         val old = File(sendTo, SendToShortcut.LEGACY_NAME).apply { writeText("old") }
         val created = mutableListOf<File>()
-        SendToShortcut.ensure(sendTo, "C:\\Apps\\DellServerTools.exe") { created += it; it.writeText("new") }
+        val marker = File(dir, "data/${SendToShortcut.MARKER}")
+        SendToShortcut.ensure(sendTo, "C:\\Apps\\Benchyard\\Benchyard.exe", marker) { created += it; it.writeText("new") }
         assertFalse(old.exists())
         assertEquals(listOf(File(sendTo, "Claude memory (Benchyard).lnk")), created)
         // Already there: nothing is made again, and a leftover old one is still removed.
         old.writeText("old again")
-        SendToShortcut.ensure(sendTo, "C:\\Apps\\DellServerTools.exe") { created += it }
+        SendToShortcut.ensure(sendTo, "C:\\Apps\\Benchyard\\Benchyard.exe", marker) { created += it }
         assertFalse(old.exists())
         assertEquals(1, created.size)
+    }
+
+    @Test
+    fun `a Send to shortcut made for the launcher before the rename is made again for the new one`() {
+        val sendTo = File(dir, "SendTo").apply { mkdirs() }
+        val link = File(sendTo, SendToShortcut.NAME).apply { writeText("points at DellServerTools.exe") }
+        val marker = File(dir, "data/${SendToShortcut.MARKER}")
+        val created = mutableListOf<File>()
+        // A shortcut from before the marker existed: its launcher is unknown, so it is made again.
+        SendToShortcut.ensure(sendTo, "C:\\Apps\\Benchyard\\Benchyard.exe", marker) { created += it; it.writeText("new") }
+        assertEquals(listOf(link), created)
+        assertEquals("C:\\Apps\\Benchyard\\Benchyard.exe", marker.readText())
+        // Made for another launcher (the upgrade moved it): made again.
+        marker.writeText("C:\\Apps\\DellServerTools\\DellServerTools.exe")
+        SendToShortcut.ensure(sendTo, "C:\\Apps\\Benchyard\\Benchyard.exe", marker) { created += it; it.writeText("new") }
+        assertEquals(2, created.size)
+        // A failed attempt leaves the marker alone, so the next start tries again.
+        link.delete()
+        marker.writeText("C:\\Apps\\DellServerTools\\DellServerTools.exe")
+        SendToShortcut.ensure(sendTo, "C:\\Apps\\Benchyard\\Benchyard.exe", marker) { error("PowerShell failed") }
+        assertEquals("C:\\Apps\\DellServerTools\\DellServerTools.exe", marker.readText())
     }
 }

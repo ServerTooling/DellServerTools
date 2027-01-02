@@ -21,6 +21,7 @@ on:
       - "windows/build.gradle.kts"
       - "windows/settings.gradle.kts"
       - "windows/gradle/**"
+      - "windows/packaging/windows/**"
       - ".github/workflows/windows-release.yml"
   workflow_dispatch:
 
@@ -72,6 +73,9 @@ jobs:
           base=$(tr -d ' \r\n' < VERSION | cut -d. -f1-2)
           echo "APP_VERSION_NAME=${base}.${GITHUB_RUN_NUMBER}" >> "$GITHUB_ENV"
       - run: ./gradlew packageMsi --no-daemon
+      - name: Check the MSI's Start menu entry and names
+        shell: pwsh
+        run: ./packaging/windows/check-msi.ps1 -Msi (Get-ChildItem build/compose/binaries/main/msi/*.msi | Select-Object -First 1).FullName
       - name: Publish
         run: |
           set -euo pipefail
@@ -107,3 +111,7 @@ jobs:
           java-version: "17"
       - run: ./gradlew packageMsi --no-daemon
       - run: ls build/compose/binaries/main/msi/*.msi
+      - name: Check the MSI's Start menu entry and names
+        shell: pwsh
+        run: ./packaging/windows/check-msi.ps1 -Msi (Get-ChildItem build/compose/binaries/main/msi/*.msi | Select-Object -First 1).FullName
+
