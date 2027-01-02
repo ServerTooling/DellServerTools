@@ -249,8 +249,11 @@ previous sample, read from the runner's own network namespace (Docker's pulls in
 token works. `logs.usage: false` turns it off.
 
 Import [docs/grafana/runner-usage.json](docs/grafana/runner-usage.json) (Dashboards > New > Import) for
-graphs per runner and a table per job of peak and average CPU, peak memory and peak disk. To query
-it yourself:
+a row per host of queued jobs, how long the oldest has waited, runners by state (busy, idle, starting)
+and runners that failed to start, read from each listener's `autoscale state` log line, so it shows a
+host is connected even while nothing builds; then graphs per runner (CPU, memory, disk, network, disk
+I/O, dropped connections and TCP retries) and a table per job of peak and average CPU, peak memory, peak
+disk and connection resets. PC runners don't report disk used yet. To query it yourself:
 
 ```
 max by (runner) (max_over_time({service="pve-runners-usage"} | json | unwrap mem_bytes [1m]))
